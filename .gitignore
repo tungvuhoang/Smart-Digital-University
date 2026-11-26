@@ -1,0 +1,44 @@
+# Local development tools
+.agents/
+.specify/
+.codex/
+.vscode/
+.idea/
+AGENTS.md
+
+# Java / Spring Boot
+target/
+build/
+.gradle/
+*.class
+*.jar
+*.war
+*.iml
+
+# React / Node.js
+node_modules/
+dist/
+coverage/
+.next/
+.vite/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+logs/
+*.log
+
+# Operating system
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Temporary files
+*.tmp
+*.swp
+*.bak

@@ -1,0 +1,497 @@
+asyncapi: 3.0.0
+info:
+  title: SDU domain events
+  version: 1.0.0
+  description: >-
+    Each registered event resolves to its own JSON Schema 2020-12 document in the
+    SDD section 32 inventory. Validate the envelope and event-specific identity
+    and full state. Compare the canonical envelope for repeated event IDs and
+    canonical data for equal versions of the same aggregate.
+defaultContentType: application/json
+channels:
+  StudentStatusChanged:
+    address: university.student.status-changed.v1
+    messages:
+      StudentStatusChanged:
+        $ref: '#/components/messages/StudentStatusChanged'
+    description: Exchange sdu.domain.events.v1; producer student; consumers analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  SectionPublished:
+    address: university.catalog.section-published.v1
+    messages:
+      SectionPublished:
+        $ref: '#/components/messages/SectionPublished'
+    description: Exchange sdu.domain.events.v1; producer catalog; consumers enrollment,
+      analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  TermRegistrationPrepared:
+    address: university.catalog.term-prepared.v1
+    messages:
+      TermRegistrationPrepared:
+        $ref: '#/components/messages/TermRegistrationPrepared'
+    description: Exchange sdu.domain.events.v1; producer catalog; consumers enrollment
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  TermRegistrationReady:
+    address: university.enrollment.term-ready.v1
+    messages:
+      TermRegistrationReady:
+        $ref: '#/components/messages/TermRegistrationReady'
+    description: Exchange sdu.domain.events.v1; producer enrollment; consumers catalog
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  TermRegistrationOpened:
+    address: university.enrollment.term-opened.v1
+    messages:
+      TermRegistrationOpened:
+        $ref: '#/components/messages/TermRegistrationOpened'
+    description: Exchange sdu.domain.events.v1; producer enrollment; consumers catalog,
+      billing, analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  TermRegistrationClosed:
+    address: university.enrollment.term-closed.v1
+    messages:
+      TermRegistrationClosed:
+        $ref: '#/components/messages/TermRegistrationClosed'
+    description: Exchange sdu.domain.events.v1; producer enrollment; consumers catalog,
+      billing, analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  EnrollmentCreated:
+    address: university.enrollment.created.v1
+    messages:
+      EnrollmentCreated:
+        $ref: '#/components/messages/EnrollmentCreated'
+    description: Exchange sdu.domain.events.v1; producer enrollment; consumers billing,
+      analytics, integration
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  EnrollmentCancelled:
+    address: university.enrollment.cancelled.v1
+    messages:
+      EnrollmentCancelled:
+        $ref: '#/components/messages/EnrollmentCancelled'
+    description: Exchange sdu.domain.events.v1; producer enrollment; consumers billing,
+      analytics, integration
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  InvoiceIssued:
+    address: university.billing.invoice-issued.v1
+    messages:
+      InvoiceIssued:
+        $ref: '#/components/messages/InvoiceIssued'
+    description: Exchange sdu.domain.events.v1; producer billing; consumers analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  PaymentRecorded:
+    address: university.billing.payment-recorded.v1
+    messages:
+      PaymentRecorded:
+        $ref: '#/components/messages/PaymentRecorded'
+    description: Exchange sdu.domain.events.v1; producer billing; consumers analytics,
+      integration
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+  IntegrationStatusChanged:
+    address: university.integration.status-changed.v1
+    messages:
+      IntegrationStatusChanged:
+        $ref: '#/components/messages/IntegrationStatusChanged'
+    description: Exchange sdu.domain.events.v1; producer integration; consumers analytics
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: sdu.domain.events.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: sdu
+        bindingVersion: 0.3.0
+operations:
+  publishStudentStatusChanged:
+    action: send
+    channel:
+      $ref: '#/channels/StudentStatusChanged'
+    messages:
+    - $ref: '#/channels/StudentStatusChanged/messages/StudentStatusChanged'
+  receiveStudentStatusChangedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/StudentStatusChanged'
+    messages:
+    - $ref: '#/channels/StudentStatusChanged/messages/StudentStatusChanged'
+    description: Queue sdu.analytics.events.v1
+  publishSectionPublished:
+    action: send
+    channel:
+      $ref: '#/channels/SectionPublished'
+    messages:
+    - $ref: '#/channels/SectionPublished/messages/SectionPublished'
+  receiveSectionPublishedEnrollment:
+    action: receive
+    channel:
+      $ref: '#/channels/SectionPublished'
+    messages:
+    - $ref: '#/channels/SectionPublished/messages/SectionPublished'
+    description: Queue sdu.enrollment.events.v1
+  receiveSectionPublishedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/SectionPublished'
+    messages:
+    - $ref: '#/channels/SectionPublished/messages/SectionPublished'
+    description: Queue sdu.analytics.events.v1
+  publishTermRegistrationPrepared:
+    action: send
+    channel:
+      $ref: '#/channels/TermRegistrationPrepared'
+    messages:
+    - $ref: '#/channels/TermRegistrationPrepared/messages/TermRegistrationPrepared'
+  receiveTermRegistrationPreparedEnrollment:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationPrepared'
+    messages:
+    - $ref: '#/channels/TermRegistrationPrepared/messages/TermRegistrationPrepared'
+    description: Queue sdu.enrollment.events.v1
+  publishTermRegistrationReady:
+    action: send
+    channel:
+      $ref: '#/channels/TermRegistrationReady'
+    messages:
+    - $ref: '#/channels/TermRegistrationReady/messages/TermRegistrationReady'
+  receiveTermRegistrationReadyCatalog:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationReady'
+    messages:
+    - $ref: '#/channels/TermRegistrationReady/messages/TermRegistrationReady'
+    description: Queue sdu.catalog.events.v1
+  publishTermRegistrationOpened:
+    action: send
+    channel:
+      $ref: '#/channels/TermRegistrationOpened'
+    messages:
+    - $ref: '#/channels/TermRegistrationOpened/messages/TermRegistrationOpened'
+  receiveTermRegistrationOpenedCatalog:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationOpened'
+    messages:
+    - $ref: '#/channels/TermRegistrationOpened/messages/TermRegistrationOpened'
+    description: Queue sdu.catalog.events.v1
+  receiveTermRegistrationOpenedBilling:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationOpened'
+    messages:
+    - $ref: '#/channels/TermRegistrationOpened/messages/TermRegistrationOpened'
+    description: Queue sdu.billing.events.v1
+  receiveTermRegistrationOpenedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationOpened'
+    messages:
+    - $ref: '#/channels/TermRegistrationOpened/messages/TermRegistrationOpened'
+    description: Queue sdu.analytics.events.v1
+  publishTermRegistrationClosed:
+    action: send
+    channel:
+      $ref: '#/channels/TermRegistrationClosed'
+    messages:
+    - $ref: '#/channels/TermRegistrationClosed/messages/TermRegistrationClosed'
+  receiveTermRegistrationClosedCatalog:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationClosed'
+    messages:
+    - $ref: '#/channels/TermRegistrationClosed/messages/TermRegistrationClosed'
+    description: Queue sdu.catalog.events.v1
+  receiveTermRegistrationClosedBilling:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationClosed'
+    messages:
+    - $ref: '#/channels/TermRegistrationClosed/messages/TermRegistrationClosed'
+    description: Queue sdu.billing.events.v1
+  receiveTermRegistrationClosedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/TermRegistrationClosed'
+    messages:
+    - $ref: '#/channels/TermRegistrationClosed/messages/TermRegistrationClosed'
+    description: Queue sdu.analytics.events.v1
+  publishEnrollmentCreated:
+    action: send
+    channel:
+      $ref: '#/channels/EnrollmentCreated'
+    messages:
+    - $ref: '#/channels/EnrollmentCreated/messages/EnrollmentCreated'
+  receiveEnrollmentCreatedBilling:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCreated'
+    messages:
+    - $ref: '#/channels/EnrollmentCreated/messages/EnrollmentCreated'
+    description: Queue sdu.billing.events.v1
+  receiveEnrollmentCreatedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCreated'
+    messages:
+    - $ref: '#/channels/EnrollmentCreated/messages/EnrollmentCreated'
+    description: Queue sdu.analytics.events.v1
+  receiveEnrollmentCreatedIntegration:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCreated'
+    messages:
+    - $ref: '#/channels/EnrollmentCreated/messages/EnrollmentCreated'
+    description: Queue sdu.integration.events.v1
+  publishEnrollmentCancelled:
+    action: send
+    channel:
+      $ref: '#/channels/EnrollmentCancelled'
+    messages:
+    - $ref: '#/channels/EnrollmentCancelled/messages/EnrollmentCancelled'
+  receiveEnrollmentCancelledBilling:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCancelled'
+    messages:
+    - $ref: '#/channels/EnrollmentCancelled/messages/EnrollmentCancelled'
+    description: Queue sdu.billing.events.v1
+  receiveEnrollmentCancelledAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCancelled'
+    messages:
+    - $ref: '#/channels/EnrollmentCancelled/messages/EnrollmentCancelled'
+    description: Queue sdu.analytics.events.v1
+  receiveEnrollmentCancelledIntegration:
+    action: receive
+    channel:
+      $ref: '#/channels/EnrollmentCancelled'
+    messages:
+    - $ref: '#/channels/EnrollmentCancelled/messages/EnrollmentCancelled'
+    description: Queue sdu.integration.events.v1
+  publishInvoiceIssued:
+    action: send
+    channel:
+      $ref: '#/channels/InvoiceIssued'
+    messages:
+    - $ref: '#/channels/InvoiceIssued/messages/InvoiceIssued'
+  receiveInvoiceIssuedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/InvoiceIssued'
+    messages:
+    - $ref: '#/channels/InvoiceIssued/messages/InvoiceIssued'
+    description: Queue sdu.analytics.events.v1
+  publishPaymentRecorded:
+    action: send
+    channel:
+      $ref: '#/channels/PaymentRecorded'
+    messages:
+    - $ref: '#/channels/PaymentRecorded/messages/PaymentRecorded'
+  receivePaymentRecordedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/PaymentRecorded'
+    messages:
+    - $ref: '#/channels/PaymentRecorded/messages/PaymentRecorded'
+    description: Queue sdu.analytics.events.v1
+  receivePaymentRecordedIntegration:
+    action: receive
+    channel:
+      $ref: '#/channels/PaymentRecorded'
+    messages:
+    - $ref: '#/channels/PaymentRecorded/messages/PaymentRecorded'
+    description: Queue sdu.integration.events.v1
+  publishIntegrationStatusChanged:
+    action: send
+    channel:
+      $ref: '#/channels/IntegrationStatusChanged'
+    messages:
+    - $ref: '#/channels/IntegrationStatusChanged/messages/IntegrationStatusChanged'
+  receiveIntegrationStatusChangedAnalytics:
+    action: receive
+    channel:
+      $ref: '#/channels/IntegrationStatusChanged'
+    messages:
+    - $ref: '#/channels/IntegrationStatusChanged/messages/IntegrationStatusChanged'
+    description: Queue sdu.analytics.events.v1
+components:
+  messages:
+    StudentStatusChanged:
+      name: StudentStatusChanged.v1
+      title: StudentStatusChanged.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/student-status-changed-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    SectionPublished:
+      name: SectionPublished.v1
+      title: SectionPublished.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/section-published-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    TermRegistrationPrepared:
+      name: TermRegistrationPrepared.v1
+      title: TermRegistrationPrepared.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/term-registration-prepared-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    TermRegistrationReady:
+      name: TermRegistrationReady.v1
+      title: TermRegistrationReady.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/term-registration-ready-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    TermRegistrationOpened:
+      name: TermRegistrationOpened.v1
+      title: TermRegistrationOpened.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/term-registration-opened-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    TermRegistrationClosed:
+      name: TermRegistrationClosed.v1
+      title: TermRegistrationClosed.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/term-registration-closed-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    EnrollmentCreated:
+      name: EnrollmentCreated.v1
+      title: EnrollmentCreated.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/enrollment-created-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    EnrollmentCancelled:
+      name: EnrollmentCancelled.v1
+      title: EnrollmentCancelled.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/enrollment-cancelled-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    InvoiceIssued:
+      name: InvoiceIssued.v1
+      title: InvoiceIssued.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/invoice-issued-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    PaymentRecorded:
+      name: PaymentRecorded.v1
+      title: PaymentRecorded.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/payment-recorded-v1.json
+      correlationId:
+        location: $message.payload#/correlationId
+    IntegrationStatusChanged:
+      name: IntegrationStatusChanged.v1
+      title: IntegrationStatusChanged.v1
+      contentType: application/json
+      payload:
+        $ref: ../json-schema/integration-status-changed-v1.json
+      correlationId:
+        location: $message.payload#/correlationId

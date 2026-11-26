@@ -1,0 +1,27 @@
+{
+  "eventId": "00000069-0000-4000-8000-000000000001",
+  "eventType": "TermRegistrationOpened.v1",
+  "occurredAt": "2026-12-01T01:00:00Z",
+  "correlationId": "000000cd-0000-4000-8000-000000000001",
+  "causationId": null,
+  "aggregateType": "EnrollmentTerm",
+  "aggregateId": "00000002-0000-4000-8000-000000000001",
+  "aggregateVersion": 3,
+  "producer": "enrollment-service",
+  "data": {
+    "termId": "00000002-0000-4000-8000-000000000001",
+    "registrationOpenAt": "2026-12-01T01:00:00Z",
+    "registrationCloseAt": "2026-12-15T10:00:00Z",
+    "paymentDueAt": "2026-12-31T16:59:59Z",
+    "feePolicyId": "00000006-0000-4000-8000-000000000001",
+    "unitPriceVnd": 450000,
+    "readyAt": "2026-11-30T08:00:02Z",
+    "openedAt": "2026-12-01T01:00:00Z",
+    "closedAt": null,
+    "closureId": null,
+    "registrationCount": null,
+    "snapshotHash": null,
+    "status": "OPEN",
+    "termVersion": 3
+  }
+}

@@ -1,0 +1,406 @@
+{
+  "vhosts": [
+    {
+      "name": "sdu"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "sdu.catalog.events.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "sdu.catalog.dlq.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "sdu.enrollment.events.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "sdu.enrollment.dlq.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "sdu.billing.events.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "sdu.billing.dlq.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "sdu.analytics.events.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "sdu.analytics.dlq.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    },
+    {
+      "name": "sdu.integration.events.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "sdu.integration.dlq.v1",
+      "vhost": "sdu",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": -1
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.catalog.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-ready.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.catalog.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-opened.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.catalog.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-closed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "destination": "sdu.catalog.dlq.v1",
+      "destination_type": "queue",
+      "routing_key": "dead.catalog",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.enrollment.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.catalog.section-published.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.enrollment.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.catalog.term-prepared.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "destination": "sdu.enrollment.dlq.v1",
+      "destination_type": "queue",
+      "routing_key": "dead.enrollment",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.billing.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-opened.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.billing.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-closed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.billing.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.created.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.billing.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.cancelled.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "destination": "sdu.billing.dlq.v1",
+      "destination_type": "queue",
+      "routing_key": "dead.billing",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.student.status-changed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.catalog.section-published.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-opened.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.term-closed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.created.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.cancelled.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.billing.invoice-issued.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.billing.payment-recorded.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.integration.status-changed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "destination": "sdu.analytics.dlq.v1",
+      "destination_type": "queue",
+      "routing_key": "dead.analytics",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.integration.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.created.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.integration.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.enrollment.cancelled.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.domain.events.v1",
+      "vhost": "sdu",
+      "destination": "sdu.integration.events.v1",
+      "destination_type": "queue",
+      "routing_key": "university.billing.payment-recorded.v1",
+      "arguments": {}
+    },
+    {
+      "source": "sdu.dead-letter.v1",
+      "vhost": "sdu",
+      "destination": "sdu.integration.dlq.v1",
+      "destination_type": "queue",
+      "routing_key": "dead.integration",
+      "arguments": {}
+    }
+  ],
+  "policies": [
+    {
+      "vhost": "sdu",
+      "name": "sdu-catalog-safe-dlx",
+      "pattern": "^sdu\\.catalog\\.events\\.v1$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-exchange": "sdu.dead-letter.v1",
+        "dead-letter-routing-key": "dead.catalog",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      },
+      "priority": 10
+    },
+    {
+      "vhost": "sdu",
+      "name": "sdu-enrollment-safe-dlx",
+      "pattern": "^sdu\\.enrollment\\.events\\.v1$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-exchange": "sdu.dead-letter.v1",
+        "dead-letter-routing-key": "dead.enrollment",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      },
+      "priority": 10
+    },
+    {
+      "vhost": "sdu",
+      "name": "sdu-billing-safe-dlx",
+      "pattern": "^sdu\\.billing\\.events\\.v1$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-exchange": "sdu.dead-letter.v1",
+        "dead-letter-routing-key": "dead.billing",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      },
+      "priority": 10
+    },
+    {
+      "vhost": "sdu",
+      "name": "sdu-analytics-safe-dlx",
+      "pattern": "^sdu\\.analytics\\.events\\.v1$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-exchange": "sdu.dead-letter.v1",
+        "dead-letter-routing-key": "dead.analytics",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      },
+      "priority": 10
+    },
+    {
+      "vhost": "sdu",
+      "name": "sdu-integration-safe-dlx",
+      "pattern": "^sdu\\.integration\\.events\\.v1$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "dead-letter-exchange": "sdu.dead-letter.v1",
+        "dead-letter-routing-key": "dead.integration",
+        "dead-letter-strategy": "at-least-once",
+        "overflow": "reject-publish",
+        "delivery-limit": 20
+      },
+      "priority": 10
+    }
+  ]
+}

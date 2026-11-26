@@ -1,0 +1,1647 @@
+openapi: 3.1.0
+info:
+  title: SDU catalog S0-S1 REST
+  version: 1.0.0
+  description: S0-S1 active surface. Later sprint contracts must be validated separately
+    before S0 gate.
+paths:
+  /api/v1/terms:
+    get:
+      operationId: listTerms
+      description: 'Required roles: STUDENT,ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - STUDENT
+      - ACADEMIC_ADMIN
+      parameters:
+      - &id002
+        name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+          default: 0
+      - &id003
+        name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: &id001
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TermPage'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/sections:
+    get:
+      operationId: listSections
+      description: 'Required roles: STUDENT,ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - STUDENT
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: termId
+        in: query
+        required: true
+        schema: *id001
+      - *id002
+      - *id003
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SectionPage'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms:
+    post:
+      operationId: createTerm
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TermCreate'
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms/{id}:
+    patch:
+      operationId: patchTerm
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - &id004
+        name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+          pattern: ^"[1-9][0-9]*"$
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TermPatch'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Term'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: VERSION_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: PRECONDITION_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/courses:
+    post:
+      operationId: createCourse
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CourseCreate'
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/courses/{id}:
+    patch:
+      operationId: patchCourse
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id004
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoursePatch'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Course'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: VERSION_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: PRECONDITION_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/sections:
+    post:
+      operationId: createSection
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SectionCreate'
+      responses:
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Section'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/sections/{id}:
+    patch:
+      operationId: patchSection
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - *id004
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SectionPatch'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Section'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: VERSION_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: PRECONDITION_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/sections/{id}/publish:
+    post:
+      operationId: publishSection
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Empty'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Section'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms/{id}/prepare:
+    post:
+      operationId: prepareTerm
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Empty'
+      responses:
+        '202':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrepareAccepted'
+          headers:
+            Location:
+              description: The existing registration-status URI for the prepared term.
+              schema:
+                type: string
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms/{id}/open:
+    post:
+      operationId: openTerm
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Empty'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lifecycle'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms/{id}/close:
+    post:
+      operationId: closeTerm
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Empty'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Lifecycle'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/admin/terms/{id}/registration-status:
+    get:
+      operationId: catalogTermStatus
+      description: 'Required roles: ACADEMIC_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - ACADEMIC_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogStatus'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceToken:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://sdu.local/realms/sdu/protocol/openid-connect/token
+          scopes: {}
+  schemas:
+    CatalogStatus:
+      type: object
+      properties:
+        termId: *id001
+        preparationStatus:
+          type: string
+          enum:
+          - DRAFT
+          - PREPARING
+          - PREPARED
+        registrationStatus:
+          anyOf:
+          - &id009
+            type: string
+            enum:
+            - PREPARING
+            - READY
+            - OPEN
+            - CLOSED
+          - type: 'null'
+        registrationVersion:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        expectedSections:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        receivedSections:
+          type: integer
+          minimum: 0
+          maximum: 1000
+        closureId:
+          anyOf:
+          - *id001
+          - type: 'null'
+        lastErrorCode:
+          anyOf:
+          - &id008
+            type: string
+            minLength: 1
+            maxLength: 100
+          - type: 'null'
+        updatedAt: &id011
+          type: string
+          format: date-time
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$
+      required:
+      - termId
+      - preparationStatus
+      - registrationStatus
+      - registrationVersion
+      - expectedSections
+      - receivedSections
+      - closureId
+      - lastErrorCode
+      - updatedAt
+      additionalProperties: false
+    Course:
+      type: object
+      properties:
+        courseId: *id001
+        code: &id005
+          type: string
+          minLength: 1
+          maxLength: 50
+        name: &id006
+          type: string
+          minLength: 1
+          maxLength: 200
+        defaultCredits: &id007
+          type: integer
+          minimum: 1
+          maximum: 6
+        version: &id010
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+      - courseId
+      - code
+      - name
+      - defaultCredits
+      - version
+      additionalProperties: false
+    CourseCreate:
+      type: object
+      properties:
+        code: *id005
+        name: *id006
+        defaultCredits: *id007
+      required:
+      - code
+      - name
+      - defaultCredits
+      additionalProperties: false
+    CoursePatch:
+      type: object
+      properties:
+        code: *id005
+        name: *id006
+        defaultCredits: *id007
+      required: []
+      additionalProperties: false
+      minProperties: 1
+    Empty:
+      type: object
+      properties: {}
+      required: []
+      additionalProperties: false
+    Error:
+      type: object
+      properties:
+        code: *id008
+        message:
+          type: string
+          minLength: 1
+          maxLength: 500
+        traceId: *id001
+        details:
+          type: object
+      required:
+      - code
+      - message
+      - traceId
+      additionalProperties: false
+    Lifecycle:
+      type: object
+      properties:
+        termId: *id001
+        status: *id009
+        version: *id010
+        registrationOpenAt: *id011
+        registrationCloseAt: *id011
+        paymentDueAt: *id011
+        feePolicyId: *id001
+        closureId:
+          anyOf:
+          - *id001
+          - type: 'null'
+        registrationCount:
+          anyOf:
+          - type: integer
+            minimum: 0
+            maximum: 9007199254740991
+          - type: 'null'
+        snapshotHash:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+        closedAt:
+          anyOf:
+          - *id011
+          - type: 'null'
+      required:
+      - termId
+      - status
+      - version
+      - registrationOpenAt
+      - registrationCloseAt
+      - paymentDueAt
+      - feePolicyId
+      - closureId
+      - registrationCount
+      - snapshotHash
+      - closedAt
+      additionalProperties: false
+    PrepareAccepted:
+      type: object
+      properties:
+        jobId: *id001
+        termId: *id001
+        preparationStatus:
+          type: string
+          enum:
+          - PREPARING
+          - PREPARED
+      required:
+      - jobId
+      - termId
+      - preparationStatus
+      additionalProperties: false
+    Section:
+      type: object
+      properties:
+        sectionId: *id001
+        termId: *id001
+        courseId: *id001
+        sectionCode: *id005
+        courseCode: *id005
+        courseName: *id006
+        credits: *id007
+        capacity: &id013
+          type: integer
+          minimum: 1
+          maximum: 1000
+        scheduleSlots: &id014
+          type: array
+          items:
+            type: object
+            properties:
+              dayOfWeek:
+                type: integer
+                minimum: 1
+                maximum: 7
+              startTime: &id012
+                type: string
+                pattern: ^(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$
+              endTime: *id012
+            required:
+            - dayOfWeek
+            - startTime
+            - endTime
+            additionalProperties: false
+          minItems: 1
+          uniqueItems: true
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - PUBLISHED
+          - OPEN
+          - CLOSED
+        version: *id010
+      required:
+      - sectionId
+      - termId
+      - courseId
+      - sectionCode
+      - courseCode
+      - courseName
+      - credits
+      - capacity
+      - scheduleSlots
+      - status
+      - version
+      additionalProperties: false
+    SectionCreate:
+      type: object
+      properties:
+        termId: *id001
+        courseId: *id001
+        sectionCode: *id005
+        credits: *id007
+        capacity: *id013
+        scheduleSlots: *id014
+      required:
+      - termId
+      - courseId
+      - sectionCode
+      - credits
+      - capacity
+      - scheduleSlots
+      additionalProperties: false
+    SectionPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Section'
+        page:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        totalPages:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+      required:
+      - items
+      - page
+      - size
+      - totalElements
+      - totalPages
+      additionalProperties: false
+    SectionPatch:
+      type: object
+      properties:
+        courseId: *id001
+        sectionCode: *id005
+        credits: *id007
+        capacity: *id013
+        scheduleSlots: *id014
+      required: []
+      additionalProperties: false
+      minProperties: 1
+    Term:
+      type: object
+      properties:
+        termId: *id001
+        code: *id005
+        name: *id006
+        registrationOpenAt: *id011
+        registrationCloseAt: *id011
+        paymentDueAt: *id011
+        preparationStatus:
+          type: string
+          enum:
+          - DRAFT
+          - PREPARING
+          - PREPARED
+        registrationStatus:
+          anyOf:
+          - *id009
+          - type: 'null'
+        version: *id010
+      required:
+      - termId
+      - code
+      - name
+      - registrationOpenAt
+      - registrationCloseAt
+      - paymentDueAt
+      - preparationStatus
+      - registrationStatus
+      - version
+      additionalProperties: false
+    TermCreate:
+      type: object
+      properties:
+        code: *id005
+        name: *id006
+        registrationOpenAt: *id011
+        registrationCloseAt: *id011
+        paymentDueAt: *id011
+      required:
+      - code
+      - name
+      - registrationOpenAt
+      - registrationCloseAt
+      - paymentDueAt
+      additionalProperties: false
+    TermPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Term'
+        page:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        totalPages:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+      required:
+      - items
+      - page
+      - size
+      - totalElements
+      - totalPages
+      additionalProperties: false
+    TermPatch:
+      type: object
+      properties:
+        name: *id006
+        registrationOpenAt: *id011
+        registrationCloseAt: *id011
+        paymentDueAt: *id011
+      required: []
+      additionalProperties: false
+      minProperties: 1

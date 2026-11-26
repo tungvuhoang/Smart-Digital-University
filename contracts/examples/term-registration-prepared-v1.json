@@ -1,0 +1,33 @@
+{
+  "eventId": "00000067-0000-4000-8000-000000000001",
+  "eventType": "TermRegistrationPrepared.v1",
+  "occurredAt": "2026-11-30T08:00:00Z",
+  "correlationId": "000000cb-0000-4000-8000-000000000001",
+  "causationId": null,
+  "aggregateType": "CatalogTerm",
+  "aggregateId": "00000002-0000-4000-8000-000000000001",
+  "aggregateVersion": 3,
+  "producer": "catalog-service",
+  "data": {
+    "termId": "00000002-0000-4000-8000-000000000001",
+    "manifestVersion": 1,
+    "registrationOpenAt": "2026-12-01T01:00:00Z",
+    "registrationCloseAt": "2026-12-15T10:00:00Z",
+    "paymentDueAt": "2026-12-31T16:59:59Z",
+    "expectedSections": [
+      {
+        "sectionId": "00000003-0000-4000-8000-000000000001",
+        "snapshotVersion": 2,
+        "snapshotHash": "38fa74651ceea41a350d19409188339f99355fd3ac375a0b509e704b0a395e66"
+      }
+    ],
+    "manifestHash": "7279f10284a2beafcfdb25143251d8228cccf850a5fb8c262f1d14e5f0faf732",
+    "feePolicy": {
+      "feePolicyId": "00000006-0000-4000-8000-000000000001",
+      "unitPriceVnd": 450000,
+      "currency": "VND",
+      "status": "FROZEN",
+      "version": 2
+    }
+  }
+}

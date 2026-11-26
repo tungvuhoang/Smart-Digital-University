@@ -1,0 +1,376 @@
+openapi: 3.1.0
+info:
+  title: SDU billing S0-S1 REST
+  version: 1.0.0
+  description: S0-S1 active surface. Later sprint contracts must be validated separately
+    before S0 gate.
+paths:
+  /api/v1/admin/terms/{id}/fee-policy:
+    put:
+      operationId: putFeePolicy
+      description: 'Required roles: FINANCE_ADMIN'
+      security:
+      - userToken: []
+      x-required-roles:
+      - FINANCE_ADMIN
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: &id001
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: If-Match
+        in: header
+        required: false
+        schema:
+          type: string
+          pattern: ^"[1-9][0-9]*"$
+        description: Required if policy already exists and is DRAFT.
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeePolicyPut'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicy'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '201':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicy'
+          headers:
+            ETag:
+              schema:
+                type: string
+                pattern: ^"[1-9][0-9]*"$
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '412':
+          description: VERSION_MISMATCH
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '428':
+          description: PRECONDITION_REQUIRED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/v1/terms/{id}/fee-policy:
+    get:
+      operationId: getFeePolicy
+      description: 'Required scope: billing.fee-policy.read'
+      security:
+      - serviceToken:
+        - billing.fee-policy.read
+      x-required-scope: billing.fee-policy.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicy'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/v1/terms/{id}/fee-policy/freeze:
+    post:
+      operationId: freezeFeePolicy
+      description: 'Required scope: billing.fee-policy.freeze'
+      security:
+      - serviceToken:
+        - billing.fee-policy.freeze
+      x-required-scope: billing.fee-policy.freeze
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: *id001
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema: *id001
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FreezeRequest'
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeePolicy'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT,
+            CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY,
+            SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED,
+            REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION,
+            DUPLICATE_CODE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: REQUEST_TOO_LARGE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceToken:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://sdu.local/realms/sdu/protocol/openid-connect/token
+          scopes:
+            billing.fee-policy.freeze: billing.fee-policy.freeze
+            billing.fee-policy.read: billing.fee-policy.read
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message:
+          type: string
+          minLength: 1
+          maxLength: 500
+        traceId: *id001
+        details:
+          type: object
+      required:
+      - code
+      - message
+      - traceId
+      additionalProperties: false
+    FeePolicy:
+      type: object
+      properties:
+        feePolicyId: *id001
+        termId: *id001
+        unitPriceVnd: &id002
+          type: integer
+          minimum: 1
+          maximum: 375299968947541
+        currency: &id003
+          const: VND
+        status:
+          type: string
+          enum:
+          - DRAFT
+          - FROZEN
+        version:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        frozenAt:
+          anyOf:
+          - type: string
+            format: date-time
+            pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$
+          - type: 'null'
+      required:
+      - feePolicyId
+      - termId
+      - unitPriceVnd
+      - currency
+      - status
+      - version
+      - frozenAt
+      additionalProperties: false
+    FeePolicyPut:
+      type: object
+      properties:
+        unitPriceVnd: *id002
+        currency: *id003
+      required:
+      - unitPriceVnd
+      - currency
+      additionalProperties: false
+    FreezeRequest:
+      type: object
+      properties:
+        manifestVersion:
+          const: 1
+      required:
+      - manifestVersion
+      additionalProperties: false

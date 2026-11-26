@@ -1,0 +1,24 @@
+{
+  "eventId": "0000006b-0000-4000-8000-000000000001",
+  "eventType": "EnrollmentCancelled.v1",
+  "occurredAt": "2026-12-03T03:00:00Z",
+  "correlationId": "000000cf-0000-4000-8000-000000000001",
+  "causationId": null,
+  "aggregateType": "Registration",
+  "aggregateId": "00000005-0000-4000-8000-000000000001",
+  "aggregateVersion": 2,
+  "producer": "enrollment-service",
+  "data": {
+    "registrationId": "00000005-0000-4000-8000-000000000001",
+    "studentId": "00000001-0000-4000-8000-000000000001",
+    "termId": "00000002-0000-4000-8000-000000000001",
+    "sectionId": "00000003-0000-4000-8000-000000000001",
+    "courseId": "00000004-0000-4000-8000-000000000001",
+    "courseCode": "DBI101",
+    "credits": 3,
+    "status": "CANCELLED",
+    "enrollmentPairVersion": 2,
+    "registeredAt": "2026-12-02T03:00:00Z",
+    "cancelledAt": "2026-12-03T03:00:00Z"
+  }
+}
