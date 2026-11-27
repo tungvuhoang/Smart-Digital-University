@@ -621,7 +621,7 @@ No service may assume that a remote timeout proves the remote operation did not 
 | Integration | Apache Camel Spring Boot |
 | SOAP Integration | Apache Camel CXF |
 | Database | PostgreSQL |
-| Database Migration | Flyway |
+| Database Migration | Flyway for SDU application databases, Keycloak bundled Liquibase for `keycloak_db` |
 | Persistence | Spring Data JPA and explicit SQL/JDBC for locking-sensitive operations |
 | Messaging | RabbitMQ |
 | Messaging Client | Spring AMQP |
@@ -1393,7 +1393,8 @@ Table names use plural snake_case except established ledger, projection and stat
 
 ## 10.3. Global Persistence Rules
 
-- Flyway owns database schema creation and migration.
+- Flyway owns schema creation and migration for SDU application databases. The sole exception is `keycloak_db`, which uses the Liquibase migrations bundled with the pinned Keycloak release.
+- Initialize and migrate `keycloak_db` separately from normal Keycloak startup using `keycloak_migration`. Normal startup uses migration strategy `validate` and `keycloak_runtime` with CONNECT, USAGE and necessary DML only. The runtime role has no schema or object ownership, DDL or access to other databases.
 - Hibernate ddl-auto MUST be validate.
 - Application runtime users MUST NOT have DDL privileges.
 - Runtime applications MUST NOT use PostgreSQL superuser credentials.
@@ -3997,11 +3998,13 @@ Response:
 }
 ```
 
-Before payment, syncStatus is NOT_APPLICABLE.
+All eight shown fields are required. `resourceId` is a non-null UUID and `target` is ACCOUNTING. `resourceKey` is a nullable string, `desiredVersion` is a nullable positive integer, and `desiredState` is POSTED or null. `syncStatus` is a non-null enum covering the Integration synchronization states and NOT_APPLICABLE. `updatedAt` is a non-null UTC date-time and `lastErrorCode` is a nullable string.
 
-If a committed core operation has not reached Integration, return PENDING.
+- An invoice that has not reached PAID returns NOT_APPLICABLE, with null `resourceKey`, `desiredVersion`, `desiredState` and `lastErrorCode`. Read `updatedAt` from the authoritative invoice's `updated_at`.
+- A PAID invoice whose event has not reached Integration returns PENDING, with `resourceKey` equal to `paymentId`, `desiredVersion` equal to 1, `desiredState` equal to POSTED, `updatedAt` equal to invoice `paidAt` and null `lastErrorCode`.
+- After Integration receives the event, use the corresponding `target_state` synchronization status and timestamp.
 
-If Integration cannot be reached, frontend displays UNKNOWN.
+No Accounting integration task is created before payment is recorded. Use `paymentId` as the Accounting resource key. Dependency unavailability returns the appropriate dependency error. If Integration cannot be reached, the frontend displays UNKNOWN.
 
 ## 16.13. Integration Management APIs
 
@@ -4221,13 +4224,19 @@ Example item:
   "severity": "WARNING",
   "status": "OPEN",
   "evidence": {
+    "studentId": "10000000-0000-4000-8000-000000000001",
+    "termId": "20000000-0000-4000-8000-000000000001",
     "activeCredits": 9,
-    "threshold": 12
+    "threshold": 12,
+    "closureId": "21000000-0000-4000-8000-000000000001",
+    "cohortAsOf": "2026-12-15T10:00:01Z"
   },
   "detectedAt": "2026-12-15T10:05:00Z",
   "resolvedAt": null
 }
 ```
+
+Each alert selects its evidence schema by `ruleCode` using OpenAPI `oneOf`. Each listed property in §§25.3–25.5 is required and unknown evidence properties are rejected. RESOLVED alerts retain their most recent violation evidence. `resolvedAt` records the time of resolution.
 
 ---
 
@@ -4470,11 +4479,13 @@ Response:
   "studentId": "10000000-0000-4000-8000-000000000001",
   "termId": "20000000-0000-4000-8000-000000000001",
   "status": "PAID",
-  "paymentId": "70000000-0000-4000-8000-000000000001"
+  "paymentId": "70000000-0000-4000-8000-000000000001",
+  "updatedAt": "2026-12-16T02:00:00Z",
+  "paidAt": "2026-12-16T02:00:00Z"
 }
 ```
 
-paymentId is nullable before payment.
+`paymentId` and `paidAt` are required fields and are null before payment. `updatedAt` is a required non-null UTC date-time from `invoices.updated_at`. `paidAt` is a UTC date-time sourced from `invoices.paid_at` when the invoice is PAID.
 
 ---
 
@@ -6468,12 +6479,10 @@ WARNING.
 
 Evidence:
 
-- studentId.
-- termId.
-- activeCredits.
-- threshold.
-- closureId.
-- cohortAsOf.
+- `studentId`, `termId` and `closureId` are UUIDs.
+- `activeCredits` is an integer from 0 through 24.
+- `threshold` is the constant integer 12.
+- `cohortAsOf` is a UTC date-time.
 
 A student with exactly 12 credits does not trigger the rule.
 
@@ -6510,6 +6519,8 @@ Resolution:
 
 DRAFT and VOID invoices cannot trigger overdue alerts.
 
+Evidence requires `invoiceId`, `studentId` and `termId` UUIDs, `amountVnd` as a positive safe integer, `currency` equal to VND, `invoiceStatus` equal to ISSUED, and `dueAt` and `evaluatedAt` as UTC date-times.
+
 ## 25.5. INTEGRATION_FAILURE Rule
 
 Rule code:
@@ -6537,6 +6548,8 @@ Resolution:
 - Or failed desired state becomes obsolete and no latest failure remains.
 
 Historical failed tasks do not independently generate active alerts once superseded.
+
+Evidence requires `taskId` and `sourceAggregateId` UUIDs, `target` equal to MOODLE or ACCOUNTING, a nonempty `resourceKey`, positive integers `desiredVersion` and `statusVersion`, `syncStatus` equal to FAILED or FAILED_NONRETRYABLE, nullable string `lastErrorCode`, and `updatedAt` as a UTC date-time.
 
 ## 25.6. Alert Deduplication
 
@@ -7094,9 +7107,9 @@ Moodle remains an external system relative to SDU service ownership.
 2. Provision databases and credentials.
 3. Start RabbitMQ.
 4. Provision exchanges, queues, bindings and policies.
-5. Start Keycloak.
-6. Import realm and clients.
-7. Run Flyway migrations.
+5. Initialize or migrate `keycloak_db` using bundled Keycloak Liquibase migrations with `keycloak_migration`. Import the realm and clients idempotently and grant the runtime role its required privileges.
+6. Start Keycloak with `keycloak_runtime` and migration strategy `validate`.
+7. Run Flyway migrations for SDU application databases.
 8. Seed Student identity mappings.
 9. Start domain services.
 10. Start Legacy Accounting Simulator.

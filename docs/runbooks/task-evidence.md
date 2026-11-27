@@ -1,5 +1,138 @@
 # Bằng chứng thực thi S0/S1
 
+## T-010 — PASS · 2026-11-27
+
+Khai báo Draft 2020-12 cho 11 payload trong `contracts/asyncapi/university-events-v1.yaml`, giữ nguyên file đích từng tham chiếu. Thêm ba ví dụ Billing/Integration trích đúng SDD §§18.12–18.14. `EventContractTest` kiểm tra 12 tên file, meta-schema, 11 hằng eventType, enum envelope, producer, tham chiếu, trạng thái/phiên bản, định dạng và trường bắt buộc. Ca topology chạy trên broker thật và so khớp chính xác 21 binding domain giữa SDD, AsyncAPI, definitions và broker. Năm DLX binding được kiểm tra hồi quy bởi `RabbitTopologyIT`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=EventContractTest" test` trước triển khai | 1 | 4 ca, 1 pass hash, 3 error do thiếu fixture và schemaFormat, 0 skip. |
+| Meta-schema AsyncAPI 3.0.0 của spec-json-schemas v6.11.0 | 0 | Tài liệu hợp lệ, kiểm tra riêng schema payload bằng Draft 2020-12. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=EventContractTest" "-Dit.test=RabbitTopologyIT,FoundationSmokeIT" verify` | 0 | 4 unit và 8 integration pass, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 15 unit và 17 integration, 32 pass, 0 fail/error/skip. |
+
+Hash tính bằng JCS 1.1 và SHA-256, đối chiếu canonical section, manifest, snapshot rỗng và phạm vi băm envelope/data theo C-01/C-15. Java 21.0.9, Maven 3.9.11, PostgreSQL 16.11 và RabbitMQ 4.1.4 trên Docker Desktop 4.100.1/Engine 29.9.3. Kiểm tra topology bao phủ phần binding AT-62. Các assertion consumer nghiệp vụ thuộc sprint tương ứng.
+
+## T-009 — PASS · 2026-11-27
+
+Chủ dự án đã duyệt hai quyết định của T-009. Đồng bộ [ADR-02 bổ sung](../adr/adr-02-invoice-sync-and-alert-evidence.md), SDD §§16.12/16.14/17.9/25.3–25.5 và Plan §1. Tạo sáu OpenAPI canonical. Ba tài liệu Student, Catalog và Enrollment tương đương dữ liệu YAML tham chiếu sau khi bung alias. Billing hợp nhất fee-policy S1 và các endpoint hóa đơn/finalization/ownership. Integration và Analytics bao phủ các endpoint trong SDD cùng hai schema đã duyệt. Giữ các bản tham chiếu S1 để truy vết.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=OpenApiContractTest" test` trước triển khai | 1 | 7 failure vì thiếu file OpenAPI canonical, 0 skip. |
+| Kiểm tra meta-schema OpenAPI 3.1 bản 2025-11-23 và so khớp SDD §§16–17 | 0 | 6 tài liệu hợp lệ. Khớp đủ 46 operation HTTP, gồm cả lifecycle nội bộ. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=OpenApiContractTest" test` sau triển khai | 0 | 7 pass, 0 fail/error/skip. Ca đầu thất bại vì YAML reader đọc alias thành chuỗi. Bung alias trong bản canonical rồi so sánh dữ liệu với bản tham chiếu. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 11 unit và 16 integration, 27 pass, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=OpenApiContractTest" "-Dit.test=FoundationSmokeIT" verify` | 0 | 7 unit và 2 integration pass, 0 fail/error/skip. |
+
+Test dùng NetworkNT 3.0.9, Draft 2020-12 và format assertions. Kiểm tra ba trạng thái Accounting, invoice ownership, ba schema evidence và hình dạng khi RESOLVED, sai kiểu/cận/thời gian, thiếu trường, trường lạ và mismatch giữa `ruleCode` với evidence. Xác minh không trùng owner public path, không có route internal ở Gateway, tham chiếu hợp lệ và registration từ chối `studentId`. Java 21.0.9, Maven 3.9.11, Docker Desktop 4.100.1, PostgreSQL 16.11, RabbitMQ 4.1.4. AT-98/99 có kiểm tra hồi quy qua Gateway. Assertion nghiệp vụ các sprint sau giữ trạng thái deferred.
+
+## T-009 — BLOCKED · 2026-11-27
+
+T-002 và T-008 đã PASS. Đối chiếu `specs/s0-s1/tasks.md` T-009, Plan §§1/4, SDD §§16–17/21/25, ADR đã duyệt và bốn OpenAPI tham chiếu hiện có. `rg --files contracts/openapi` trả exit 0 và liệt kê bốn file S1. T-009 yêu cầu sáu hợp đồng canonical với schema chặt và yêu cầu dừng khi hợp đồng mở rộng thiếu định nghĩa.
+
+| Hợp đồng bị chặn | Bằng chứng quy phạm | Quyết định cần chủ dự án phê duyệt |
+|---|---|---|
+| `contracts/openapi/integration-v1.yaml`, `GET /api/v1/invoices/{id}/sync-status` | [SDD §16.12](../sdd/SDD-v2.0.md#1612-integration-status-apis) minh họa `resourceKey`, `desiredVersion`, `desiredState` và `updatedAt` cho giao dịch đã đồng bộ, rồi yêu cầu `NOT_APPLICABLE` trước thanh toán. §17.9 cho phép `paymentId` null trước thanh toán. §21.3 định nghĩa khóa Accounting bằng `paymentId`. | Chốt các trường bắt buộc và nullable hoặc được lược bỏ cho `NOT_APPLICABLE`, cùng nguồn `updatedAt` cho nhánh đó. |
+| `contracts/openapi/analytics-v1.yaml`, `GET /api/v1/alerts` | [SDD §16.14](../sdd/SDD-v2.0.md#1614-analytics-apis) chỉ cho ví dụ `evidence` của LOW_CREDITS. §25.3 liệt kê thêm trường cho LOW_CREDITS. §§25.4–25.5 định nghĩa điều kiện của OVERDUE_PAYMENT và INTEGRATION_FAILURE nhưng chưa định nghĩa các trường `evidence` cho hai rule đó. §10 chỉ định cột lưu trữ JSONB. | Chốt schema `evidence` theo từng `ruleCode`, gồm trường bắt buộc và kiểu dữ liệu, để OpenAPI kiểm tra được cả ba loại alert. |
+
+Chưa có ADR xử lý hai mục trên. Diff T-009 chỉ bổ sung bằng chứng này. Chưa tạo OpenAPI canonical và chưa chạy `OpenApiContractTest` hoặc root/module verify cho T-009. Ô T-009 giữ mở. T-010–T-014 chờ chuỗi dependency.
+
+## T-008 — PASS · 2026-11-27
+
+Thêm cấu hình Spring Security cho Gateway, kiểm tra JWT bằng JWKS HTTPS nội bộ và issuer công khai, phân quyền tài liệu S1, CORS theo origin và giới hạn body/tần suất. Compose cấp issuer và CORS qua biến môi trường. Gateway không bật route nghiệp vụ hoặc retry. Thêm nền React/TypeScript/Vite với phiên bản trực tiếp và lockfile, cùng `GatewaySecurityIT`, `GatewayPolicyTest` và fixture lấy token Keycloak.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=GatewaySecurityIT,FoundationSmokeIT" "-Dtest=GatewayPolicyTest" verify` trước implementation | 1 | 1 unit pass, 2 integration pass, 1 failure, 0 skip. Token Student gọi /internal nhận 404 trước bộ lọc, oracle AT-99 yêu cầu 403. |
+| `mvnw.cmd -B -ntp -pl apps/gateway -am package` ban đầu | 1 | Spring Framework đã khóa không có `HttpHeaders.containsKey(String)`. Đổi sang `getFirst`. |
+| Build Gateway và chạy lại suite mục tiêu | 0 | 1 unit và 3 integration đạt, 0 fail/error/skip. Token thật sai audience 401, Student vào /internal hoặc mang role sai 403, origin lạ 403, body quá 64 KiB 413 và đăng ký thứ 11 bị 429. |
+| `npm.cmd install --package-lock-only`, `npm.cmd ci`, `npm.cmd run build` | 0 | Node 22.23.5/npm 10.9.9, TypeScript typecheck và Vite build đạt. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 4 unit và 16 integration đạt, 0 fail/error/skip, gồm hai ca biên body mới. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure verify` | 0 | 4 unit và 16 integration đạt, 0 fail/error/skip. |
+
+AT-23 (role), AT-98, AT-99 và AT-145 được kiểm tra trong phạm vi Gateway S0. Kiểm tra nghiệp vụ và routing tới owner service thuộc T-040. Root và module verify dùng Java 21.0.9, Maven 3.9.11 và Docker Desktop 4.100.1 với kiểm tra biên 65.536 byte, body độ dài không khai báo và kiểm tra thời gian JWT chặt. `docker compose config --quiet` trong fixture Compose đạt ở cả hai suite.
+
+## T-007 — PASS · 2026-11-27
+
+Phạm vi thay đổi gồm `infra/compose/`, Gateway foundation (artifact, TLS và route OIDC), `ComposeSmokeIT`, `RestartPersistenceIT` và fixture `FoundationCompose`. Môi trường Windows 11, Docker Desktop 4.100.1/Engine 29.9.3. Host 16 luồng logic, 34.164.101.120 byte RAM. Docker 16 CPU, 16.672.960.512 byte RAM. Heap JVM và pool ghi trong [version-matrix.md](version-matrix.md).
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=ComposeSmokeIT,RestartPersistenceIT" "-Dtest=ConstitutionMirrorTest" verify` trước implementation | 1 | Hai ca integration đỏ vì profile chỉ có PostgreSQL và RabbitMQ. |
+| `mvnw.cmd -B -ntp -pl apps/gateway -am package` | 0 | Đóng gói Gateway bằng Spring Boot 4.1.1. |
+| Hai ca Compose sau khi thêm Gateway và Keycloak | 1 | Hook bootstrap RabbitMQ kết nối trước khi Erlang node đăng ký, exit 69. |
+| Hai ca Compose sau khi hook chờ node | 1 | `ComposeSmokeIT` đạt. `RestartPersistenceIT` dừng khi Windows làm sai quoting tham số shell mang SQL. Đã đổi fixture sang gửi script qua stdin và truyền dữ liệu theo Base64. |
+| Hai ca Compose sau sửa fixture Windows | 0 | 1 unit và 2 integration đạt, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 3 unit và 15 integration đạt, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure verify` | 0 | 3 unit và 15 integration đạt, 0 fail/error/skip. |
+
+Kiểm tra profile qua `docker compose -f infra/compose/compose.yaml config --quiet` trong fixture đã qua. Discovery qua HTTPS hoạt động với TLS được xác minh, PostgreSQL/RabbitMQ/Keycloak không publish cổng trực tiếp. Ca AT-110 giữ nguyên issuer, giá trị UUID của dòng PostgreSQL và payload message RabbitMQ persistent sau `compose stop` và `compose up --wait` trên cùng volume.
+
+## T-006 — PASS · 2026-11-27
+
+Chủ dự án đã phê duyệt Liquibase riêng cho `keycloak_db`, migration tách khỏi runtime và quyền DML tối thiểu. Đã đồng bộ SDD, hai bản Constitution, AGENTS và Plan theo [ADR bổ sung](../adr/adr-04-keycloak-schema-migration.md). `fc.exe /b .specify\memory\constitution.md specs\constitution.md` trả exit 0.
+
+Thêm `infra/keycloak/` (import realm, entrypoint cho migration/runtime, cấp quyền SQL và hướng dẫn), cùng `KeycloakIT` và fixture OAuth/JWT. Keycloak 26.7.0 chạy trên PostgreSQL 16.11 từ image khóa của S0. Lần kiểm thử đầu cho thấy migration và runtime khởi động được, nhưng probe sau Docker restart giữ cổng cũ. Fixture mới kiểm thử tạo lại Keycloak trên cùng PostgreSQL và chạy lại import. Lần kế tiếp kiểm thử phát hiện cổng TLS mở trước khi discovery sẵn sàng (HTTP 503), nên fixture chờ hostname issuer trả discovery qua TLS trước khi chạy OAuth. Các lượt đó trả exit 1.
+
+Log readiness xác nhận runtime cần `SELECT FOR UPDATE` trên `databasechangeloglock`. Cấp SELECT và UPDATE giới hạn ở cột `locked` cho bảng khóa, còn `databasechangelog` chỉ SELECT. Lượt root `clean verify` tiếp theo chạy 3 unit và 13 integration, một lỗi ở `KeycloakIT` do JWT thiếu `sub`, 0 skip. Realm khai báo mapper `oidc-sub-mapper` trong scope `basic` để kiểm thử lại.
+
+Ngày 2026-11-27, `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=KeycloakIT,FoundationSmokeIT" "-Dtest=ConstitutionMirrorTest" verify` trả exit 0. Một unit và ba integration đạt, 0 skip. Keycloak xác thực PKCE S256 và từ chối plain, ký JWT với issuer chuẩn, audience/role đúng và scope nội bộ chỉ dành cho client được cấp quyền. Scope vượt quyền bị từ chối 400 và sai secret bị từ chối 401. Thay Keycloak container và chạy lại import với mật khẩu đầu vào khác vẫn giữ `sub` và mật khẩu cũ. PostgreSQL từ chối DDL, sửa changelog, đổi vai trò và truy cập chéo DB qua tài khoản runtime.
+
+Root `mvnw.cmd -B -ntp clean verify` trả exit 0. Cả 3 unit và 13 integration đạt, 0 failure/error/skip.
+
+Module verify lần đầu trả exit 1 dù `KeycloakIT` đạt. Ba ca `RabbitTopologyIT` lỗi do Docker trả thông tin cổng rỗng ngay sau restart, khiến fixture giữ cổng AMQP cũ. Fixture cập nhật để chờ đủ ánh xạ cổng, Management API và kết nối AMQP thực trong thời hạn có sẵn. Các assertion topology, persistence và quyền broker giữ nguyên.
+
+Sau sửa fixture, `mvnw.cmd -B -ntp clean verify` và `mvnw.cmd -B -ntp -pl tests/infrastructure verify` đều trả exit 0. Mỗi lệnh chạy 3 unit và 13 integration, 16 pass, 0 failure/error/skip. Java 21.0.9, Maven 3.9.11, Docker Desktop 4.100.1, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Đã kiểm chứng các thuộc tính token liên quan AT-23/98/99 trong phạm vi IAM của T-006. HTTP status và authorization của resource server thuộc T-008/T-017/T-040.
+
+## T-006 — BLOCKED · 2026-11-26
+
+Đã đối chiếu trạng thái T-001–T-005 với hồ sơ PASS. Docker Desktop 4.100.1 và Engine Linux 29.9.3 phản hồi qua `docker version` với quyền được cấp (exit 0). Kiểm tra prerequisite bằng PowerShell trả về `specs/s0-s1` (exit 0). Hai bản constitution có cùng SHA-256.
+
+**Xung đột cần chủ dự án quyết định.** SDD §10.1 liệt kê `keycloak_db` trong ma trận và §10.3 quy định chung rằng Flyway sở hữu việc tạo/migrate schema, đồng thời cấm DDL cho tài khoản runtime. Plan §3 giao schema Keycloak cho chính Keycloak. PostgreSQL bootstrap T-004 đã tách `keycloak_migration` và `keycloak_runtime`, chỉ cấp CONNECT/USAGE cho runtime. Keycloak tự quản lý migration qua Liquibase. Quyết định C-14 trong `docs/adr/sdd-v2.0-corrections.md` chỉ xử lý HTTPS issuer, JWKS và DNS. [Tài liệu migration Keycloak](https://www.keycloak.org/docs/26.7.5/upgrading/#migrating-the-database)
+
+Cần xác nhận phạm vi của SDD §10.3 đối với `keycloak_db`. Phương án trình duyệt là áp dụng ngoại lệ Flyway riêng cho Keycloak, chạy migration Liquibase bằng `keycloak_migration` và vận hành bằng `keycloak_runtime` với quyền DML cần thiết. Chưa sửa schema, cấu hình hay baseline. Diff của T-006 chỉ thêm mục bằng chứng này. Chưa chạy `KeycloakIT` hoặc Maven verify cho task, nên AT-23, AT-98 và AT-99 chưa được xác minh ở T-006. Giữ ô T-006 mở. T-007–T-014 chờ dependency.
+
+## T-005 — PASS · 2026-11-26
+
+Thêm `infra/rabbitmq/bootstrap.sh`, cấu hình guest loopback `infra/rabbitmq/30-sdu.conf`, dịch vụ RabbitMQ và volume trong Compose và `RabbitTopologyIT`. Giữ nguyên `definitions.json` sau khi đối chiếu đủ 26 binding với SDD §19. Tách quyền quản trị qua CLI cục bộ, sáu tài khoản runtime theo exchange/routing key/queue và observer chỉ đọc topology qua management.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=RabbitTopologyIT verify` trước implementation | 1 | Ca đỏ ở setup vì broker chưa có topology. |
+| `bash -n infra/rabbitmq/bootstrap.sh`, `docker compose -f infra/compose/compose.yaml config --quiet`, đối chiếu topology với SDD | 0 | Cấu hình hợp lệ. 26 binding và 10 queue khớp. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 3 unit và 12 integration, 15 pass, 0 fail, 0 error, 0 skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure verify` | 0 | 15 pass, 0 fail, 0 error, 0 skip. |
+
+RabbitMQ 4.1.4 và PostgreSQL 16.11 trên Docker Desktop 4.100.1. Xác nhận 10 quorum queue bền, 5 policy DLX, quyền runtime giới hạn, giữ persistent message sau Docker restart (AT-76) và phục hồi cùng message sau mất route DLQ (AT-74). AT-62 xác minh phát hiện binding thiếu. Kiểm chứng publisher chặn event bị ảnh hưởng thuộc T-026. Lượt đầu sau implementation chưa qua vì fixture giữ cổng cũ sau Docker restart và chờ ngắn hơn chu kỳ DLX. Lượt xanh đọc cổng thực sau restart và rút nhịp retry riêng trong fixture, vẫn chờ broker báo lỗi định tuyến và kiểm byte message sau phục hồi.
+
+## T-004 — PASS · 2026-11-26
+
+Thêm `infra/sql/bootstrap.sh`, dịch vụ PostgreSQL nội bộ trong `infra/compose/compose.yaml` và `DatabaseIsolationIT`. `.gitattributes` đặt LF cho shell script. PostgreSQL lấy secret từ file mount. Quyền bootstrap admin, migration owner và runtime được tách. Mỗi runtime role được cấp CONNECT và USAGE trong DB của mình. DML do migration sở hữu cấp theo bảng, theo ADR-04 và SDD §27.7.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=DatabaseIsolationIT verify` trước implementation | 1 | 3 ca đỏ do role/DB chưa được bootstrap. |
+| `bash -n infra/sql/bootstrap.sh` và `docker compose -f infra/compose/compose.yaml config --quiet` | 0 | Script và Compose hợp lệ với image lock và đường dẫn secret được cấp qua môi trường. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 3 unit và 7 integration, 10 pass, 0 fail, 0 error, 0 skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure verify` | 0 | 10 pass, 0 fail, 0 error, 0 skip. |
+
+PostgreSQL 16.11/RabbitMQ 4.1.4 trên Docker Desktop 4.100.1 của T-003. Test xác nhận 8 DB, 16 role và 24 OID được giữ sau bootstrap lần hai, cùng dữ liệu ghi bằng migration owner. Runtime login đúng DB, bị chặn kết nối chéo và DB quản trị, không có quyền tạo bảng, schema hoặc bảng tạm. AT-102 đạt với Billing runtime bị từ chối ở Enrollment DB. Compose foundation đầy đủ thuộc T-007.
+
+## T-003 — PASS · 2026-11-26
+
+Thay đổi root và tám POM module ứng dụng, `tests/infrastructure/pom.xml`, `VersionPolicyTest`, `PlatformCompatibilityTest`, helper `LockedImages` và cấu hình hai test infrastructure hiện có. Thêm `infra/images.lock.env` và [ma trận phiên bản](version-matrix.md). Bổ sung tiêu chí metrics ở T-026, T-027, T-033 và T-041 theo SDD §28.3. Các module nghiệp vụ hiện có POM, phù hợp ranh giới ADR-01.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dtest=VersionPolicyTest test` trước implementation | 1 | Đúng ca đỏ. Reactor bootstrap chưa có tám module dự kiến. |
+| `docker buildx imagetools inspect` cho 5 image và `node.exe --version`, `npm.cmd --version` | 0 | Xác nhận 5 registry manifest digest, Node 22.23.5 và npm 10.9.9. |
+| `.\mvnw.cmd -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom -Doutput=target/s0-effective-pom.xml` | 0 | Đọc được 10 project gồm root và 9 module. Kiểm tra bản resolved của Boot, Gateway, Camel/CXF, Spring AMQP, Flyway, Hibernate và JDBC. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | Reactor green. 3 unit test và 4 integration test, 7 pass, 0 fail, 0 error, 0 skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure verify` | 0 | 7 pass, 0 fail, 0 error, 0 skip. |
+
+Windows 11, Docker Desktop 4.100.1/Engine 29.9.3, Java 21.0.9, Maven 3.9.11. Suite khởi tạo Gateway reactive, Cloud verifier, Camel context và CXF bus theo BOM khóa. Testcontainers khởi động PostgreSQL, RabbitMQ và Ryuk qua digest. AT-110 đầy đủ thuộc T-007. Lần xuất effective POM đầu chỉ ra thiếu version cho artifact CXF core trong BOM starter. Đã chuyển sang starter CXF do BOM quản lý và xác minh lại.
+
 ## T-002 — PASS · 2026-11-26
 
 SDD, hồ sơ ADR, constitution và bản mirror, data dictionary, spec, plan, tasks, OpenAPI Catalog/Enrollment, AsyncAPI và hai schema Enrollment đã đồng bộ các quyết định C-01–C-15 và C1/C2/C3/A1/E1. DDL Catalog/Enrollment và bản sao trong plan có `resource_id` cùng deferred check cho claim. Enrollment reference DDL áp giới hạn phí đã duyệt. `tests/infrastructure/pom.xml` cấu hình vị trí tài liệu cho `ConstitutionMirrorTest` và `ReferenceIdempotencyIT`. `AGENTS.md` và `VALIDATION.md` ghi nhận quy phạm và trạng thái kiểm chứng mới.

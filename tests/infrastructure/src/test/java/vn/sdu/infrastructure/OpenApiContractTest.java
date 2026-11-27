@@ -1,0 +1,217 @@
+package vn.sdu.infrastructure;
+
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+import tools.jackson.dataformat.yaml.YAMLMapper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class OpenApiContractTest {
+    private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root"));
+    private static final Path OPENAPI = ROOT.resolve("contracts/openapi");
+    private static final List<String> OWNERS = List.of("student", "catalog", "enrollment", "billing", "analytics", "integration");
+    private static final JsonMapper JSON = new JsonMapper();
+    private static final YAMLMapper YAML = new YAMLMapper();
+    private static final SchemaRegistry SCHEMAS = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12);
+
+    @Test
+    void allSixContractsParse() {
+        for (String owner : OWNERS) {
+            JsonNode document = document(owner);
+            assertEquals("3.1.0", document.required("openapi").asString(), owner);
+            assertTrue(document.required("info").required("title").isString(), owner);
+            assertFalse(document.required("paths").isEmpty(), owner);
+            walk(document, node -> {
+                if (node.has("$ref")) {
+                    String ref = node.required("$ref").asString();
+                    assertTrue(ref.startsWith("#/") && !document.at(ref.substring(1)).isMissingNode(), owner + ": " + ref);
+                }
+                if (node.has("schema")) {
+                    validateExamples(document, node);
+                }
+            });
+        }
+    }
+
+    @Test
+    void noInternalGatewayRoutes() throws Exception {
+        String gateway = Files.readString(ROOT.resolve("apps/gateway/src/main/resources/application-foundation.yaml"));
+        for (String line : gateway.lines().filter(line -> line.contains("Path=")).toList()) {
+            assertFalse(line.contains("/internal"), line);
+        }
+        for (String owner : OWNERS) {
+            JsonNode paths = document(owner).required("paths");
+            paths.properties().stream().filter(entry -> entry.getKey().startsWith("/internal/"))
+                    .forEach(entry -> entry.getValue().valueStream()
+                            .filter(operation -> operation.isObject() && operation.has("responses"))
+                            .forEach(operation -> {
+                                assertTrue(operation.has("x-required-scope"), entry.getKey());
+                                assertFalse(operation.has("x-required-roles"), entry.getKey());
+                            }));
+        }
+    }
+
+    @Test
+    void publicPathOwnersUnique() {
+        Set<String> paths = new HashSet<>();
+        for (String owner : OWNERS) {
+            document(owner).required("paths").propertyNames().stream().filter(path -> path.startsWith("/api/"))
+                    .forEach(path -> assertTrue(paths.add(path.replaceAll("\\{[^}]+}", "{}")), path));
+        }
+    }
+
+    @Test
+    void registrationRejectsStudentId() {
+        var doc = document("enrollment");
+        var operation = doc.required("paths").required("/api/v1/registrations").required("post");
+        var request = operation.required("requestBody").required("content").required("application/json").required("schema");
+        String id = "10000000-0000-4000-8000-000000000001";
+        ObjectNode body = JSON.createObjectNode().put("sectionId", id);
+        assertValid(schema(doc, request), body);
+        body.put("studentId", id);
+        assertInvalid(schema(doc, request), body);
+    }
+
+    @Test
+    void accountingStatusEnforcesStateShapeAndAuthoritativeTimestamps() {
+        var doc = document("integration");
+        var content = doc.required("paths").required("/api/v1/invoices/{id}/sync-status").required("get")
+                .required("responses").required("200").required("content").required("application/json");
+        Schema schema = schema(doc, content.required("schema"));
+        var examples = content.required("examples");
+        ObjectNode unpaid = example(examples, "unpaid");
+        ObjectNode pending = example(examples, "paidEventPending");
+        assertValid(schema, unpaid);
+        assertValid(schema, pending);
+        assertValid(schema, example(examples, "synchronized"));
+        assertInvalid(schema, unpaid.deepCopy().put("desiredVersion", 1));
+        assertInvalid(schema, pending.deepCopy().putNull("resourceKey"));
+        assertInvalid(schema, pending.deepCopy().put("desiredVersion", 0));
+        assertInvalid(schema, pending.deepCopy().put("target", "MOODLE"));
+        assertInvalid(schema, pending.deepCopy().put("updatedAt", "2026-02-30T00:00:00Z"));
+        assertInvalid(schema, pending.deepCopy().put("updatedAt", "2026-12-16T01:00:00+01:00"));
+        for (String field : unpaid.propertyNames()) {
+            ObjectNode missing = unpaid.deepCopy();
+            missing.remove(field);
+            assertInvalid(schema, missing);
+        }
+    }
+
+    @Test
+    void internalInvoiceOwnershipDistinguishesPaidTimestamps() {
+        var doc = document("billing");
+        var content = doc.required("paths").required("/internal/v1/invoices/{id}/ownership").required("get")
+                .required("responses").required("200").required("content").required("application/json");
+        Schema schema = schema(doc, content.required("schema"));
+        ObjectNode paid = example(content.required("examples"), "paid");
+        ObjectNode unpaid = example(content.required("examples"), "unpaid");
+        assertValid(schema, paid);
+        assertValid(schema, unpaid);
+        assertInvalid(schema, paid.deepCopy().putNull("paidAt"));
+        assertInvalid(schema, unpaid.deepCopy().put("paidAt", "2026-12-16T02:00:00Z"));
+        ObjectNode missingTimestamp = paid.deepCopy();
+        missingTimestamp.remove("updatedAt");
+        assertInvalid(schema, missingTimestamp);
+    }
+
+    @Test
+    void alertEvidenceIsClosedAndSelectedByRule() {
+        var doc = document("analytics");
+        var content = doc.required("paths").required("/api/v1/alerts").required("get").required("responses")
+                .required("200").required("content").required("application/json");
+        var examples = content.required("examples");
+        Schema alert = schema(doc, doc.required("components").required("schemas").required("Alert"));
+        ObjectNode low = alertItem(examples, "lowCredits");
+        ObjectNode overdue = alertItem(examples, "overduePayment");
+        ObjectNode failed = alertItem(examples, "integrationFailure");
+        for (ObjectNode item : List.of(low, overdue, failed)) {
+            assertValid(alert, item);
+            assertValid(alert, item.deepCopy().put("status", "RESOLVED").put("resolvedAt", "2026-12-17T00:00:00Z"));
+            ObjectNode extra = item.deepCopy();
+            ((ObjectNode) extra.required("evidence")).put("unknown", true);
+            assertInvalid(alert, extra);
+            for (String field : item.required("evidence").propertyNames()) {
+                ObjectNode missing = item.deepCopy();
+                ((ObjectNode) missing.required("evidence")).remove(field);
+                assertInvalid(alert, missing);
+            }
+        }
+        assertInvalid(alert, low.deepCopy().put("ruleCode", "OVERDUE_PAYMENT"));
+        assertInvalid(alert, replaceEvidence(low, "threshold", JSON.readTree("11")));
+        assertInvalid(alert, replaceEvidence(low, "activeCredits", JSON.readTree("25")));
+        assertInvalid(alert, replaceEvidence(overdue, "amountVnd", JSON.readTree("9007199254740992")));
+        assertInvalid(alert, replaceEvidence(overdue, "invoiceStatus", JSON.readTree("\"PAID\"")));
+        assertInvalid(alert, replaceEvidence(failed, "syncStatus", JSON.readTree("\"SUCCESS\"")));
+        assertInvalid(alert, replaceEvidence(failed, "resourceKey", JSON.readTree("\"\"")));
+    }
+
+    private static ObjectNode alertItem(JsonNode examples, String name) {
+        return (ObjectNode) example(examples, name).required("items").required(0);
+    }
+
+    private static ObjectNode replaceEvidence(ObjectNode original, String field, JsonNode value) {
+        ObjectNode changed = original.deepCopy();
+        ((ObjectNode) changed.required("evidence")).set(field, value);
+        return changed;
+    }
+
+    private static ObjectNode example(JsonNode examples, String name) {
+        return (ObjectNode) examples.required(name).required("value");
+    }
+
+    private static JsonNode document(String owner) {
+        Path path = OPENAPI.resolve(owner + "-v1.yaml");
+        assertTrue(Files.isRegularFile(path), "Missing canonical contract " + path.getFileName());
+        return YAML.readTree(path.toFile());
+    }
+
+    private static Schema schema(JsonNode document, JsonNode definition) {
+        ObjectNode wrapper = ((ObjectNode) definition).deepCopy();
+        wrapper.set("components", document.required("components"));
+        return SCHEMAS.getSchema(wrapper.toString(), InputFormat.JSON);
+    }
+
+    private static void validateExamples(JsonNode document, JsonNode media) {
+        if (media.has("example") || media.has("examples")) {
+            Schema schema = schema(document, media.required("schema"));
+            if (media.has("example")) {
+                assertValid(schema, media.required("example"));
+            }
+            if (media.has("examples")) {
+                for (JsonNode example : media.required("examples")) {
+                    assertValid(schema, example.required("value"));
+                }
+            }
+        }
+    }
+
+    private static void assertValid(Schema schema, JsonNode value) {
+        var errors = schema.validate(value.toString(), InputFormat.JSON,
+                context -> context.executionConfig(config -> config.formatAssertionsEnabled(true)));
+        assertTrue(errors.isEmpty(), errors::toString);
+    }
+
+    private static void assertInvalid(Schema schema, JsonNode value) {
+        var errors = schema.validate(value.toString(), InputFormat.JSON,
+                context -> context.executionConfig(config -> config.formatAssertionsEnabled(true)));
+        assertFalse(errors.isEmpty(), value::toString);
+    }
+
+    private static void walk(JsonNode node, java.util.function.Consumer<JsonNode> visit) {
+        visit.accept(node);
+        node.forEach(child -> walk(child, visit));
+    }
+}

@@ -18,6 +18,8 @@ Version: 2.0.0 | Ratified: 2026-11-26 (SDD v2.0 design approval) | Implementatio
 | ADR-09 | Explainable rule-based Analytics: LOW_CREDITS, OVERDUE_PAYMENT, INTEGRATION_FAILURE; no AI/ML. |
 | ADR-10 | Single-node Docker Compose, persistent volumes, reproducible bootstrap/recovery; no HA/zero downtime claims. |
 
+The ADR-04 supplement (`docs/adr/adr-04-keycloak-schema-migration.md`) requires Flyway for SDU application databases and grants a sole exception to `keycloak_db`. Use the pinned Keycloak Liquibase migrations in a separate step with `keycloak_migration`. The normal server uses migration strategy `validate` with `keycloak_runtime`, limited to CONNECT, USAGE and necessary DML. Runtime has no ownership, DDL or cross-database access.
+
 ### II. Business invariants (NV-01–NV-24 frozen)
 | ID | Mandatory rule |
 |---|---|

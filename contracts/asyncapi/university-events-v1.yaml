@@ -412,7 +412,9 @@ components:
       title: StudentStatusChanged.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/student-status-changed-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/student-status-changed-v1.json
       correlationId:
         location: $message.payload#/correlationId
     SectionPublished:
@@ -420,7 +422,9 @@ components:
       title: SectionPublished.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/section-published-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/section-published-v1.json
       correlationId:
         location: $message.payload#/correlationId
     TermRegistrationPrepared:
@@ -428,7 +432,9 @@ components:
       title: TermRegistrationPrepared.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/term-registration-prepared-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/term-registration-prepared-v1.json
       correlationId:
         location: $message.payload#/correlationId
     TermRegistrationReady:
@@ -436,7 +442,9 @@ components:
       title: TermRegistrationReady.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/term-registration-ready-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/term-registration-ready-v1.json
       correlationId:
         location: $message.payload#/correlationId
     TermRegistrationOpened:
@@ -444,7 +452,9 @@ components:
       title: TermRegistrationOpened.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/term-registration-opened-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/term-registration-opened-v1.json
       correlationId:
         location: $message.payload#/correlationId
     TermRegistrationClosed:
@@ -452,7 +462,9 @@ components:
       title: TermRegistrationClosed.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/term-registration-closed-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/term-registration-closed-v1.json
       correlationId:
         location: $message.payload#/correlationId
     EnrollmentCreated:
@@ -460,7 +472,9 @@ components:
       title: EnrollmentCreated.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/enrollment-created-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/enrollment-created-v1.json
       correlationId:
         location: $message.payload#/correlationId
     EnrollmentCancelled:
@@ -468,7 +482,9 @@ components:
       title: EnrollmentCancelled.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/enrollment-cancelled-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/enrollment-cancelled-v1.json
       correlationId:
         location: $message.payload#/correlationId
     InvoiceIssued:
@@ -476,7 +492,9 @@ components:
       title: InvoiceIssued.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/invoice-issued-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/invoice-issued-v1.json
       correlationId:
         location: $message.payload#/correlationId
     PaymentRecorded:
@@ -484,7 +502,9 @@ components:
       title: PaymentRecorded.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/payment-recorded-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/payment-recorded-v1.json
       correlationId:
         location: $message.payload#/correlationId
     IntegrationStatusChanged:
@@ -492,6 +512,8 @@ components:
       title: IntegrationStatusChanged.v1
       contentType: application/json
       payload:
-        $ref: ../json-schema/integration-status-changed-v1.json
+        schemaFormat: 'application/schema+json;version=draft-2020-12'
+        schema:
+          $ref: ../json-schema/integration-status-changed-v1.json
       correlationId:
         location: $message.payload#/correlationId

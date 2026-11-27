@@ -1,0 +1,712 @@
+openapi: "3.1.0"
+info:
+  title: "SDU Analytics API"
+  version: "1.0.0"
+paths:
+  "/api/v1/dashboard":
+    get:
+      summary: "Read role-authorized dashboard sections"
+      x-required-roles: ["ACADEMIC_ADMIN","FINANCE_ADMIN","SYSTEM_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "termId"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Dashboard"
+              examples:
+                dashboard:
+                  value:
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    asOf: "2026-12-16T02:01:00Z"
+                    freshnessStatus: "FRESH"
+                    snapshotComplete: true
+                    academic:
+                      activeRegistrations: 100
+                      totalRegisteredCredits: 300
+                      lowCreditAlerts: 12
+                    financial:
+                      issuedInvoices: 40
+                      paidInvoices: 20
+                      issuedAmountVnd: 135000000
+                      paidAmountVnd: 67500000
+                      overdueInvoices: 0
+                    integration:
+                      pendingTasks: 2
+                      successfulTasks: 118
+                      failedTasks: 0
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/alerts":
+    get:
+      summary: "List alerts visible to the caller by rule"
+      x-required-roles: ["ACADEMIC_ADMIN","FINANCE_ADMIN","SYSTEM_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "termId"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "ruleCode"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["LOW_CREDITS","OVERDUE_PAYMENT","INTEGRATION_FAILURE"]
+        -
+          name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["OPEN","RESOLVED"]
+        -
+          name: "page"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 0
+            maximum: 9007199254740991
+            default: 0
+        -
+          name: "size"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/AlertPage"
+              examples:
+                lowCredits:
+                  value:
+                    items:
+                      -
+                        alertId: "85000000-0000-4000-8000-000000000001"
+                        ruleCode: "LOW_CREDITS"
+                        ruleVersion: 1
+                        studentId: "10000000-0000-4000-8000-000000000001"
+                        termId: "20000000-0000-4000-8000-000000000001"
+                        severity: "WARNING"
+                        status: "OPEN"
+                        evidence:
+                          studentId: "10000000-0000-4000-8000-000000000001"
+                          termId: "20000000-0000-4000-8000-000000000001"
+                          activeCredits: 9
+                          threshold: 12
+                          closureId: "21000000-0000-4000-8000-000000000001"
+                          cohortAsOf: "2026-12-15T10:00:01Z"
+                        detectedAt: "2026-12-15T10:05:00Z"
+                        resolvedAt: null
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+                overduePayment:
+                  value:
+                    items:
+                      -
+                        alertId: "85000000-0000-4000-8000-000000000001"
+                        ruleCode: "OVERDUE_PAYMENT"
+                        ruleVersion: 1
+                        studentId: "10000000-0000-4000-8000-000000000001"
+                        termId: "20000000-0000-4000-8000-000000000001"
+                        severity: "WARNING"
+                        status: "OPEN"
+                        evidence:
+                          invoiceId: "60000000-0000-4000-8000-000000000001"
+                          studentId: "10000000-0000-4000-8000-000000000001"
+                          termId: "20000000-0000-4000-8000-000000000001"
+                          amountVnd: 1350000
+                          currency: "VND"
+                          invoiceStatus: "ISSUED"
+                          dueAt: "2026-12-31T16:59:59Z"
+                          evaluatedAt: "2026-12-31T17:00:00Z"
+                        detectedAt: "2026-12-31T17:00:00Z"
+                        resolvedAt: null
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+                integrationFailure:
+                  value:
+                    items:
+                      -
+                        alertId: "85000000-0000-4000-8000-000000000001"
+                        ruleCode: "INTEGRATION_FAILURE"
+                        ruleVersion: 1
+                        studentId: "10000000-0000-4000-8000-000000000001"
+                        termId: "20000000-0000-4000-8000-000000000001"
+                        severity: "WARNING"
+                        status: "OPEN"
+                        evidence:
+                          taskId: "81000000-0000-4000-8000-000000000001"
+                          sourceAggregateId: "50000000-0000-4000-8000-000000000001"
+                          target: "MOODLE"
+                          resourceKey: "10000000-0000-4000-8000-000000000001:30000000-0000-4000-8000-000000000001"
+                          desiredVersion: 1
+                          statusVersion: 1
+                          syncStatus: "FAILED_NONRETRYABLE"
+                          lastErrorCode: "MAPPING_NOT_FOUND"
+                          updatedAt: "2026-12-02T03:00:04Z"
+                        detectedAt: "2026-12-02T03:00:04Z"
+                        resolvedAt: null
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+      x-rule-roles:
+        LOW_CREDITS: "ACADEMIC_ADMIN"
+        OVERDUE_PAYMENT: "FINANCE_ADMIN"
+        INTEGRATION_FAILURE: "SYSTEM_ADMIN"
+components:
+  securitySchemes:
+    userToken:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+  schemas:
+    Error:
+      type: "object"
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        message:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+        traceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        details:
+          type: "object"
+      required: ["code","message","traceId"]
+      additionalProperties: false
+    LowCreditsEvidence:
+      type: "object"
+      required: ["studentId","termId","activeCredits","threshold","closureId","cohortAsOf"]
+      additionalProperties: false
+      properties:
+        studentId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        activeCredits:
+          type: "integer"
+          minimum: 0
+          maximum: 24
+        threshold:
+          const: 12
+        closureId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        cohortAsOf:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    OverduePaymentEvidence:
+      type: "object"
+      required: ["invoiceId","studentId","termId","amountVnd","currency","invoiceStatus","dueAt","evaluatedAt"]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        studentId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        amountVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        currency:
+          const: "VND"
+        invoiceStatus:
+          const: "ISSUED"
+        dueAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        evaluatedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    IntegrationFailureEvidence:
+      type: "object"
+      required: ["taskId","sourceAggregateId","target","resourceKey","desiredVersion","statusVersion","syncStatus","lastErrorCode","updatedAt"]
+      additionalProperties: false
+      properties:
+        taskId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        sourceAggregateId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        target:
+          type: "string"
+          enum: ["MOODLE","ACCOUNTING"]
+        resourceKey:
+          type: "string"
+          minLength: 1
+        desiredVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        statusVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        syncStatus:
+          type: "string"
+          enum: ["FAILED","FAILED_NONRETRYABLE"]
+        lastErrorCode:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        updatedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    LowCreditsAlert:
+      type: "object"
+      required: ["alertId","ruleCode","ruleVersion","studentId","termId","severity","status","evidence","detectedAt","resolvedAt"]
+      additionalProperties: false
+      properties:
+        alertId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        ruleCode:
+          const: "LOW_CREDITS"
+        ruleVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        studentId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        termId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        severity:
+          type: "string"
+          enum: ["WARNING","CRITICAL"]
+        status:
+          type: "string"
+          enum: ["OPEN","RESOLVED"]
+        evidence:
+          $ref: "#/components/schemas/LowCreditsEvidence"
+        detectedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        resolvedAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+      if:
+        properties:
+          status:
+            const: "RESOLVED"
+      then:
+        properties:
+          resolvedAt:
+            type: "string"
+            format: "date-time"
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+      else:
+        properties:
+          resolvedAt:
+            type: "null"
+    OverduePaymentAlert:
+      type: "object"
+      required: ["alertId","ruleCode","ruleVersion","studentId","termId","severity","status","evidence","detectedAt","resolvedAt"]
+      additionalProperties: false
+      properties:
+        alertId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        ruleCode:
+          const: "OVERDUE_PAYMENT"
+        ruleVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        studentId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        termId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        severity:
+          type: "string"
+          enum: ["WARNING","CRITICAL"]
+        status:
+          type: "string"
+          enum: ["OPEN","RESOLVED"]
+        evidence:
+          $ref: "#/components/schemas/OverduePaymentEvidence"
+        detectedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        resolvedAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+      if:
+        properties:
+          status:
+            const: "RESOLVED"
+      then:
+        properties:
+          resolvedAt:
+            type: "string"
+            format: "date-time"
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+      else:
+        properties:
+          resolvedAt:
+            type: "null"
+    IntegrationFailureAlert:
+      type: "object"
+      required: ["alertId","ruleCode","ruleVersion","studentId","termId","severity","status","evidence","detectedAt","resolvedAt"]
+      additionalProperties: false
+      properties:
+        alertId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        ruleCode:
+          const: "INTEGRATION_FAILURE"
+        ruleVersion:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        studentId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        termId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        severity:
+          type: "string"
+          enum: ["WARNING","CRITICAL"]
+        status:
+          type: "string"
+          enum: ["OPEN","RESOLVED"]
+        evidence:
+          $ref: "#/components/schemas/IntegrationFailureEvidence"
+        detectedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        resolvedAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+      if:
+        properties:
+          status:
+            const: "RESOLVED"
+      then:
+        properties:
+          resolvedAt:
+            type: "string"
+            format: "date-time"
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+      else:
+        properties:
+          resolvedAt:
+            type: "null"
+    Alert:
+      description: "On resolution, retain the most recent violation evidence and set resolvedAt to the time of resolution."
+      oneOf:
+        -
+          $ref: "#/components/schemas/LowCreditsAlert"
+        -
+          $ref: "#/components/schemas/OverduePaymentAlert"
+        -
+          $ref: "#/components/schemas/IntegrationFailureAlert"
+      discriminator:
+        propertyName: "ruleCode"
+        mapping:
+          LOW_CREDITS: "#/components/schemas/LowCreditsAlert"
+          OVERDUE_PAYMENT: "#/components/schemas/OverduePaymentAlert"
+          INTEGRATION_FAILURE: "#/components/schemas/IntegrationFailureAlert"
+    AlertPage:
+      type: "object"
+      required: ["items","page","size","totalElements","totalPages"]
+      additionalProperties: false
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Alert"
+        page:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        size:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        totalPages:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+    Dashboard:
+      type: "object"
+      required: ["termId","asOf","freshnessStatus","snapshotComplete"]
+      additionalProperties: false
+      properties:
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        asOf:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        freshnessStatus:
+          type: "string"
+          enum: ["FRESH","STALE","INCOMPLETE"]
+        snapshotComplete:
+          type: "boolean"
+        academic:
+          type: "object"
+          required: ["activeRegistrations","totalRegisteredCredits","lowCreditAlerts"]
+          additionalProperties: false
+          properties:
+            activeRegistrations:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            totalRegisteredCredits:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            lowCreditAlerts:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+        financial:
+          type: "object"
+          required: ["issuedInvoices","paidInvoices","issuedAmountVnd","paidAmountVnd","overdueInvoices"]
+          additionalProperties: false
+          properties:
+            issuedInvoices:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            paidInvoices:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            issuedAmountVnd:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            paidAmountVnd:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            overdueInvoices:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+        integration:
+          type: "object"
+          required: ["pendingTasks","successfulTasks","failedTasks"]
+          additionalProperties: false
+          properties:
+            pendingTasks:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            successfulTasks:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991
+            failedTasks:
+              type: "integer"
+              minimum: 0
+              maximum: 9007199254740991

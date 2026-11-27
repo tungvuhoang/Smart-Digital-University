@@ -13,7 +13,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.RabbitMQContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,7 +24,7 @@ class FoundationSmokeIT {
     @Test
     void postgresAcceptsQuery() throws Exception {
         try (PostgreSQLContainer<?> postgres =
-                new PostgreSQLContainer<>(DockerImageName.parse("postgres:16.11"))) {
+                new PostgreSQLContainer<>(LockedImages.postgres())) {
             postgres.start();
             try (Connection connection = DriverManager.getConnection(
                          postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
@@ -41,7 +40,7 @@ class FoundationSmokeIT {
     @Test
     void rabbitmqRoundTrip() throws Exception {
         try (RabbitMQContainer rabbitmq =
-                new RabbitMQContainer(DockerImageName.parse("rabbitmq:4.1.4-management"))) {
+                new RabbitMQContainer(LockedImages.rabbitmq())) {
             rabbitmq.start();
             ConnectionFactory factory = new ConnectionFactory();
             factory.setUri(rabbitmq.getAmqpUrl());

@@ -1,0 +1,35 @@
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          httpclient:
+            ssl:
+              trusted-x509-certificates:
+                - file:/run/sdu/tls/issuer-ca.pem
+          routes:
+            - id: keycloak-oidc
+              uri: ${SDU_ISSUER_UPSTREAM}
+              predicates:
+                - Path=/realms/sdu/.well-known/openid-configuration,/realms/sdu/protocol/openid-connect/auth,/realms/sdu/protocol/openid-connect/token,/realms/sdu/protocol/openid-connect/certs,/realms/sdu/protocol/openid-connect/logout,/realms/sdu/protocol/openid-connect/login-status-iframe.html/**,/realms/sdu/protocol/openid-connect/3p-cookies/**,/realms/sdu/login-actions/**,/resources/**
+server:
+  port: 8443
+  ssl:
+    key-store: file:/run/sdu/tls/https.p12
+    key-store-type: PKCS12
+sdu:
+  gateway:
+    issuer: ${SDU_IAM_BASE_URL}/realms/sdu
+    jwks-uri: ${SDU_ISSUER_UPSTREAM}/realms/sdu/protocol/openid-connect/certs
+    issuer-ca: file:/run/sdu/tls/issuer-ca.pem
+    web-origin: ${SDU_WEB_ORIGIN}
+management:
+  server:
+    address: 127.0.0.1
+    port: 8081
+    ssl:
+      enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health

@@ -1,0 +1,1308 @@
+openapi: "3.1.0"
+info:
+  title: "SDU Billing API"
+  version: "1.0.0"
+  description: "S0-S1 active surface. Later sprint contracts must be validated separately before S0 gate."
+paths:
+  "/api/v1/admin/terms/{id}/fee-policy":
+    put:
+      operationId: "putFeePolicy"
+      description: "Required roles: FINANCE_ADMIN"
+      security:
+        -
+          userToken: []
+      x-required-roles: ["FINANCE_ADMIN"]
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "If-Match"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            pattern: "^\"[1-9][0-9]*\"$"
+          description: "Required if policy already exists and is DRAFT."
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/FeePolicyPut"
+      responses:
+        "200":
+          description: "Successful result"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FeePolicy"
+          headers:
+            ETag:
+              schema:
+                type: "string"
+                pattern: "^\"[1-9][0-9]*\"$"
+        "201":
+          description: "Successful result"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FeePolicy"
+          headers:
+            ETag:
+              schema:
+                type: "string"
+                pattern: "^\"[1-9][0-9]*\"$"
+        "400":
+          description: "INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "UNAUTHENTICATED, INVALID_TOKEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "FORBIDDEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "RESOURCE_NOT_FOUND"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT, CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY, SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED, REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION, DUPLICATE_CODE"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "412":
+          description: "VERSION_MISMATCH"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "REQUEST_TOO_LARGE"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "428":
+          description: "PRECONDITION_REQUIRED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "RATE_LIMIT_EXCEEDED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "INTERNAL_ERROR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE, ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/internal/v1/terms/{id}/fee-policy":
+    get:
+      operationId: "getFeePolicy"
+      description: "Required scope: billing.fee-policy.read"
+      security:
+        -
+          serviceToken: ["billing.fee-policy.read"]
+      x-required-scope: "billing.fee-policy.read"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      responses:
+        "200":
+          description: "Successful result"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FeePolicy"
+        "400":
+          description: "INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "UNAUTHENTICATED, INVALID_TOKEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "FORBIDDEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "RESOURCE_NOT_FOUND"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "INTERNAL_ERROR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE, ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/internal/v1/terms/{id}/fee-policy/freeze":
+    post:
+      operationId: "freezeFeePolicy"
+      description: "Required scope: billing.fee-policy.freeze"
+      security:
+        -
+          serviceToken: ["billing.fee-policy.freeze"]
+      x-required-scope: "billing.fee-policy.freeze"
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/FreezeRequest"
+      responses:
+        "200":
+          description: "Successful result"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FeePolicy"
+        "400":
+          description: "INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "UNAUTHENTICATED, INVALID_TOKEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "FORBIDDEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "RESOURCE_NOT_FOUND"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "ALREADY_ENROLLED, SUBJECT_DUPLICATE, SECTION_FULL, SCHEDULE_CONFLICT, CREDIT_LIMIT_EXCEEDED, REGISTRATION_CLOSED, REGISTRATION_NOT_OPEN, TERM_NOT_READY, SECTION_NOT_READY, TERM_NOT_CLOSED, CLOSING_NOT_ALLOWED_YET, IDEMPOTENCY_KEY_REUSED, REQUEST_IN_PROGRESS, IMMUTABLE_RESOURCE, SNAPSHOT_CONFLICT, CONCURRENT_PREPARATION, DUPLICATE_CODE"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "REQUEST_TOO_LARGE"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "STUDENT_INACTIVE, INVALID_BUSINESS_CONFIGURATION"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "INTERNAL_ERROR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE, ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/invoices/me":
+    get:
+      summary: "List the student's invoices"
+      x-required-roles: ["STUDENT"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "termId"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["DRAFT","ISSUED","PAID","VOID"]
+        -
+          name: "page"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 0
+            maximum: 9007199254740991
+            default: 0
+        -
+          name: "size"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/InvoicePage"
+              examples:
+                invoices:
+                  value:
+                    items:
+                      -
+                        invoiceId: "60000000-0000-4000-8000-000000000001"
+                        studentId: "10000000-0000-4000-8000-000000000001"
+                        termId: "20000000-0000-4000-8000-000000000001"
+                        status: "ISSUED"
+                        currency: "VND"
+                        totalCredits: 3
+                        amountVnd: 1350000
+                        dueAt: "2026-12-31T16:59:59Z"
+                        issuedAt: "2026-12-15T10:05:00Z"
+                        paidAt: null
+                        version: 2
+                        lines:
+                          -
+                            registrationId: "50000000-0000-4000-8000-000000000001"
+                            courseId: "40000000-0000-4000-8000-000000000001"
+                            courseCode: "DBI101"
+                            sectionId: "30000000-0000-4000-8000-000000000001"
+                            credits: 3
+                            unitPriceVnd: 450000
+                            lineAmountVnd: 1350000
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/invoices/{id}/simulate-payment":
+    post:
+      summary: "Record simulated payment for an issued invoice"
+      x-required-roles: ["FINANCE_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "Idempotency-Key"
+          in: "header"
+          required: true
+          schema:
+            type: "string"
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: []
+              additionalProperties: false
+              properties: {}
+            example: {}
+      responses:
+        "201":
+          description: "Created"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PaymentRecorded"
+              examples:
+                recorded:
+                  value:
+                    paymentId: "70000000-0000-4000-8000-000000000001"
+                    invoiceId: "60000000-0000-4000-8000-000000000001"
+                    status: "PAID"
+                    amountVnd: 1350000
+                    currency: "VND"
+                    paymentMethod: "SIMULATED"
+                    paidAt: "2026-12-16T02:00:00Z"
+                    externalSyncStatus: "PENDING"
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Resource not found"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Business conflict"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "Request too large"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/admin/terms/{id}/finalize-invoices":
+    post:
+      summary: "Request invoice finalization for a closed term"
+      x-required-roles: ["FINANCE_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "object"
+              required: []
+              additionalProperties: false
+              properties: {}
+            example: {}
+      responses:
+        "202":
+          description: "Accepted"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FinalizationAccepted"
+              examples:
+                accepted:
+                  value:
+                    runId: "62000000-0000-4000-8000-000000000001"
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    closureId: "21000000-0000-4000-8000-000000000001"
+                    status: "PENDING"
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Resource not found"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "Business conflict"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "413":
+          description: "Request too large"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "Invalid business configuration"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/admin/terms/{id}/finalization-status":
+    get:
+      summary: "Read invoice finalization status"
+      x-required-roles: ["FINANCE_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FinalizationStatus"
+              examples:
+                completed:
+                  value:
+                    runId: "62000000-0000-4000-8000-000000000001"
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    status: "SUCCESS"
+                    expectedRegistrationCount: 100
+                    loadedRegistrationCount: 100
+                    issuedInvoiceCount: 40
+                    voidInvoiceCount: 3
+                    lastErrorCode: null
+                    completedAt: "2026-12-15T10:05:00Z"
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Resource not found"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/api/v1/admin/invoices":
+    get:
+      summary: "List invoices for a term"
+      x-required-roles: ["FINANCE_ADMIN"]
+      security:
+        -
+          userToken: []
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "termId"
+          in: "query"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum: ["DRAFT","ISSUED","PAID","VOID"]
+        -
+          name: "page"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 0
+            maximum: 9007199254740991
+            default: 0
+        -
+          name: "size"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/InvoicePage"
+              examples:
+                invoices:
+                  value:
+                    items:
+                      -
+                        invoiceId: "60000000-0000-4000-8000-000000000001"
+                        studentId: "10000000-0000-4000-8000-000000000001"
+                        termId: "20000000-0000-4000-8000-000000000001"
+                        status: "ISSUED"
+                        currency: "VND"
+                        totalCredits: 3
+                        amountVnd: 1350000
+                        dueAt: "2026-12-31T16:59:59Z"
+                        issuedAt: "2026-12-15T10:05:00Z"
+                        paidAt: null
+                        version: 2
+                        lines:
+                          -
+                            registrationId: "50000000-0000-4000-8000-000000000001"
+                            courseId: "40000000-0000-4000-8000-000000000001"
+                            courseCode: "DBI101"
+                            sectionId: "30000000-0000-4000-8000-000000000001"
+                            credits: 3
+                            unitPriceVnd: 450000
+                            lineAmountVnd: 1350000
+                    page: 0
+                    size: 20
+                    totalElements: 1
+                    totalPages: 1
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+  "/internal/v1/invoices/{id}/ownership":
+    get:
+      summary: "Read authoritative invoice ownership and payment timestamps"
+      x-required-scope: "billing.ownership.read"
+      security:
+        -
+          serviceToken: ["billing.ownership.read"]
+      parameters:
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      responses:
+        "200":
+          description: "OK"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/InvoiceOwnership"
+              examples:
+                paid:
+                  value:
+                    invoiceId: "60000000-0000-4000-8000-000000000001"
+                    studentId: "10000000-0000-4000-8000-000000000001"
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    status: "PAID"
+                    paymentId: "70000000-0000-4000-8000-000000000001"
+                    updatedAt: "2026-12-16T02:00:00Z"
+                    paidAt: "2026-12-16T02:00:00Z"
+                unpaid:
+                  value:
+                    invoiceId: "60000000-0000-4000-8000-000000000001"
+                    studentId: "10000000-0000-4000-8000-000000000001"
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    status: "ISSUED"
+                    paymentId: null
+                    updatedAt: "2026-12-15T10:05:00Z"
+                    paidAt: null
+        "400":
+          description: "Invalid request"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "Missing or invalid access token"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "Insufficient authorization"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "Resource not found"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "Rate limit exceeded"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "Internal error"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "Dependency unavailable"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+components:
+  securitySchemes:
+    userToken:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT"
+    serviceToken:
+      type: "oauth2"
+      flows:
+        clientCredentials:
+          tokenUrl: "https://sdu.local/realms/sdu/protocol/openid-connect/token"
+          scopes:
+            billing.fee-policy.freeze: "billing.fee-policy.freeze"
+            billing.fee-policy.read: "billing.fee-policy.read"
+            billing.ownership.read: "Read authoritative invoice ownership and timestamps"
+  schemas:
+    Error:
+      type: "object"
+      properties:
+        code:
+          type: "string"
+          minLength: 1
+          maxLength: 100
+        message:
+          type: "string"
+          minLength: 1
+          maxLength: 500
+        traceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        details:
+          type: "object"
+      required: ["code","message","traceId"]
+      additionalProperties: false
+    FeePolicy:
+      type: "object"
+      properties:
+        feePolicyId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        unitPriceVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 375299968947541
+        currency:
+          const: "VND"
+        status:
+          type: "string"
+          enum: ["DRAFT","FROZEN"]
+        version:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        frozenAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+      required: ["feePolicyId","termId","unitPriceVnd","currency","status","version","frozenAt"]
+      additionalProperties: false
+    FeePolicyPut:
+      type: "object"
+      properties:
+        unitPriceVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 375299968947541
+        currency:
+          const: "VND"
+      required: ["unitPriceVnd","currency"]
+      additionalProperties: false
+    FreezeRequest:
+      type: "object"
+      properties:
+        manifestVersion:
+          const: 1
+      required: ["manifestVersion"]
+      additionalProperties: false
+    InvoiceLine:
+      type: "object"
+      required: ["registrationId","courseId","courseCode","sectionId","credits","unitPriceVnd","lineAmountVnd"]
+      additionalProperties: false
+      properties:
+        registrationId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        courseId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        courseCode:
+          type: "string"
+          minLength: 1
+        sectionId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        credits:
+          type: "integer"
+          minimum: 1
+          maximum: 6
+        unitPriceVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 375299968947541
+        lineAmountVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+    Invoice:
+      type: "object"
+      required: ["invoiceId","studentId","termId","status","currency","totalCredits","amountVnd","dueAt","issuedAt","paidAt","version","lines"]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        studentId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        status:
+          type: "string"
+          enum: ["DRAFT","ISSUED","PAID","VOID"]
+        currency:
+          const: "VND"
+        totalCredits:
+          type: "integer"
+          minimum: 0
+          maximum: 24
+        amountVnd:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        dueAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        issuedAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+        paidAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+        version:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        lines:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/InvoiceLine"
+      if:
+        properties:
+          status:
+            const: "VOID"
+      then:
+        properties:
+          lines:
+            maxItems: 0
+          amountVnd:
+            const: 0
+    PaymentRecorded:
+      type: "object"
+      required: ["paymentId","invoiceId","status","amountVnd","currency","paymentMethod","paidAt","externalSyncStatus"]
+      additionalProperties: false
+      properties:
+        paymentId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        invoiceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        status:
+          const: "PAID"
+        amountVnd:
+          type: "integer"
+          minimum: 1
+          maximum: 9007199254740991
+        currency:
+          const: "VND"
+        paymentMethod:
+          const: "SIMULATED"
+        paidAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        externalSyncStatus:
+          const: "PENDING"
+    InvoiceOwnership:
+      type: "object"
+      required: ["invoiceId","studentId","termId","status","paymentId","updatedAt","paidAt"]
+      additionalProperties: false
+      properties:
+        invoiceId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        studentId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        status:
+          type: "string"
+          enum: ["DRAFT","ISSUED","PAID","VOID"]
+        paymentId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+              pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+            -
+              type: "null"
+        updatedAt:
+          type: "string"
+          format: "date-time"
+          pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+        paidAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+      if:
+        properties:
+          status:
+            const: "PAID"
+      then:
+        properties:
+          paymentId:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+          paidAt:
+            type: "string"
+            format: "date-time"
+            pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+      else:
+        properties:
+          paymentId:
+            type: "null"
+          paidAt:
+            type: "null"
+    FinalizationAccepted:
+      type: "object"
+      required: ["runId","termId","closureId","status"]
+      additionalProperties: false
+      properties:
+        runId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        closureId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        status:
+          type: "string"
+          enum: ["PENDING","LOADING_SNAPSHOT","SNAPSHOT_VERIFIED","PROCESSING","SUCCESS","FAILED_RETRYABLE","FAILED_NONRETRYABLE"]
+    FinalizationStatus:
+      type: "object"
+      required: ["runId","termId","status","expectedRegistrationCount","loadedRegistrationCount","issuedInvoiceCount","voidInvoiceCount","lastErrorCode","completedAt"]
+      additionalProperties: false
+      properties:
+        runId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        termId:
+          type: "string"
+          format: "uuid"
+          pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        status:
+          type: "string"
+          enum: ["PENDING","LOADING_SNAPSHOT","SNAPSHOT_VERIFIED","PROCESSING","SUCCESS","FAILED_RETRYABLE","FAILED_NONRETRYABLE"]
+        expectedRegistrationCount:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        loadedRegistrationCount:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        issuedInvoiceCount:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        voidInvoiceCount:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        lastErrorCode:
+          anyOf:
+            -
+              type: "string"
+              minLength: 1
+            -
+              type: "null"
+        completedAt:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+              pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+            -
+              type: "null"
+    InvoicePage:
+      type: "object"
+      required: ["items","page","size","totalElements","totalPages"]
+      additionalProperties: false
+      properties:
+        items:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Invoice"
+        page:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        size:
+          type: "integer"
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991
+        totalPages:
+          type: "integer"
+          minimum: 0
+          maximum: 9007199254740991

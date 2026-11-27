@@ -14,7 +14,6 @@ import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -31,7 +30,7 @@ class ReferenceIdempotencyIT {
         Path migration = Path.of(System.getProperty("sdu.repository.root"),
                 "reference-migrations", service, "V1__initial_schema.sql");
         try (PostgreSQLContainer<?> postgres =
-                new PostgreSQLContainer<>(DockerImageName.parse("postgres:16.11"))) {
+                new PostgreSQLContainer<>(LockedImages.postgres())) {
             postgres.start();
             try (Connection connection = DriverManager.getConnection(
                          postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());

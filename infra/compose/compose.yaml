@@ -1,0 +1,181 @@
+name: sdu
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?Load infra/images.lock.env}
+    profiles: [foundation, s1]
+    environment:
+      POSTGRES_USER: sdu_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      SDU_DB_PASSWORD_DIR: /run/secrets/sdu-db
+    secrets:
+      - postgres_admin_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../sql/bootstrap.sh:/docker-entrypoint-initdb.d/10-sdu-bootstrap.sh:ro
+      - type: bind
+        source: ${SDU_DB_PASSWORD_DIR:?Set the host directory containing PostgreSQL role secrets}
+        target: /run/secrets/sdu-db
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, sdu_admin, -d, postgres]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks:
+      - internal
+
+  rabbitmq:
+    image: ${RABBITMQ_IMAGE:?Load infra/images.lock.env}
+    hostname: sdu-rabbitmq
+    profiles: [foundation, s1]
+    environment:
+      SDU_RABBIT_PASSWORD_DIR: /run/secrets/sdu-rabbit
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+      - ../rabbitmq/30-sdu.conf:/etc/rabbitmq/conf.d/30-sdu.conf:ro
+      - ../rabbitmq:/opt/sdu/rabbitmq:ro
+      - type: bind
+        source: ${SDU_RABBIT_PASSWORD_DIR:?Set the host directory containing RabbitMQ passwords}
+        target: /run/secrets/sdu-rabbit
+        read_only: true
+        bind:
+          create_host_path: false
+    post_start:
+      - command:
+          - /bin/bash
+          - -ec
+          - |
+            for attempt in {1..45}; do
+              if rabbitmq-diagnostics -q ping >/dev/null 2>&1; then
+                exec /bin/bash /opt/sdu/rabbitmq/bootstrap.sh
+              fi
+              sleep 1
+            done
+            echo 'RabbitMQ node did not respond during startup' >&2
+            exit 1
+        user: rabbitmq
+    healthcheck:
+      test: [CMD-SHELL, 'test -f /tmp/sdu-rabbit-ready && rabbitmq-diagnostics -q check_running']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    networks:
+      - internal
+
+  keycloak-migrate:
+    image: ${KEYCLOAK_IMAGE:?Load infra/images.lock.env}
+    profiles: [foundation, s1]
+    entrypoint: [/bin/bash, /opt/sdu/keycloak/keycloak.sh]
+    command: [migration]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      SDU_WEB_ORIGIN: ${SDU_WEB_ORIGIN:?Set the HTTPS web origin}
+      SDU_KEYCLOAK_SECRET_DIR: /run/secrets/sdu-keycloak
+    volumes:
+      - ../keycloak:/opt/sdu/keycloak:ro
+      - ${SDU_KEYCLOAK_MIGRATION_SECRETS:?Set the migration secrets directory}:/run/secrets/sdu-keycloak:ro
+    networks: [internal]
+
+  keycloak-grants:
+    image: ${POSTGRES_IMAGE:?Load infra/images.lock.env}
+    profiles: [foundation, s1]
+    depends_on:
+      keycloak-migrate:
+        condition: service_completed_successfully
+    environment:
+      PGHOST: postgres
+      PGDATABASE: keycloak_db
+      PGUSER: keycloak_migration
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        export PGPASSWORD="$$(cat /run/secrets/keycloak_migration)"
+        exec psql -X -v ON_ERROR_STOP=1 -f /opt/sdu/runtime-grants.sql
+    volumes:
+      - ../keycloak/runtime-grants.sql:/opt/sdu/runtime-grants.sql:ro
+      - ${SDU_DB_PASSWORD_DIR:?Set the PostgreSQL role secrets directory}/keycloak_migration:/run/secrets/keycloak_migration:ro
+    networks: [internal]
+
+  keycloak:
+    image: ${KEYCLOAK_IMAGE:?Load infra/images.lock.env}
+    profiles: [foundation, s1]
+    entrypoint: [/bin/bash, /opt/sdu/keycloak/keycloak.sh]
+    command: [runtime]
+    depends_on:
+      keycloak-grants:
+        condition: service_completed_successfully
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_HOSTNAME: ${SDU_IAM_BASE_URL:?Set the HTTPS issuer base URL}
+      KC_HTTPS_KEY_STORE_FILE: /run/sdu/tls/https.p12
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_METRICS_ENABLED: 'true'
+      KC_DB_POOL_MIN_SIZE: 2
+      KC_DB_POOL_MAX_SIZE: 10
+      JAVA_OPTS_KC_HEAP: -Xms256m -Xmx768m
+    volumes:
+      - ../keycloak:/opt/sdu/keycloak:ro
+      - ${SDU_KEYCLOAK_RUNTIME_SECRETS:?Set the runtime secrets directory}:/run/secrets/sdu-keycloak:ro
+      - ./http-ready.sh:/opt/sdu/http-ready.sh:ro
+      - ${SDU_TLS_DIR:?Set the HTTPS material directory}:/run/sdu/tls:ro
+    healthcheck:
+      test: [CMD, /bin/bash, /opt/sdu/http-ready.sh, '9000', /health/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    networks:
+      internal:
+        aliases: ["${SDU_IAM_HOST:?Set the TLS DNS name for the issuer}"]
+
+  gateway:
+    image: ${JAVA_RUNTIME_IMAGE:?Load infra/images.lock.env}
+    profiles: [foundation, s1]
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    command: [java, -Xms128m, -Xmx384m, -jar, /opt/sdu/gateway.jar]
+    environment:
+      SPRING_PROFILES_ACTIVE: foundation
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/sdu-gateway/
+      SDU_ISSUER_UPSTREAM: https://${SDU_IAM_HOST:?Set the TLS DNS name for the issuer}:8443
+      SDU_IAM_BASE_URL: ${SDU_IAM_BASE_URL:?Set the HTTPS issuer base URL}
+      SDU_WEB_ORIGIN: ${SDU_WEB_ORIGIN:?Set the HTTPS web origin}
+    ports:
+      - "${SDU_HTTPS_BIND:-127.0.0.1}:${SDU_HTTPS_PORT:-443}:8443"
+    volumes:
+      - ../../apps/gateway/target/gateway-0.1.0-SNAPSHOT.jar:/opt/sdu/gateway.jar:ro
+      - ${SDU_GATEWAY_SECRETS:?Set the Gateway secrets directory}:/run/secrets/sdu-gateway:ro
+      - ${SDU_TLS_DIR:?Set the HTTPS material directory}:/run/sdu/tls:ro
+      - ./http-ready.sh:/opt/sdu/http-ready.sh:ro
+    healthcheck:
+      test: [CMD, /bin/bash, /opt/sdu/http-ready.sh, '8081', /actuator/health]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+    networks: [internal, edge]
+
+secrets:
+  postgres_admin_password:
+    file: ${SDU_POSTGRES_ADMIN_PASSWORD_FILE:?Set the path to the PostgreSQL administrator secret file}
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
+
+networks:
+  internal:
+    internal: true
+  edge:

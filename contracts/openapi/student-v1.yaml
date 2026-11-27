@@ -1,0 +1,436 @@
+openapi: 3.1.0
+info:
+  title: SDU student S0-S1 REST
+  version: 1.0.0
+  description: S0-S1 active surface. Later sprint contracts must be validated separately
+    before S0 gate.
+paths:
+  /api/v1/me:
+    get:
+      operationId: getMe
+      description: 'Required roles: STUDENT'
+      security:
+      - userToken: []
+      x-required-roles:
+      - STUDENT
+      parameters:
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '429':
+          description: RATE_LIMIT_EXCEEDED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/v1/students/by-sub/{sub}:
+    get:
+      operationId: resolveIdentity
+      description: 'Required scope: student.identity.read'
+      security:
+      - serviceToken:
+        - student.identity.read
+      x-required-scope: student.identity.read
+      parameters:
+      - name: sub
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+      - name: issuer
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 500
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Identity'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/v1/students/{id}/eligibility:
+    get:
+      operationId: getEligibility
+      description: 'Required scope: student.eligibility.read'
+      security:
+      - serviceToken:
+        - student.eligibility.read
+      x-required-scope: student.eligibility.read
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Eligibility'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /internal/v1/students:
+    get:
+      operationId: getActiveCohort
+      description: 'Required scope: student.cohort.read'
+      security:
+      - serviceToken:
+        - student.cohort.read
+      x-required-scope: student.cohort.read
+      parameters:
+      - name: status
+        in: query
+        required: true
+        schema:
+          const: ACTIVE
+      - name: X-Correlation-Id
+        in: header
+        required: false
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      responses:
+        '200':
+          description: Successful result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cohort'
+        '400':
+          description: INVALID_REQUEST, MISSING_IDEMPOTENCY_KEY, INVALID_CURSOR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: UNAUTHENTICATED, INVALID_TOKEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: FORBIDDEN
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: RESOURCE_NOT_FOUND
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: INTERNAL_ERROR
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: STUDENT_SERVICE_UNAVAILABLE, CONCURRENT_UPDATE_RETRY, DEPENDENCY_UNAVAILABLE,
+            ELIGIBILITY_EXPIRED, RESOURCE_INTEGRITY_BLOCKED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    userToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    serviceToken:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://sdu.local/realms/sdu/protocol/openid-connect/token
+          scopes:
+            student.cohort.read: student.cohort.read
+            student.eligibility.read: student.eligibility.read
+            student.identity.read: student.identity.read
+  schemas:
+    Cohort:
+      type: object
+      properties:
+        cohortId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        asOf:
+          type: string
+          format: date-time
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$
+        totalStudents:
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        students:
+          type: array
+          items:
+            type: object
+            properties:
+              studentId:
+                type: string
+                format: uuid
+                pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+            required:
+            - studentId
+            additionalProperties: false
+          uniqueItems: true
+      required:
+      - cohortId
+      - asOf
+      - totalStudents
+      - students
+      additionalProperties: false
+    Eligibility:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+        eligible:
+          type: boolean
+        statusVersion:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        checkedAt:
+          type: string
+          format: date-time
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$
+      required:
+      - studentId
+      - status
+      - eligible
+      - statusVersion
+      - checkedAt
+      additionalProperties: false
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 100
+        message:
+          type: string
+          minLength: 1
+          maxLength: 500
+        traceId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        details:
+          type: object
+      required:
+      - code
+      - message
+      - traceId
+      additionalProperties: false
+    Identity:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        issuer:
+          type: string
+          minLength: 1
+          maxLength: 500
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 255
+      required:
+      - studentId
+      - issuer
+      - subject
+      additionalProperties: false
+    Profile:
+      type: object
+      properties:
+        studentId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        studentCode:
+          type: string
+          minLength: 1
+          maxLength: 50
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 200
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+        version:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+      required:
+      - studentId
+      - studentCode
+      - fullName
+      - email
+      - status
+      - version
+      additionalProperties: false

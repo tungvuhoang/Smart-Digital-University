@@ -1,0 +1,26 @@
+{
+  "eventId": "a0000000-0000-4000-8000-000000000009",
+  "eventType": "InvoiceIssued.v1",
+  "occurredAt": "2026-12-15T10:05:00Z",
+  "correlationId": "90000000-0000-4000-8000-000000000008",
+  "causationId": null,
+  "aggregateType": "Invoice",
+  "aggregateId": "60000000-0000-4000-8000-000000000001",
+  "aggregateVersion": 2,
+  "producer": "billing-service",
+  "data": {
+    "invoiceId": "60000000-0000-4000-8000-000000000001",
+    "studentId": "10000000-0000-4000-8000-000000000001",
+    "termId": "20000000-0000-4000-8000-000000000001",
+    "closureId": "21000000-0000-4000-8000-000000000001",
+    "feePolicyId": "61000000-0000-4000-8000-000000000001",
+    "status": "ISSUED",
+    "totalCredits": 3,
+    "amountVnd": 1350000,
+    "currency": "VND",
+    "dueAt": "2026-12-31T16:59:59Z",
+    "issuedAt": "2026-12-15T10:05:00Z",
+    "paidAt": null,
+    "paymentId": null
+  }
+}

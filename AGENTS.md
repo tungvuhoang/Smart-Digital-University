@@ -27,6 +27,7 @@ Phê duyệt C-01–C-15 và các quyết định đi kèm ngày 2026-11-26 đư
 ## 4. Stack and coding conventions
 - Java 21, Maven Wrapper, Spring Boot, Spring Cloud Gateway, Spring AMQP, PostgreSQL, Flyway, JPA (explicit SQL/JDBC cho lock), RabbitMQ durable quorum queues, Keycloak OAuth2/OIDC, Camel Spring Boot/CXF, React TypeScript Vite.
 - S0 khóa exact version/digest + compatibility matrix; không `latest`, version ranges hoặc unpinned dependency. `hibernate.ddl-auto=validate`; Flyway migration immutable sau khi applied; sửa bằng migration mới. Không auto-create production schema.
+- Flyway bắt buộc cho các DB ứng dụng SDU. Riêng `keycloak_db` dùng Liquibase tích hợp trong bản Keycloak đã khóa phiên bản, chạy khởi tạo/migration riêng bằng `keycloak_migration`. Runtime dùng strategy `validate` và `keycloak_runtime` chỉ có CONNECT, USAGE và DML cần thiết, không có ownership, DDL hoặc truy cập chéo DB. Quyết định tại `docs/adr/adr-04-keycloak-schema-migration.md`.
 - DB snake_case; JSON camelCase; UUID, UTC TIMESTAMPTZ, VND BIGINT; checked arithmetic, timezone Asia/Ho_Chi_Minh cho weekly slots. Parameterized SQL, DTO riêng, validate unknown fields, error envelope thống nhất, no secrets/PII in logs.
 - Tách API/application/domain/adapters/security; không shared JPA entity. Shared contract-generated DTO được phép. Test fixtures không bypass business constraints. Gateway không tự retry mutations; services tự verify JWT, ownership, scope.
 

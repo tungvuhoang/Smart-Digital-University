@@ -1,0 +1,237 @@
+package vn.sdu.infrastructure;
+
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import tools.jackson.databind.json.JsonMapper;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.utility.ResourceReaper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class FoundationCompose implements AutoCloseable {
+    private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root")).toAbsolutePath().normalize();
+    private static final JsonMapper JSON = new JsonMapper();
+    private final Path directory;
+    private final List<String> compose;
+    private final String origin;
+    private final String brokerProbePassword = secret();
+    private KeycloakTokens tokens;
+
+    FoundationCompose(Path directory) throws Exception {
+        this.directory = directory;
+        int port;
+        try (var available = new ServerSocket(0)) {
+            port = available.getLocalPort();
+        }
+        origin = "https://localhost:" + port;
+        String project = "sdu-s0-smoke-" + UUID.randomUUID();
+        DockerClientFactory.instance().client();
+        ResourceReaper.instance().registerLabelsFilterForCleanup(
+                Map.of("com.docker.compose.project", project));
+        Path env = prepareEnvironment(port);
+        compose = List.of("docker", "compose", "--project-name", project,
+                "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
+                "-f", "infra/compose/compose.yaml", "--profile", "foundation");
+    }
+
+    void up() throws Exception {
+        command("config", "--quiet");
+        var services = command("config", "--services").lines().toList();
+        assertTrue(services.containsAll(List.of("postgres", "rabbitmq", "keycloak-migrate",
+                "keycloak-grants", "keycloak", "gateway")), () -> "Incomplete foundation: " + services);
+        command("up", "--detach", "--wait", "--wait-timeout", "160");
+    }
+
+    String origin() {
+        return origin;
+    }
+
+    String issuer() throws Exception {
+        return JSON.readTree(https("/realms/sdu/.well-known/openid-configuration"))
+                .required("issuer").asString();
+    }
+
+    private KeycloakTokens tokens() throws Exception {
+        if (tokens == null) {
+            tokens = new KeycloakTokens(origin, directory.resolve("tls/https.p12"),
+                    Files.readString(directory.resolve("runtime/KC_HTTPS_KEY_STORE_PASSWORD")),
+                    origin + "/realms/sdu", origin + "/callback");
+        }
+        return tokens;
+    }
+
+    String studentToken() throws Exception {
+        return tokens().userAccessToken("sdu-test-student",
+                Files.readString(directory.resolve("migration/SDU_STUDENT_SEED_PASSWORD")));
+    }
+
+    String serviceToken() throws Exception {
+        return tokens().serviceAccessToken("enrollment",
+                Files.readString(directory.resolve("migration/SDU_ENROLLMENT_CLIENT_SECRET")), "student.eligibility.read");
+    }
+
+    int status(String method, String path, String token, String body, String origin) throws Exception {
+        return tokens().status(method, path, token, body, origin);
+    }
+
+    int chunkedPostStatus(String path, String token, String body) throws Exception {
+        return tokens().status("POST", path, token, body, null, true);
+    }
+
+    String https(String path) throws Exception {
+        return run(List.of("curl", "--silent", "--show-error", "--fail", "--max-time", "15",
+                "--cacert", directory.resolve("tls/issuer-ca.pem").toString(), origin + path));
+    }
+
+    void restart() throws Exception {
+        command("stop");
+        command("up", "--detach", "--wait", "--wait-timeout", "160");
+    }
+
+    void assertPrivate(String service, int port) throws Exception {
+        String id = command("ps", "-q", service).strip();
+        assertTrue(!id.isEmpty(), service + " is missing");
+        String published = run(List.of("docker", "inspect", "--format",
+                "{{json .NetworkSettings.Ports}}", id));
+        assertTrue(JSON.readTree(published).path(port + "/tcp").isMissingNode()
+                || JSON.readTree(published).path(port + "/tcp").isNull());
+    }
+
+    String sql(String sql) throws Exception {
+        return commandWithInput("""
+                export PGPASSWORD="$(cat /run/secrets/sdu-db/student_migration)"
+                sql="$(printf '%s' "$1" | base64 -d)"
+                exec psql -X -At -v ON_ERROR_STOP=1 -h localhost -U student_migration -d student_db -c "$sql"
+                """, "exec", "-T", "postgres", "/bin/bash", "-es", "--", encode(sql)).strip();
+    }
+
+    void prepareBrokerProbe() throws Exception {
+        command("exec", "-T", "rabbitmq", "rabbitmqctl", "-q", "add_user",
+                "s0_smoke", brokerProbePassword);
+        command("exec", "-T", "rabbitmq", "rabbitmqctl", "-q", "set_user_tags",
+                "s0_smoke", "management");
+        command("exec", "-T", "rabbitmq", "rabbitmqctl", "-q", "set_permissions",
+                "-p", "sdu", "s0_smoke", "^$", "^sdu\\.domain\\.events\\.v1$", "^sdu\\.enrollment\\.events\\.v1$");
+    }
+
+    String brokerPost(String endpoint, String body) throws Exception {
+        String authorization = Base64.getEncoder().encodeToString(
+                ("s0_smoke:" + brokerProbePassword).getBytes(StandardCharsets.US_ASCII));
+        String response = commandWithInput("""
+                body="$(printf '%s' "$2" | base64 -d)"
+                exec 3<>/dev/tcp/127.0.0.1/15672
+                printf 'POST %s HTTP/1.0\\r\\nHost: localhost\\r\\nAuthorization: Basic %s\\r\\nContent-Type: application/json\\r\\nContent-Length: %s\\r\\n\\r\\n%s' "$1" "$3" "${#body}" "$body" >&3
+                cat <&3
+                """, "exec", "-T", "rabbitmq", "/bin/bash", "-es", "--", endpoint, encode(body), authorization);
+        String[] parts = response.split("\\r?\\n\\r?\\n", 2);
+        assertTrue(parts[0].startsWith("HTTP/1.0 200 ") || parts[0].startsWith("HTTP/1.1 200 "),
+                () -> "Broker management response: " + parts[0].lines().findFirst().orElse(""));
+        return parts[1];
+    }
+
+    private Path prepareEnvironment(int port) throws Exception {
+        Path db = Files.createDirectory(directory.resolve("db"));
+        Path rabbit = Files.createDirectory(directory.resolve("rabbit"));
+        Path migration = Files.createDirectory(directory.resolve("migration"));
+        Path runtime = Files.createDirectory(directory.resolve("runtime"));
+        Path gateway = Files.createDirectory(directory.resolve("gateway"));
+        Path tls = Files.createDirectory(directory.resolve("tls"));
+
+        for (String owner : List.of("student", "catalog", "enrollment", "billing", "analytics",
+                "integration", "legacy_accounting", "keycloak")) {
+            Files.writeString(db.resolve(owner + "_migration"), secret());
+            Files.writeString(db.resolve(owner + "_runtime"), secret());
+        }
+        for (String service : List.of("student", "catalog", "enrollment", "billing",
+                "analytics", "integration", "observer")) {
+            Files.writeString(rabbit.resolve(service), secret());
+        }
+        Files.copy(db.resolve("keycloak_migration"), migration.resolve("KC_DB_PASSWORD"));
+        Files.copy(db.resolve("keycloak_runtime"), runtime.resolve("KC_DB_PASSWORD"));
+        for (String service : List.of("STUDENT", "CATALOG", "ENROLLMENT", "BILLING", "ANALYTICS", "INTEGRATION")) {
+            Files.writeString(migration.resolve("SDU_" + service + "_CLIENT_SECRET"), secret());
+        }
+        for (String role : List.of("STUDENT", "ACADEMIC_ADMIN", "FINANCE_ADMIN", "SYSTEM_ADMIN")) {
+            Files.writeString(migration.resolve("SDU_" + role + "_SEED_PASSWORD"), secret());
+        }
+        String tlsPassword = secret();
+        Files.writeString(runtime.resolve("KC_HTTPS_KEY_STORE_PASSWORD"), tlsPassword);
+        Files.writeString(gateway.resolve("server.ssl.key-store-password"), tlsPassword);
+        String keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
+        run(List.of(keytool, "-genkeypair", "-alias", "sdu", "-keyalg", "RSA", "-dname", "CN=localhost",
+                "-ext", "SAN=dns:localhost,dns:keycloak", "-keystore", tls.resolve("https.p12").toString(),
+                "-storepass", tlsPassword, "-validity", "1"));
+        run(List.of(keytool, "-exportcert", "-rfc", "-alias", "sdu", "-keystore", tls.resolve("https.p12").toString(),
+                "-storepass", tlsPassword, "-file", tls.resolve("issuer-ca.pem").toString()));
+        Path admin = Files.writeString(directory.resolve("postgres-admin"), secret());
+
+        return Files.write(directory.resolve("compose.env"), List.of(
+                setting("SDU_DB_PASSWORD_DIR", db),
+                setting("SDU_RABBIT_PASSWORD_DIR", rabbit),
+                setting("SDU_KEYCLOAK_MIGRATION_SECRETS", migration),
+                setting("SDU_KEYCLOAK_RUNTIME_SECRETS", runtime),
+                setting("SDU_GATEWAY_SECRETS", gateway),
+                setting("SDU_TLS_DIR", tls),
+                setting("SDU_POSTGRES_ADMIN_PASSWORD_FILE", admin),
+                "SDU_HTTPS_PORT=" + port,
+                "SDU_IAM_HOST=keycloak",
+                "SDU_IAM_BASE_URL=" + origin,
+                "SDU_WEB_ORIGIN=" + origin));
+    }
+
+    private static String setting(String name, Path path) {
+        return name + "='" + path.toString().replace('\\', '/') + "'";
+    }
+
+    private static String secret() {
+        return UUID.randomUUID().toString();
+    }
+
+    private static String encode(String value) {
+        return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String command(String... arguments) throws Exception {
+        return commandWithInput("", arguments);
+    }
+
+    private String commandWithInput(String input, String... arguments) throws Exception {
+        var complete = new ArrayList<>(compose);
+        complete.addAll(List.of(arguments));
+        return run(complete, input);
+    }
+
+    private String run(List<String> arguments) throws Exception {
+        return run(arguments, "");
+    }
+
+    private String run(List<String> arguments, String input) throws Exception {
+        var output = Files.createTempFile(directory, "command-output-", ".log");
+        var process = new ProcessBuilder(arguments).directory(ROOT.toFile())
+                .redirectErrorStream(true).redirectOutput(output.toFile()).start();
+        try (var stdin = process.getOutputStream()) {
+            stdin.write(input.getBytes(StandardCharsets.UTF_8));
+        }
+        if (!process.waitFor(185, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new IllegalStateException(arguments.getFirst() + " timed out");
+        }
+        String result = Files.readString(output);
+        assertEquals(0, process.exitValue(), () -> arguments.getFirst() + " failed:\n" + result);
+        return result;
+    }
+
+    @Override
+    public void close() throws Exception {
+        command("down");
+    }
+}
