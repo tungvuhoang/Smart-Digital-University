@@ -46,6 +46,20 @@ class EventContractTest {
 
     @Test
     void allSchemasValid() throws Exception {
+        verifyInventory();
+        JsonNode envelope = definition("event-envelope-v1.json");
+        assertValid(META_SCHEMA, envelope);
+        Schema envelopeSchema = compile(envelope);
+        for (Event event : registry()) {
+            JsonNode eventSchema = definition(event.filename());
+            assertValid(META_SCHEMA, eventSchema);
+            JsonNode fixture = fixture(event.filename());
+            assertValid(envelopeSchema, fixture);
+            assertValid(compile(eventSchema), fixture);
+        }
+    }
+
+    static void verifyInventory() throws Exception {
         var inventory = Pattern.compile("contracts/json-schema/([a-z-]+-v1\\.json)")
                 .matcher(sdd().split("# 32. Implementation Roadmap", 2)[1].split("## S1 ", 2)[0])
                 .results().map(result -> result.group(1)).collect(Collectors.toSet());
@@ -64,11 +78,9 @@ class EventContractTest {
         assertEquals(names, Set.copyOf(async.required("channels").propertyNames()));
 
         JsonNode envelope = definition("event-envelope-v1.json");
-        assertValid(META_SCHEMA, envelope);
         assertEquals(events.stream().map(Event::identity).collect(Collectors.toSet()),
                 envelope.required("properties").required("eventType").required("enum").valueStream()
                         .map(JsonNode::asString).collect(Collectors.toSet()));
-        Schema envelopeSchema = compile(envelope);
         for (Event event : events) {
             JsonNode message = components.required(event.key());
             assertEquals(event.identity(), message.required("name").asString());
@@ -81,13 +93,9 @@ class EventContractTest {
             assertEquals(event.route(), channel.required("address").asString());
 
             JsonNode eventSchema = definition(event.filename());
-            assertValid(META_SCHEMA, eventSchema);
             assertEquals(event.identity(), eventSchema.required("properties").required("eventType").required("const").asString());
             assertEquals(event.producer() + "-service",
                     eventSchema.required("properties").required("producer").required("const").asString());
-            JsonNode fixture = fixture(event.filename());
-            assertValid(envelopeSchema, fixture);
-            assertValid(compile(eventSchema), fixture);
         }
     }
 

@@ -12,6 +12,7 @@
 | JUnit and Testcontainers | 5.11.4 and 1.21.4 | Test BOMs preserve the bootstrap JUnit 5 and Testcontainers 1.x generations. |
 | NetworkNT JSON Schema validator | 3.0.9 | Test scope only. Validates OpenAPI payloads using Draft 2020-12 and format assertions on the Jackson 3 test classpath. |
 | Java JSON Canonicalization | 1.1 | Test scope only. Produces RFC 8785 bytes for event and snapshot hash checks. |
+| JaCoCo and Gitleaks | 0.8.16 and 8.24.3 | Gateway coverage and the CI secret scan. The [CI workflow](../../.github/workflows/verify.yml) pins the scanner image digest and action commit SHAs and selects Temurin 21.0.11+10. |
 | Node.js and npm | 22.23.5 and 10.9.9 | Windows zip verified against the [Node release SHA-256 list](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt). Frontend package resolution belongs to the web foundation task. |
 | React and React DOM | 19.3.0 | Direct versions and resolved dependency integrity are recorded in the [web lockfile](../../apps/web/package-lock.json). |
 | Vite and TypeScript | 8.4.0 and 6.0.3 | Vite supports the locked Node 22 release. `npm ci` and production build ran with Node 22.23.5/npm 10.9.9. |

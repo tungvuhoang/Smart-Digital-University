@@ -7498,7 +7498,7 @@ Deliverables:
 - Accounting WSDL.
 - Testcontainers configuration.
 - CI smoke pipeline.
-- Moodle API compatibility verification plan.
+- Offline Moodle REST contract verification against official Moodle 4.5 documentation and source.
 - Baseline seed data.
 
 Required contract files:
@@ -7530,7 +7530,8 @@ Gate:
 - Contract syntax valid.
 - Exactly the twelve listed JSON Schema files, with verified event identity, exact references, validation semantics and executable canonical hashes.
 - Cross-contract field semantics consistent.
-- SOAP schema and WSDL validate.
+- SOAP schema and WSDL validate with CXF.
+- Moodle REST contract and offline tests verified. Actual Moodle runtime verification is DEFERRED TO S3.
 - Dependency versions locked.
 - Environment bootstrap works.
 - Smoke tests pass.
@@ -7614,7 +7615,7 @@ Deliverables:
 - Resource versioning.
 - Moodle REST adapter.
 - Moodle read-back.
-- Real Moodle test setup.
+- Real Moodle test setup. Verify the actual function list, token access and course-context read-back capabilities under §22 before implementing the Moodle adapter.
 - Legacy Accounting Simulator.
 - SOAP adapter.
 - XSD validation.
@@ -7841,7 +7842,7 @@ The following must be completed during S0 before feature implementation:
 - RabbitMQ topology and policies tested.
 - Keycloak audience and scope configuration tested.
 - PostgreSQL isolation verified.
-- Actual Moodle Web Service capabilities verified.
+- Moodle REST contract verified offline against official Moodle 4.5 sources. Actual Moodle Web Service capabilities are DEFERRED TO S3 and must be verified before Moodle adapter implementation.
 - Required seed data prepared.
 - Automated test infrastructure operational.
 

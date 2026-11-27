@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,6 @@ class DatabaseIsolationIT {
 
     @BeforeAll
     static void startPostgres() throws Exception {
-        Path script = Path.of(System.getProperty("sdu.repository.root"), "infra/sql/bootstrap.sh");
         for (String owner : OWNERS) {
             for (String privilege : List.of("migration", "runtime")) {
                 String role = owner + "_" + privilege;
@@ -45,14 +45,19 @@ class DatabaseIsolationIT {
                 Files.writeString(secrets.resolve(role), password);
             }
         }
-        postgres = new PostgreSQLContainer<>(LockedImages.postgres())
+        postgres = isolatedPostgres();
+        postgres.start();
+    }
+
+    private static PostgreSQLContainer<?> isolatedPostgres() {
+        Path script = Path.of(System.getProperty("sdu.repository.root"), "infra/sql/bootstrap.sh");
+        return new PostgreSQLContainer<>(LockedImages.postgres())
                 .withDatabaseName("postgres")
                 .withUsername(ADMIN)
                 .withPassword(ADMIN_PASSWORD)
                 .withCopyFileToContainer(MountableFile.forHostPath(script, 0755), BOOTSTRAP)
                 .withCopyFileToContainer(MountableFile.forHostPath(secrets), "/run/secrets/sdu-db")
                 .withEnv("SDU_DB_PASSWORD_DIR", "/run/secrets/sdu-db");
-        postgres.start();
     }
 
     @AfterAll
@@ -106,6 +111,28 @@ class DatabaseIsolationIT {
     }
 
     @Test
+    void flywayMigratesAndValidatesReferenceSchemas() throws Exception {
+        Path root = Path.of(System.getProperty("sdu.repository.root"));
+        try (var clean = isolatedPostgres()) {
+            clean.start();
+            for (String owner : List.of("student", "catalog", "enrollment", "billing")) {
+                String role = owner + "_migration";
+                Path reference = root.resolve("reference-migrations").resolve(owner);
+                var flyway = Flyway.configure()
+                        .dataSource(jdbcUrl(clean, owner + "_db"), role, PASSWORDS.get(role))
+                        .locations("filesystem:" + reference.toAbsolutePath().normalize())
+                        .failOnMissingLocations(true)
+                        .validateMigrationNaming(true)
+                        .cleanDisabled(true)
+                        .load();
+                assertEquals(1, flyway.migrate().migrationsExecuted, owner);
+                flyway.validate();
+                assertEquals(0, flyway.migrate().migrationsExecuted, owner);
+            }
+        }
+    }
+
+    @Test
     void bootstrapIsIdempotent() throws Exception {
         try (var migration = connect("student_db", "student_migration");
              var statement = migration.createStatement()) {
@@ -148,9 +175,11 @@ class DatabaseIsolationIT {
 
     private static Connection connect(String database, String user) throws SQLException {
         String password = ADMIN.equals(user) ? ADMIN_PASSWORD : PASSWORDS.get(user);
-        return DriverManager.getConnection(
-                "jdbc:postgresql://" + postgres.getHost() + ":" + postgres.getMappedPort(5432)
-                        + "/" + database + "?connectTimeout=3",
-                user, password);
+        return DriverManager.getConnection(jdbcUrl(postgres, database), user, password);
+    }
+
+    private static String jdbcUrl(PostgreSQLContainer<?> instance, String database) {
+        return "jdbc:postgresql://" + instance.getHost() + ":" + instance.getMappedPort(5432)
+                + "/" + database + "?connectTimeout=3";
     }
 }

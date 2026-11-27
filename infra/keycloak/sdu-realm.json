@@ -443,6 +443,10 @@
     {
       "id": "11000000-0000-4000-8000-000000000001",
       "username": "sdu-test-student",
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000001"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
       "firstName": "SDU",
       "lastName": "student",
       "email": "sdu-test-student@sdu.example",
@@ -515,6 +519,1506 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001002",
+      "username": "sdu-test-student-002",
+      "firstName": "SDU",
+      "lastName": "student-002",
+      "email": "sdu-test-student-002@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000002"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001003",
+      "username": "sdu-test-student-003",
+      "firstName": "SDU",
+      "lastName": "student-003",
+      "email": "sdu-test-student-003@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000003"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001004",
+      "username": "sdu-test-student-004",
+      "firstName": "SDU",
+      "lastName": "student-004",
+      "email": "sdu-test-student-004@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000004"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001005",
+      "username": "sdu-test-student-005",
+      "firstName": "SDU",
+      "lastName": "student-005",
+      "email": "sdu-test-student-005@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000005"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001006",
+      "username": "sdu-test-student-006",
+      "firstName": "SDU",
+      "lastName": "student-006",
+      "email": "sdu-test-student-006@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000006"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001007",
+      "username": "sdu-test-student-007",
+      "firstName": "SDU",
+      "lastName": "student-007",
+      "email": "sdu-test-student-007@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000007"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001008",
+      "username": "sdu-test-student-008",
+      "firstName": "SDU",
+      "lastName": "student-008",
+      "email": "sdu-test-student-008@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000008"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001009",
+      "username": "sdu-test-student-009",
+      "firstName": "SDU",
+      "lastName": "student-009",
+      "email": "sdu-test-student-009@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000009"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001010",
+      "username": "sdu-test-student-010",
+      "firstName": "SDU",
+      "lastName": "student-010",
+      "email": "sdu-test-student-010@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000010"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001011",
+      "username": "sdu-test-student-011",
+      "firstName": "SDU",
+      "lastName": "student-011",
+      "email": "sdu-test-student-011@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000011"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001012",
+      "username": "sdu-test-student-012",
+      "firstName": "SDU",
+      "lastName": "student-012",
+      "email": "sdu-test-student-012@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000012"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001013",
+      "username": "sdu-test-student-013",
+      "firstName": "SDU",
+      "lastName": "student-013",
+      "email": "sdu-test-student-013@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000013"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001014",
+      "username": "sdu-test-student-014",
+      "firstName": "SDU",
+      "lastName": "student-014",
+      "email": "sdu-test-student-014@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000014"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001015",
+      "username": "sdu-test-student-015",
+      "firstName": "SDU",
+      "lastName": "student-015",
+      "email": "sdu-test-student-015@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000015"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001016",
+      "username": "sdu-test-student-016",
+      "firstName": "SDU",
+      "lastName": "student-016",
+      "email": "sdu-test-student-016@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000016"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001017",
+      "username": "sdu-test-student-017",
+      "firstName": "SDU",
+      "lastName": "student-017",
+      "email": "sdu-test-student-017@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000017"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001018",
+      "username": "sdu-test-student-018",
+      "firstName": "SDU",
+      "lastName": "student-018",
+      "email": "sdu-test-student-018@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000018"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001019",
+      "username": "sdu-test-student-019",
+      "firstName": "SDU",
+      "lastName": "student-019",
+      "email": "sdu-test-student-019@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000019"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001020",
+      "username": "sdu-test-student-020",
+      "firstName": "SDU",
+      "lastName": "student-020",
+      "email": "sdu-test-student-020@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000020"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001021",
+      "username": "sdu-test-student-021",
+      "firstName": "SDU",
+      "lastName": "student-021",
+      "email": "sdu-test-student-021@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000021"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001022",
+      "username": "sdu-test-student-022",
+      "firstName": "SDU",
+      "lastName": "student-022",
+      "email": "sdu-test-student-022@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000022"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001023",
+      "username": "sdu-test-student-023",
+      "firstName": "SDU",
+      "lastName": "student-023",
+      "email": "sdu-test-student-023@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000023"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001024",
+      "username": "sdu-test-student-024",
+      "firstName": "SDU",
+      "lastName": "student-024",
+      "email": "sdu-test-student-024@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000024"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001025",
+      "username": "sdu-test-student-025",
+      "firstName": "SDU",
+      "lastName": "student-025",
+      "email": "sdu-test-student-025@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000025"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001026",
+      "username": "sdu-test-student-026",
+      "firstName": "SDU",
+      "lastName": "student-026",
+      "email": "sdu-test-student-026@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000026"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001027",
+      "username": "sdu-test-student-027",
+      "firstName": "SDU",
+      "lastName": "student-027",
+      "email": "sdu-test-student-027@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000027"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001028",
+      "username": "sdu-test-student-028",
+      "firstName": "SDU",
+      "lastName": "student-028",
+      "email": "sdu-test-student-028@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000028"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001029",
+      "username": "sdu-test-student-029",
+      "firstName": "SDU",
+      "lastName": "student-029",
+      "email": "sdu-test-student-029@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000029"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001030",
+      "username": "sdu-test-student-030",
+      "firstName": "SDU",
+      "lastName": "student-030",
+      "email": "sdu-test-student-030@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000030"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001031",
+      "username": "sdu-test-student-031",
+      "firstName": "SDU",
+      "lastName": "student-031",
+      "email": "sdu-test-student-031@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000031"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001032",
+      "username": "sdu-test-student-032",
+      "firstName": "SDU",
+      "lastName": "student-032",
+      "email": "sdu-test-student-032@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000032"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001033",
+      "username": "sdu-test-student-033",
+      "firstName": "SDU",
+      "lastName": "student-033",
+      "email": "sdu-test-student-033@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000033"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001034",
+      "username": "sdu-test-student-034",
+      "firstName": "SDU",
+      "lastName": "student-034",
+      "email": "sdu-test-student-034@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000034"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001035",
+      "username": "sdu-test-student-035",
+      "firstName": "SDU",
+      "lastName": "student-035",
+      "email": "sdu-test-student-035@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000035"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001036",
+      "username": "sdu-test-student-036",
+      "firstName": "SDU",
+      "lastName": "student-036",
+      "email": "sdu-test-student-036@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000036"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001037",
+      "username": "sdu-test-student-037",
+      "firstName": "SDU",
+      "lastName": "student-037",
+      "email": "sdu-test-student-037@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000037"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001038",
+      "username": "sdu-test-student-038",
+      "firstName": "SDU",
+      "lastName": "student-038",
+      "email": "sdu-test-student-038@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000038"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001039",
+      "username": "sdu-test-student-039",
+      "firstName": "SDU",
+      "lastName": "student-039",
+      "email": "sdu-test-student-039@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000039"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001040",
+      "username": "sdu-test-student-040",
+      "firstName": "SDU",
+      "lastName": "student-040",
+      "email": "sdu-test-student-040@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000040"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001041",
+      "username": "sdu-test-student-041",
+      "firstName": "SDU",
+      "lastName": "student-041",
+      "email": "sdu-test-student-041@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000041"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001042",
+      "username": "sdu-test-student-042",
+      "firstName": "SDU",
+      "lastName": "student-042",
+      "email": "sdu-test-student-042@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000042"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001043",
+      "username": "sdu-test-student-043",
+      "firstName": "SDU",
+      "lastName": "student-043",
+      "email": "sdu-test-student-043@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000043"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001044",
+      "username": "sdu-test-student-044",
+      "firstName": "SDU",
+      "lastName": "student-044",
+      "email": "sdu-test-student-044@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000044"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001045",
+      "username": "sdu-test-student-045",
+      "firstName": "SDU",
+      "lastName": "student-045",
+      "email": "sdu-test-student-045@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000045"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001046",
+      "username": "sdu-test-student-046",
+      "firstName": "SDU",
+      "lastName": "student-046",
+      "email": "sdu-test-student-046@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000046"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001047",
+      "username": "sdu-test-student-047",
+      "firstName": "SDU",
+      "lastName": "student-047",
+      "email": "sdu-test-student-047@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000047"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001048",
+      "username": "sdu-test-student-048",
+      "firstName": "SDU",
+      "lastName": "student-048",
+      "email": "sdu-test-student-048@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000048"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001049",
+      "username": "sdu-test-student-049",
+      "firstName": "SDU",
+      "lastName": "student-049",
+      "email": "sdu-test-student-049@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000049"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001050",
+      "username": "sdu-test-student-050",
+      "firstName": "SDU",
+      "lastName": "student-050",
+      "email": "sdu-test-student-050@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000050"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001051",
+      "username": "sdu-test-student-051",
+      "firstName": "SDU",
+      "lastName": "student-051",
+      "email": "sdu-test-student-051@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000051"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001052",
+      "username": "sdu-test-student-052",
+      "firstName": "SDU",
+      "lastName": "student-052",
+      "email": "sdu-test-student-052@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000052"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001053",
+      "username": "sdu-test-student-053",
+      "firstName": "SDU",
+      "lastName": "student-053",
+      "email": "sdu-test-student-053@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000053"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001054",
+      "username": "sdu-test-student-054",
+      "firstName": "SDU",
+      "lastName": "student-054",
+      "email": "sdu-test-student-054@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000054"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001055",
+      "username": "sdu-test-student-055",
+      "firstName": "SDU",
+      "lastName": "student-055",
+      "email": "sdu-test-student-055@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000055"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001056",
+      "username": "sdu-test-student-056",
+      "firstName": "SDU",
+      "lastName": "student-056",
+      "email": "sdu-test-student-056@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000056"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001057",
+      "username": "sdu-test-student-057",
+      "firstName": "SDU",
+      "lastName": "student-057",
+      "email": "sdu-test-student-057@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000057"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001058",
+      "username": "sdu-test-student-058",
+      "firstName": "SDU",
+      "lastName": "student-058",
+      "email": "sdu-test-student-058@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000058"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001059",
+      "username": "sdu-test-student-059",
+      "firstName": "SDU",
+      "lastName": "student-059",
+      "email": "sdu-test-student-059@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000059"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001060",
+      "username": "sdu-test-student-060",
+      "firstName": "SDU",
+      "lastName": "student-060",
+      "email": "sdu-test-student-060@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000060"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001061",
+      "username": "sdu-test-student-061",
+      "firstName": "SDU",
+      "lastName": "student-061",
+      "email": "sdu-test-student-061@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000061"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001062",
+      "username": "sdu-test-student-062",
+      "firstName": "SDU",
+      "lastName": "student-062",
+      "email": "sdu-test-student-062@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000062"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001063",
+      "username": "sdu-test-student-063",
+      "firstName": "SDU",
+      "lastName": "student-063",
+      "email": "sdu-test-student-063@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000063"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001064",
+      "username": "sdu-test-student-064",
+      "firstName": "SDU",
+      "lastName": "student-064",
+      "email": "sdu-test-student-064@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000064"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001065",
+      "username": "sdu-test-student-065",
+      "firstName": "SDU",
+      "lastName": "student-065",
+      "email": "sdu-test-student-065@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000065"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001066",
+      "username": "sdu-test-student-066",
+      "firstName": "SDU",
+      "lastName": "student-066",
+      "email": "sdu-test-student-066@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000066"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001067",
+      "username": "sdu-test-student-067",
+      "firstName": "SDU",
+      "lastName": "student-067",
+      "email": "sdu-test-student-067@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000067"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001068",
+      "username": "sdu-test-student-068",
+      "firstName": "SDU",
+      "lastName": "student-068",
+      "email": "sdu-test-student-068@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000068"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001069",
+      "username": "sdu-test-student-069",
+      "firstName": "SDU",
+      "lastName": "student-069",
+      "email": "sdu-test-student-069@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000069"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001070",
+      "username": "sdu-test-student-070",
+      "firstName": "SDU",
+      "lastName": "student-070",
+      "email": "sdu-test-student-070@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000070"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001071",
+      "username": "sdu-test-student-071",
+      "firstName": "SDU",
+      "lastName": "student-071",
+      "email": "sdu-test-student-071@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000071"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001072",
+      "username": "sdu-test-student-072",
+      "firstName": "SDU",
+      "lastName": "student-072",
+      "email": "sdu-test-student-072@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000072"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001073",
+      "username": "sdu-test-student-073",
+      "firstName": "SDU",
+      "lastName": "student-073",
+      "email": "sdu-test-student-073@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000073"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001074",
+      "username": "sdu-test-student-074",
+      "firstName": "SDU",
+      "lastName": "student-074",
+      "email": "sdu-test-student-074@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000074"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001075",
+      "username": "sdu-test-student-075",
+      "firstName": "SDU",
+      "lastName": "student-075",
+      "email": "sdu-test-student-075@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000075"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001076",
+      "username": "sdu-test-student-076",
+      "firstName": "SDU",
+      "lastName": "student-076",
+      "email": "sdu-test-student-076@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000076"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001077",
+      "username": "sdu-test-student-077",
+      "firstName": "SDU",
+      "lastName": "student-077",
+      "email": "sdu-test-student-077@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000077"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001078",
+      "username": "sdu-test-student-078",
+      "firstName": "SDU",
+      "lastName": "student-078",
+      "email": "sdu-test-student-078@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000078"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001079",
+      "username": "sdu-test-student-079",
+      "firstName": "SDU",
+      "lastName": "student-079",
+      "email": "sdu-test-student-079@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000079"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001080",
+      "username": "sdu-test-student-080",
+      "firstName": "SDU",
+      "lastName": "student-080",
+      "email": "sdu-test-student-080@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000080"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001081",
+      "username": "sdu-test-student-081",
+      "firstName": "SDU",
+      "lastName": "student-081",
+      "email": "sdu-test-student-081@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000081"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001082",
+      "username": "sdu-test-student-082",
+      "firstName": "SDU",
+      "lastName": "student-082",
+      "email": "sdu-test-student-082@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000082"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001083",
+      "username": "sdu-test-student-083",
+      "firstName": "SDU",
+      "lastName": "student-083",
+      "email": "sdu-test-student-083@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000083"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001084",
+      "username": "sdu-test-student-084",
+      "firstName": "SDU",
+      "lastName": "student-084",
+      "email": "sdu-test-student-084@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000084"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001085",
+      "username": "sdu-test-student-085",
+      "firstName": "SDU",
+      "lastName": "student-085",
+      "email": "sdu-test-student-085@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000085"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001086",
+      "username": "sdu-test-student-086",
+      "firstName": "SDU",
+      "lastName": "student-086",
+      "email": "sdu-test-student-086@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000086"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001087",
+      "username": "sdu-test-student-087",
+      "firstName": "SDU",
+      "lastName": "student-087",
+      "email": "sdu-test-student-087@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000087"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001088",
+      "username": "sdu-test-student-088",
+      "firstName": "SDU",
+      "lastName": "student-088",
+      "email": "sdu-test-student-088@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000088"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001089",
+      "username": "sdu-test-student-089",
+      "firstName": "SDU",
+      "lastName": "student-089",
+      "email": "sdu-test-student-089@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000089"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001090",
+      "username": "sdu-test-student-090",
+      "firstName": "SDU",
+      "lastName": "student-090",
+      "email": "sdu-test-student-090@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000090"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001091",
+      "username": "sdu-test-student-091",
+      "firstName": "SDU",
+      "lastName": "student-091",
+      "email": "sdu-test-student-091@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000091"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001092",
+      "username": "sdu-test-student-092",
+      "firstName": "SDU",
+      "lastName": "student-092",
+      "email": "sdu-test-student-092@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000092"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001093",
+      "username": "sdu-test-student-093",
+      "firstName": "SDU",
+      "lastName": "student-093",
+      "email": "sdu-test-student-093@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000093"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001094",
+      "username": "sdu-test-student-094",
+      "firstName": "SDU",
+      "lastName": "student-094",
+      "email": "sdu-test-student-094@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000094"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001095",
+      "username": "sdu-test-student-095",
+      "firstName": "SDU",
+      "lastName": "student-095",
+      "email": "sdu-test-student-095@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000095"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001096",
+      "username": "sdu-test-student-096",
+      "firstName": "SDU",
+      "lastName": "student-096",
+      "email": "sdu-test-student-096@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000096"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001097",
+      "username": "sdu-test-student-097",
+      "firstName": "SDU",
+      "lastName": "student-097",
+      "email": "sdu-test-student-097@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000097"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001098",
+      "username": "sdu-test-student-098",
+      "firstName": "SDU",
+      "lastName": "student-098",
+      "email": "sdu-test-student-098@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000098"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001099",
+      "username": "sdu-test-student-099",
+      "firstName": "SDU",
+      "lastName": "student-099",
+      "email": "sdu-test-student-099@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000099"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001100",
+      "username": "sdu-test-student-100",
+      "firstName": "SDU",
+      "lastName": "student-100",
+      "email": "sdu-test-student-100@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000100"],
+        "sdu.fixture.status": ["ACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
+    },
+    {
+      "id": "11000000-0000-4000-8000-000000001101",
+      "username": "sdu-test-student-inactive",
+      "firstName": "SDU",
+      "lastName": "student-101",
+      "email": "sdu-test-student-inactive@sdu.example",
+      "emailVerified": true,
+      "enabled": true,
+      "realmRoles": ["STUDENT"],
+      "attributes": {
+        "sdu.fixture.studentId": ["12000000-0000-4000-8000-000000000101"],
+        "sdu.fixture.status": ["INACTIVE"]
+      },
+      "credentials": [{"type": "password", "value": "${SDU_STUDENT_SEED_PASSWORD}", "temporary": false}]
     }
   ]
 }

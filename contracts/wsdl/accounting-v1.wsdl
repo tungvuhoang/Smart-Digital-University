@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wsdl:definitions
+    xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:acc="urn:sdu:legacy:accounting:v1"
+    targetNamespace="urn:sdu:legacy:accounting:v1"
+    name="LegacyAccountingService">
+
+    <wsdl:types>
+        <xs:schema>
+            <xs:import
+                namespace="urn:sdu:legacy:accounting:v1"
+                schemaLocation="../xsd/accounting-v1.xsd"/>
+        </xs:schema>
+    </wsdl:types>
+
+    <wsdl:message name="SubmitPaymentRequest">
+        <wsdl:part name="parameters" element="acc:SubmitPayment"/>
+    </wsdl:message>
+
+    <wsdl:message name="SubmitPaymentResponse">
+        <wsdl:part name="parameters" element="acc:SubmitPaymentResponse"/>
+    </wsdl:message>
+
+    <wsdl:message name="GetPaymentStatusRequest">
+        <wsdl:part name="parameters" element="acc:GetPaymentStatus"/>
+    </wsdl:message>
+
+    <wsdl:message name="GetPaymentStatusResponse">
+        <wsdl:part name="parameters" element="acc:GetPaymentStatusResponse"/>
+    </wsdl:message>
+
+    <wsdl:message name="AccountingFaultMessage">
+        <wsdl:part name="fault" element="acc:AccountingFault"/>
+    </wsdl:message>
+
+    <wsdl:portType name="LegacyAccountingPortType">
+
+        <wsdl:operation name="SubmitPayment">
+            <wsdl:input message="acc:SubmitPaymentRequest"/>
+            <wsdl:output message="acc:SubmitPaymentResponse"/>
+            <wsdl:fault
+                name="AccountingFault"
+                message="acc:AccountingFaultMessage"/>
+        </wsdl:operation>
+
+        <wsdl:operation name="GetPaymentStatus">
+            <wsdl:input message="acc:GetPaymentStatusRequest"/>
+            <wsdl:output message="acc:GetPaymentStatusResponse"/>
+            <wsdl:fault
+                name="AccountingFault"
+                message="acc:AccountingFaultMessage"/>
+        </wsdl:operation>
+
+    </wsdl:portType>
+
+    <wsdl:binding
+        name="LegacyAccountingSoapBinding"
+        type="acc:LegacyAccountingPortType">
+
+        <soap:binding
+            style="document"
+            transport="http://schemas.xmlsoap.org/soap/http"/>
+
+        <wsdl:operation name="SubmitPayment">
+
+            <soap:operation
+                soapAction="urn:sdu:legacy:accounting:v1/SubmitPayment"/>
+
+            <wsdl:input>
+                <soap:body use="literal"/>
+            </wsdl:input>
+
+            <wsdl:output>
+                <soap:body use="literal"/>
+            </wsdl:output>
+
+            <wsdl:fault name="AccountingFault">
+                <soap:fault name="AccountingFault" use="literal"/>
+            </wsdl:fault>
+
+        </wsdl:operation>
+
+        <wsdl:operation name="GetPaymentStatus">
+
+            <soap:operation
+                soapAction="urn:sdu:legacy:accounting:v1/GetPaymentStatus"/>
+
+            <wsdl:input>
+                <soap:body use="literal"/>
+            </wsdl:input>
+
+            <wsdl:output>
+                <soap:body use="literal"/>
+            </wsdl:output>
+
+            <wsdl:fault name="AccountingFault">
+                <soap:fault name="AccountingFault" use="literal"/>
+            </wsdl:fault>
+
+        </wsdl:operation>
+
+    </wsdl:binding>
+
+    <wsdl:service name="LegacyAccountingService">
+
+        <wsdl:port
+            name="LegacyAccountingSoapPort"
+            binding="acc:LegacyAccountingSoapBinding">
+
+            <soap:address
+                location="http://legacy-accounting-soap:8080/ws/accounting"/>
+
+        </wsdl:port>
+
+    </wsdl:service>
+
+</wsdl:definitions>

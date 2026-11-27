@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.GenericContainer;
@@ -43,6 +44,10 @@ class KeycloakIT {
              PostgreSQLContainer<?> postgres = postgres(network)) {
             postgres.start();
             migrate(network, STUDENT_PASSWORD);
+            var manifest = SeedManifestTest.students();
+            Map<String, String> seedSubjects = manifest.stream().collect(Collectors.toMap(
+                    SeedManifestTest.StudentFixture::username, item -> item.subject().toString()));
+            assertEquals(seedSubjects, seedUsersInRealm(postgres));
             try (var migration = DriverManager.getConnection(
                     jdbc(postgres, "keycloak_db"), "keycloak_migration", MIGRATION_PASSWORD);
                  var statement = migration.createStatement()) {
@@ -74,13 +79,44 @@ class KeycloakIT {
                 assertEquals("11000000-0000-4000-8000-000000000001", subject);
                 serviceScopesRestricted(tokens);
             }
-            migrate(network, UUID.randomUUID().toString());
-            try (var keycloak = runtime(network, tls)) {
-                keycloak.start();
-                var tokens = readyTokens(keycloak, tls);
-                assertEquals(subject, validUserToken(tokens));
+            repeatDoesNotReset(network, postgres, tls, subject, seedSubjects);
+        }
+    }
+
+    private void repeatDoesNotReset(Network network, PostgreSQLContainer<?> postgres, Path tls,
+                                    String subject, Map<String, String> seedSubjects) throws Exception {
+        migrate(network, UUID.randomUUID().toString());
+        assertEquals(seedSubjects, seedUsersInRealm(postgres));
+        try (var keycloak = runtime(network, tls)) {
+            keycloak.start();
+            var tokens = readyTokens(keycloak, tls);
+            assertEquals(subject, validUserToken(tokens));
+            for (String username : List.of("sdu-test-student-100", "sdu-test-student-inactive")) {
+                var claims = readyTokens(keycloak, tls).user(username, STUDENT_PASSWORD);
+                assertEquals(seedSubjects.get(username), claims.required("sub").asString());
+                assertFalse(claims.has("sdu.fixture.status"));
             }
         }
+    }
+
+    private static Map<String, String> seedUsersInRealm(PostgreSQLContainer<?> postgres) throws SQLException {
+        Map<String, String> subjects = new HashMap<>();
+        try (var conn = DriverManager.getConnection(jdbc(postgres, "keycloak_db"),
+                     "keycloak_migration", MIGRATION_PASSWORD);
+             var query = conn.prepareStatement("""
+                     SELECT u.username, u.id FROM user_entity u
+                     JOIN realm r ON r.id = u.realm_id
+                     WHERE r.name = ? AND u.username LIKE ?
+                     """)) {
+            query.setString(1, "sdu");
+            query.setString(2, "sdu-test-student%");
+            try (var rows = query.executeQuery()) {
+                while (rows.next()) {
+                    subjects.put(rows.getString("username"), rows.getString("id"));
+                }
+            }
+        }
+        return subjects;
     }
 
     private static KeycloakTokens readyTokens(GenericContainer<?> container, Path tls) throws Exception {

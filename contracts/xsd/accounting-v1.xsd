@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:acc="urn:sdu:legacy:accounting:v1"
+    targetNamespace="urn:sdu:legacy:accounting:v1"
+    elementFormDefault="qualified">
+
+    <xs:simpleType name="UuidType">
+        <xs:restriction base="xs:string">
+            <xs:pattern value="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="PositiveAmountType">
+        <xs:restriction base="xs:long">
+            <xs:minInclusive value="1"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="UtcDateTimeType">
+        <xs:restriction base="xs:dateTime">
+            <xs:pattern value="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="ReferenceType">
+        <xs:restriction base="xs:string">
+            <xs:minLength value="1"/>
+            <xs:maxLength value="100"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="PaymentStatusType">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="POSTED"/>
+            <xs:enumeration value="NOT_FOUND"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:simpleType name="FaultCodeType">
+        <xs:restriction base="xs:string">
+            <xs:enumeration value="INVALID_REQUEST"/>
+            <xs:enumeration value="SCHEMA_VALIDATION_FAILED"/>
+            <xs:enumeration value="IDEMPOTENCY_CONFLICT"/>
+            <xs:enumeration value="INVOICE_ALREADY_POSTED"/>
+            <xs:enumeration value="TEMPORARY_UNAVAILABLE"/>
+            <xs:enumeration value="INTERNAL_ERROR"/>
+        </xs:restriction>
+    </xs:simpleType>
+
+    <xs:element name="SubmitPayment">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="paymentId" type="acc:UuidType"/>
+                <xs:element name="invoiceId" type="acc:UuidType"/>
+                <xs:element name="amountVnd" type="acc:PositiveAmountType"/>
+                <xs:element name="paidAt" type="acc:UtcDateTimeType"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="SubmitPaymentResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="paymentId" type="acc:UuidType"/>
+                <xs:element name="acceptedReference" type="acc:ReferenceType"/>
+                <xs:element name="acceptedAt" type="acc:UtcDateTimeType"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="GetPaymentStatus">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="paymentId" type="acc:UuidType"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="GetPaymentStatusResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="paymentId" type="acc:UuidType"/>
+                <xs:element name="status" type="acc:PaymentStatusType"/>
+                <xs:element name="invoiceId" type="acc:UuidType" minOccurs="0"/>
+                <xs:element name="amountVnd" type="acc:PositiveAmountType" minOccurs="0"/>
+                <xs:element name="paidAt" type="acc:UtcDateTimeType" minOccurs="0"/>
+                <xs:element name="acceptedReference" type="acc:ReferenceType" minOccurs="0"/>
+                <xs:element name="acceptedAt" type="acc:UtcDateTimeType" minOccurs="0"/>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:element name="AccountingFault">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="code" type="acc:FaultCodeType"/>
+                <xs:element name="message">
+                    <xs:simpleType>
+                        <xs:restriction base="xs:string">
+                            <xs:minLength value="1"/>
+                            <xs:maxLength value="500"/>
+                        </xs:restriction>
+                    </xs:simpleType>
+                </xs:element>
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+</xs:schema>

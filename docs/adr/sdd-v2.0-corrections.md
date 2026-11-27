@@ -23,4 +23,4 @@ Approved by the SDU Project Owner on 2026-11-26 following the S0/S1 consistency 
 | C3 | Make audit mandatory for designated administrative and sensitive commands, with local mutation atomicity, truthful rejection audit, verified actors and shared correlation. | SDD §27.9, T-016/019–024/030/033–035/037/043 |
 | E1 | Capture application-derived outbox, inbox, integrity, locking, degradation and HTTP metrics. Verify the outbox age alert over 60 seconds and S1 evidence. | SDD §28, T-026/027/037/038/041–043 |
 
-S0 acceptance continues to require the remaining REST and SOAP contracts, version locks, infrastructure and real Moodle capability verification at their scheduled task gates.
+S0 acceptance continues to require the remaining REST and SOAP contracts, version locks, infrastructure and offline Moodle REST contract verification. The [ADR-08 supplement](adr-08-moodle-verification-gates.md) records the 2026-11-27 decision to verify actual Moodle capabilities in S3 before adapter implementation.

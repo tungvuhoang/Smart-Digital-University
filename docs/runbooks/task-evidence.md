@@ -1,5 +1,65 @@
 # Bằng chứng thực thi S0/S1
 
+## T-014 — PASS · 2026-11-27
+
+**S0 Acceptance Gate đạt GO. S1 đủ điều kiện bắt đầu theo gate.** `S0GateTest.requiredEvidenceExists` đối chiếu ô hoàn tất và evidence mới nhất của T-001–T-013. Bằng chứng T-011 theo ADR-08 bổ sung thay thế blocker Moodle runtime cũ.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=S0GateTest" test` | 0 | 1 PASS, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 43 ca gồm 25 unit và 18 integration. Compose foundation smoke và persistence restart đạt. 0 fail/error/skip. |
+
+Version/digest được đối chiếu bằng `VersionPolicyTest`, [version matrix](version-matrix.md) và các image khóa được sử dụng trong suite. Sáu OpenAPI, AsyncAPI, đúng 12 tên JSON Schema, 11 event identity và payload reference, các ca schema dương/âm và canonical hashes đạt. CXF validate WSDL/XSD và sinh mã. Hai bản Constitution giống từng byte. DB isolation và Flyway reference validation, quorum topology, IAM và HTTPS issuer đạt trên PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Môi trường Windows, JBR 21.0.11, Maven 3.9.11 và Docker Desktop Engine 29.9.3.
+
+Các phần foundation của AT-23, AT-62, AT-74, AT-76, AT-98, AT-99, AT-102, AT-110 và AT-145 có bằng chứng từ suite hoặc task trước. Các AT nghiệp vụ giữ nguyên gate theo sprint ở spec. **Moodle runtime verification: DEFERRED TO S3** trước adapter. AT-14, AT-15 và các AT remote liên quan vẫn bắt buộc ở S3. Full AT-111 **DEFERRED TO S5**. Hosted GitHub Actions chưa được chạy. Diff T-014 bổ sung `S0GateTest` và cập nhật trạng thái/evidence. S1 chưa được triển khai.
+
+## T-013 — PASS · 2026-11-27
+
+Bổ sung vào manifest Keycloak 100 hồ sơ fixture ACTIVE và một INACTIVE với UUID Student và OIDC subject riêng. Giữ nguyên ID của tài khoản có sẵn. Issuer theo HTTPS `KC_HOSTNAME` và realm `sdu`. [Bootstrap](bootstrap.md) hướng dẫn tạo cửa sổ term theo fixture clock. [Backup/restore](backup-restore.md) mô tả checkpoint phối hợp, restore từng DB, archive replay và reconciliation.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dtest=SeedManifestTest test` trước triển khai | 1 | 1 lỗi do thiếu metadata fixture. |
+| Module verify chọn `SeedManifestTest,FoundationSmokeIT,KeycloakIT` | 1 | Seed và 2 smoke ca PASS. Keycloak re-import giữ đúng ID nhưng lượt xác thực tiếp theo dùng chung cookie SSO, trả 302. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=SeedManifestTest" "-Dit.test=KeycloakIT" integration-test failsafe:verify` sau khi tách phiên đăng nhập | 0 | 1 unit và 1 integration PASS, 0 fail/error/skip. |
+| Gitleaks 8.24.3 `dir` trên `docs/runbooks` và `infra/keycloak` | 0 | Hai lượt quét, 0 phát hiện. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 24 unit và 18 integration PASS, 0 fail/error/skip. |
+
+`KeycloakIT.migrationAndRuntimePermissions` thực thi `repeatDoesNotReset` trong cùng test fixture. So khớp đủ 101 subject trước/sau khi chạy import lần hai với mật khẩu đầu vào khác, xác minh issuer qua Keycloak thật, kiểm tra login với mật khẩu ban đầu cho account đã có và hai hồ sơ đại diện ACTIVE/INACTIVE. `RestartPersistenceIT` xác minh dòng PostgreSQL và message RabbitMQ tồn tại sau restart Compose (AT-110 foundation). Windows, JBR 21.0.11, Maven 3.9.11, Docker Engine 29.9.3, Keycloak 26.7.0, PostgreSQL 16.11, RabbitMQ 4.1.4. Full AT-111 **DEFERRED TO S5**.
+
+## T-012 — PASS · 2026-11-27
+
+Thêm workflow CI khóa SHA của Actions và digest Gitleaks, kiểm tra XML Surefire/Failsafe ở pha verify, inventory REST/AsyncAPI/JSON Schema/SOAP, Flyway reference validation và JaCoCo cho Gateway. Inventory dùng chung phép đối chiếu của T-010 cho đúng 12 filename, 11 identity, schema reference và envelope enum. Bốn ca EventContractTest chạy fixture dương/âm và canonical hashes. Flyway 12.4.0 chạy bốn migration tham chiếu trên DB PostgreSQL riêng, bằng role migration tương ứng, rồi validate và xác minh lần migrate thứ hai không áp dụng script.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=QualityGateTest,ContractInventoryTest" test` trước triển khai | 1 | Compile red vì các hàm gate chưa có. |
+| `mvnw.cmd -B -ntp -pl apps/gateway,tests/infrastructure "-Dtest=GatewayRequestPolicyTest,QualityGateTest,ContractInventoryTest,EventContractTest" "-Dit.test=DatabaseIsolationIT,FoundationSmokeIT" integration-test failsafe:verify` | 0 | 7 unit, 6 integration PASS, 0 fail/error/skip. |
+| `docker run` Gitleaks 8.24.3 theo workflow | 0 | Quét 2 commit cục bộ, 0 phát hiện. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 23 unit, 18 integration PASS, 0 fail/error/skip. Hai bước kiểm tra báo cáo suite đều pass. |
+
+JaCoCo 0.8.16 sinh HTML/XML, ghi nhận 27/122 dòng Gateway được bao phủ bởi unit test. Windows, JBR 21.0.11, Maven 3.9.11, Docker Desktop Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Compose smoke, DB isolation, IAM và broker topology chạy hồi quy. CI đã được khai báo và các bước scan/build được xác minh cục bộ. Hosted GitHub Actions chưa chạy. Không tuyên bố AT nghiệp vụ mới.
+
+## T-011 — PASS theo phạm vi đã duyệt · 2026-11-27
+
+[ADR-08 bổ sung](../adr/adr-08-moodle-verification-gates.md) cập nhật SDD §§32/34.2, spec, plan và T-011/T-014. WSDL/XSD trích nguyên văn SDD §§23.8–23.9. CXF 4.2.3 chạy `wsdl2java -validate` với contract cục bộ và biên dịch 12 tệp Java sinh từ WSDL. Ba ca SOAP kiểm tra payment hợp lệ, thiếu `paidAt` và chặn DTD/XXE. [Runbook Moodle](moodle-bootstrap.md) ghi nguồn chính thức và quy trình S3. Hai ca Moodle offline kiểm tra form và hình dạng phản hồi theo SDD §22.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dtest=SoapContractTest test` trước triển khai | 1 | Schema chưa tồn tại, 1 lỗi setup, 0 skip. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=SoapContractTest,MoodleRestContractTest" "-Dit.test=FoundationSmokeIT" verify` | 0 | 5 unit và 2 integration PASS, 0 fail/error/skip. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 20 unit và 17 integration PASS, 0 fail/error/skip. |
+
+Windows, JBR 21.0.11, Maven 3.9.11, Docker Desktop Engine 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4. Hai bản Constitution giống từng byte. **Moodle runtime verification: DEFERRED TO S3** trước khi triển khai adapter. AT-14/15 và các AT tích hợp Moodle/SOAP vẫn thuộc S3. Quyết định mới thay thế blocker T-011 bên dưới.
+
+## T-011 — BLOCKED · 2026-11-27
+
+Theo `specs/s0-s1/tasks.md` (T-011) và `docs/sdd/SDD-v2.0.md` §§22.2–22.3, 22.9–22.10, cần xác minh trên Moodle thật tương thích 4.5 danh sách hàm của external service, quyền của tài khoản gắn với token và quyền đọc lại ghi danh trong từng course context được hỗ trợ.
+
+Phiên thực thi chưa có cấu hình `MOODLE_BASE_URL` và `MOODLE_WS_TOKEN`. Compose foundation không khai báo Moodle. `docker ps --format '{{.Names}} {{.Image}}'` chạy với quyền đã duyệt, exit 0 và trả danh sách rỗng. Hai bản Constitution có cùng SHA-256. Evidence T-010 hiện có xác nhận dependency đã PASS.
+
+Chủ dự án cần chỉ định instance thử nghiệm đã được phê duyệt, cấp token qua kênh secret và cung cấp fixture user/course với trạng thái ghi danh đã biết để xác minh quyền đọc lại. Diff chỉ cập nhật mục này. Chưa tạo WSDL/XSD, chưa chạy CXF, `SoapContractTest`, module/root verify hay kiểm thử Moodle. Chưa có số ca kiểm thử hoặc AT mới được xác minh. T-011 giữ mở. T-012–T-014 chờ dependency. S1 **NO-GO** vì S0 Acceptance Gate chưa được thực thi. Các AT tích hợp Moodle/SOAP thuộc S3 vẫn deferred.
+
 ## T-010 — PASS · 2026-11-27
 
 Khai báo Draft 2020-12 cho 11 payload trong `contracts/asyncapi/university-events-v1.yaml`, giữ nguyên file đích từng tham chiếu. Thêm ba ví dụ Billing/Integration trích đúng SDD §§18.12–18.14. `EventContractTest` kiểm tra 12 tên file, meta-schema, 11 hằng eventType, enum envelope, producer, tham chiếu, trạng thái/phiên bản, định dạng và trường bắt buộc. Ca topology chạy trên broker thật và so khớp chính xác 21 binding domain giữa SDD, AsyncAPI, definitions và broker. Năm DLX binding được kiểm tra hồi quy bởi `RabbitTopologyIT`.

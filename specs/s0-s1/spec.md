@@ -127,7 +127,7 @@ AT-25 and AT-112 share the same healthy core performance gate; report both IDs w
 ## 6. Non-functional acceptance
 - 50 concurrent healthy registrations p95 <2s including auth/eligibility/TX, external sync excluded; deterministic seed, rate limiter controlled, actual hardware & all errors reported. Test last seat separately; no performance exemption of integrity.
 - Readiness core DB/init; messaging/external degraded metrics; deadline 5s, lock timeout 1s, statement 3s, gateway 7s; no hidden unbounded retry. Service token and identity calls fit total deadline.
-- CI root verification on real Testcontainers, migration validation, contract schema validation with format checking, no skipped tests; report actual exit status. S0 gate includes exact versions/digests, full SDD contract validation and Moodle instance capability verification; if unavailable BLOCKED, not simulated as pass.
+- CI root verification on real Testcontainers, migration validation, contract schema validation with format checking, no skipped tests; report actual exit status. S0 gate includes exact versions/digests, full SDD contract validation and offline Moodle REST contract verification against official Moodle 4.5 sources. Actual instance capability verification is DEFERRED TO S3 and required before implementing the Moodle adapter.
 - S1 measures real outbox backlog and age, confirm failure and mandatory return, inbox duplicate and quarantine, integrity discrepancies, lock timeouts and deadlocks, broker degradation, and HTTP latency, request count and error count. An operational alert fires when the oldest unpublished outbox event exceeds 60 seconds. T-043 requires measured evidence.
 
 ## 7. Key entities
