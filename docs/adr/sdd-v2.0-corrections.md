@@ -24,3 +24,7 @@ Approved by the SDU Project Owner on 2026-11-26 following the S0/S1 consistency 
 | E1 | Capture application-derived outbox, inbox, integrity, locking, degradation and HTTP metrics. Verify the outbox age alert over 60 seconds and S1 evidence. | SDD §28, T-026/027/037/038/041–043 |
 
 S0 acceptance continues to require the remaining REST and SOAP contracts, version locks, infrastructure and offline Moodle REST contract verification. The [ADR-08 supplement](adr-08-moodle-verification-gates.md) records the 2026-11-27 decision to verify actual Moodle capabilities in S3 before adapter implementation.
+
+## Student subject path parameter (T-017)
+
+On 2026-11-27 the Project Owner approved an exception to SDD §16.1 under ADR-02 for `GET /internal/v1/students/by-sub/{sub}`. The subject is opaque, case-sensitive ASCII of length 1–255. Treat it as one percent-encoded path segment, decode once, and preserve its exact value. Resolve it only under the configured issuer after verifying the caller's service token, audience, scope and service identity. Business UUIDs, Gateway authorization and NV-01–NV-24 retain their approved rules. Both Student OpenAPI files carry the same exception.

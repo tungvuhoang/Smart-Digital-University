@@ -1,5 +1,59 @@
 # Bằng chứng thực thi S0/S1
 
+## T-018 — BLOCKED · 2026-11-27
+
+[SDD §10.5](../sdd/SDD-v2.0.md#105-catalog_db) quy định `preparation_jobs.status VARCHAR(30)`. [Plan §3 và Appendix A](../../specs/s0-s1/plan.md#3-infrastructure) yêu cầu sao chép Flyway V1 từ reference và định nghĩa cột này là `VARCHAR(20)`, cùng [reference-migrations/catalog/V1__initial_schema.sql:41](../../reference-migrations/catalog/V1__initial_schema.sql#L41). Cả hai cùng khai báo năm trạng thái, nhưng khác độ rộng cột trong schema PostgreSQL. C-12 phê duyệt retry và backoff, chưa phê duyệt thay đổi kiểu cột này.
+
+Cần chủ dự án chọn độ rộng thống nhất. Đề xuất giữ `VARCHAR(30)` theo SDD và đồng bộ Plan Appendix A cùng reference Catalog trước khi tạo V1 runtime. Giữ nguyên CHECK của năm trạng thái.
+
+`git status --short`, `rg -n` đối chiếu baseline và `git diff --check` trả exit 0. Diff T-018 chỉ thêm mục evidence. Chưa tạo migration Catalog hay chạy `CatalogMigrationIT` cho T-018. Ô T-018 ở trạng thái mở, T-019–T-024 chờ dependency. Root gate gần nhất là T-017 với 63/63 PASS.
+
+## T-017 — PASS · 2026-11-27
+
+Chủ dự án phê duyệt ngoại lệ OIDC subject ASCII 1–255 cho SDD §§16.1/17.1. Diff đồng bộ SDD, ADR, spec, plan, bootstrap runbook và hai OpenAPI Student. Module Student thêm `StudentApplication`, `StudentDataSource`, `StudentSubject`, API, JWT security và cấu hình HTTP. Repository bổ sung query eligibility và cohort. Seed giữ nguyên subject. Hạ tầng test thêm `StudentApiIT`, fixture phiên Keycloak riêng và oracle schema trong `OpenApiContractTest`. Định danh nghiệp vụ vẫn là UUID.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=StudentApiIT verify` (red) | 1 | Gói Student T-016 chưa có entry point HTTP và flow seed theo contract mới. |
+| `mvnw.cmd -B -ntp -pl services/student package` | 0 | Gói Student executable build thành công. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=StudentApiIT verify` (chẩn đoán) | 1 | Đã xử lý timezone JDBC của tiến trình Windows; lần tiếp theo 5/7 đạt, hai ca vướng cookie đăng nhập dùng chung trong fixture. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 63/63 PASS, gồm 7 Student API IT và 1 oracle schema mới. 0 fail/error/skip. |
+
+AT-22/23/98/99 xác minh phần Student API với token Keycloak thật: profile đúng chủ thể, role 403, audience/token sai 401, scope nội bộ thiếu 403. Issuer lookup khác cấu hình không trả mapping. Test HTTP bao phủ UUID, non-UUID, case, 255/256 ký tự, ký tự ngoài ASCII và các đoạn URL đã mã hóa như slash, dấu chấm, percent lồng nhau. NUL hợp lệ theo tập ASCII nhưng PostgreSQL text không chứa NUL, nên lookup giá trị đó không có mapping. Eligibility lấy version, status và DB clock trong cùng query, cohort lấy cả tập ACTIVE trong một statement. Gateway production không đổi. Windows, OpenJDK 21.0.9, Maven 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Không còn lỗi mở cho T-017.
+
+## T-017 — BLOCKED · 2026-11-27
+
+[SDD §16.1](../sdd/SDD-v2.0.md#161-general-protocol) quy định tham số path trong dấu ngoặc nhọn là UUID hoặc giá trị enum đã khai báo. Quy tắc chung này liệt kê cả base path nội bộ. [SDD §17.1](../sdd/SDD-v2.0.md#171-student-identity) khai báo `GET /internal/v1/students/by-sub/{sub}`. Hai OpenAPI đã duyệt đều khai báo `sub` là string dài 1–255 ký tự, không có ràng buộc UUID hoặc enum. Ví dụ `oidc-subject-42` đạt schema tham số OpenAPI, nhưng nằm ngoài tập giá trị cho phép theo §16.1. Không có ngoại lệ Student cho điều khoản này trong hồ sơ phê duyệt T-002. [OpenAPI canonical](../../contracts/openapi/student-v1.yaml#L74) · [OpenAPI S0–S1](../../contracts/openapi/student-s0-s1-v1.yaml#L74) · [Hồ sơ quyết định](../adr/sdd-v2.0-corrections.md)
+
+Cần chủ dự án phê duyệt quy tắc chung cho `{sub}`. Phương án đề xuất là ghi rõ ngoại lệ cho OIDC subject dạng chuỗi 1–255 ký tự tại SDD §16.1/§17.1 và giữ hai OpenAPI. Nếu quyết định UUID-only, đồng bộ cả hai OpenAPI và yêu cầu đối với caller trước triển khai.
+
+`git status --short` và đối chiếu điều khoản/schema bằng `rg -n` trả exit 0. Diff T-017 chỉ có mục evidence này. Chưa chạy `StudentApiIT` hoặc root verify cho T-017. AT-22/23/98/99 chưa được xác minh ở Student API. T-017 còn mở, T-018–T-024 chờ dependency. Root gate gần nhất là T-016 với 55/55 PASS.
+
+## T-016 — PASS · 2026-11-27
+
+Diff trong `services/student`: `pom.xml`, `application/StudentSeed.java`, `adapters/seed/StudentSeedCommand.java`, `adapters/persistence/StudentRepository.java`, `StudentPostgresFixture.java`, `StudentMigrationIT.java`, `StudentStatusIT.java`. Seed qua giao dịch READ COMMITTED bằng `student_runtime`. Lần seed đồng thời đọc lại hàng thắng và chạy lại cùng trạng thái không tạo side effect. Mutation, history, outbox và audit cùng commit hoặc rollback (NV-18, SDD §27.9). Ca lỗi kiểm tra audit từ chối ở giao dịch riêng và log tác vụ đã che dữ liệu khi PostgreSQL từ chối kết nối.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/student test-compile` (red) | 1 | Test tham chiếu use case seed chưa được cài đặt. |
+| `mvnw.cmd -B -ntp clean verify` (lần đầu) | 1 | Failsafe không tìm được Student classes sau khi repackage. Đã sửa classpath. |
+| `mvnw.cmd -B -ntp clean verify` (lần hai) | 1 | 11 Student IT, 1 lỗi seed đồng thời do unique phụ, 0 skip. Đã sửa bằng cách kiểm tra lại hàng sau conflict. |
+| `mvnw.cmd -B -ntp clean verify` (green) | 0 | 55/55 PASS, gồm 12 Student IT và 43 ca S0. 0 fail/error/skip. |
+
+Seed từ `infra/keycloak/sdu-realm.json` áp dụng 101 profile; lần hai áp dụng 0. Adapter dùng username fixture làm code và ghép tên từ manifest, giữ UUID Student và OIDC sub đã khai báo. Cấu hình issuer, actor và JDBC từ môi trường cục bộ, mật khẩu từ file. Kiểm thử so SHA-256 với RFC 8785 độc lập và đối chiếu event cùng correlation của audit. AT-124/125 cần luồng Enrollment và còn chờ các task tương ứng. Môi trường Windows, OpenJDK 21.0.9, Maven 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4. Không còn lỗi mở cho T-016.
+
+## T-015 — PASS · 2026-11-27
+
+Diff trong `services/student`: `pom.xml`, `domain/Student.java`, `adapters/persistence/StudentRepository.java`, `db/migration/V1__initial_schema.sql`, `db/migration/afterMigrate__runtime_grants.sql` và `adapters/persistence/StudentMigrationIT.java`. V1 giống từng byte với reference. Callback Flyway cấp quyền DML theo bảng cho `student_runtime`. Repository đọc bằng tài khoản này. PostgreSQL từ chối DDL, DELETE, trùng issuer/sub, status sai và sửa từng thành phần định danh.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/student verify` (red) | 1 | Lần đầu lỗi nhận diện image có digest trong Testcontainers. Sau khi sửa cấu hình, PostgreSQL khởi chạy và Flyway báo chưa có migration classpath. Mỗi lần 1 lỗi setup, 0 skip. |
+| `fc.exe /b` (reference và Flyway V1), `git diff --check` | 0 | Hai SQL giống từng byte, không có lỗi whitespace. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 47/47 PASS, gồm 4 Student IT và 43 ca S0. 0 fail/error/skip. |
+
+Windows, OpenJDK 21.0.9, Maven 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4 theo image lock. T-015 không có AT nghiệp vụ riêng. Các ca xác minh S0 chạy lại qua root gate. Không còn lỗi mở cho T-015.
+
 ## T-014 — PASS · 2026-11-27
 
 **S0 Acceptance Gate đạt GO. S1 đủ điều kiện bắt đầu theo gate.** `S0GateTest.requiredEvidenceExists` đối chiếu ô hoàn tất và evidence mới nhất của T-001–T-013. Bằng chứng T-011 theo ADR-08 bổ sung thay thế blocker Moodle runtime cũ.

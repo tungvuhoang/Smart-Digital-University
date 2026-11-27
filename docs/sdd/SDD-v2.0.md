@@ -3245,6 +3245,7 @@ No operation locks invoice first and subsequently attempts to acquire billing te
 The REST contracts in this section MUST be converted into OpenAPI 3.1 during S0.
 
 Path parameters in braces represent concrete UUIDs or declared enum values.
+The sole exception is `{sub}` in `GET /internal/v1/students/by-sub/{sub}` (§17.1). It is an opaque, case-sensitive OIDC subject of 1–255 ASCII characters. Encode it as one URL path segment and decode it once without trimming, case conversion or normalization. Business resource IDs remain UUIDs.
 
 ## 16.2. Common Headers
 
@@ -4249,6 +4250,7 @@ Each alert selects its evidence schema by `ruleCode` using OpenAPI `oneOf`. Each
 Required scope: student.identity.read.
 
 Required query parameter: issuer.
+Resolve the exact subject under the configured, verified issuer. A caller-supplied issuer is only a lookup selector and does not establish trust. The endpoint remains internal and requires an authorized service credential.
 
 Response:
 

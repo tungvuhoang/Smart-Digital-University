@@ -83,13 +83,17 @@ paths:
       - name: sub
         in: path
         required: true
+        description: Opaque case-sensitive OIDC subject. Percent-encode as one path
+          segment. The server decodes it once and preserves the exact value.
         schema:
           type: string
           minLength: 1
           maxLength: 255
+          pattern: '^[\x00-\x7F]+$'
       - name: issuer
         in: query
         required: true
+        description: Must match the configured and verified issuer.
         schema:
           type: string
           minLength: 1
@@ -393,6 +397,7 @@ components:
           type: string
           minLength: 1
           maxLength: 255
+          pattern: '^[\x00-\x7F]+$'
       required:
       - studentId
       - issuer

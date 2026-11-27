@@ -62,21 +62,38 @@ final class FoundationCompose implements AutoCloseable {
 
     private KeycloakTokens tokens() throws Exception {
         if (tokens == null) {
-            tokens = new KeycloakTokens(origin, directory.resolve("tls/https.p12"),
-                    Files.readString(directory.resolve("runtime/KC_HTTPS_KEY_STORE_PASSWORD")),
-                    origin + "/realms/sdu", origin + "/callback");
+            tokens = newTokens();
         }
         return tokens;
     }
 
+    private KeycloakTokens newTokens() throws Exception {
+        return new KeycloakTokens(origin, directory.resolve("tls/https.p12"),
+                Files.readString(directory.resolve("runtime/KC_HTTPS_KEY_STORE_PASSWORD")),
+                origin + "/realms/sdu", origin + "/callback");
+    }
+
     String studentToken() throws Exception {
-        return tokens().userAccessToken("sdu-test-student",
+        return studentToken("sdu-test-student");
+    }
+
+    String studentToken(String username) throws Exception {
+        return newTokens().userAccessToken(username,
                 Files.readString(directory.resolve("migration/SDU_STUDENT_SEED_PASSWORD")));
     }
 
     String serviceToken() throws Exception {
-        return tokens().serviceAccessToken("enrollment",
-                Files.readString(directory.resolve("migration/SDU_ENROLLMENT_CLIENT_SECRET")), "student.eligibility.read");
+        return serviceToken("enrollment", "student.eligibility.read");
+    }
+
+    String serviceToken(String client, String scope) throws Exception {
+        var name = "SDU_" + client.toUpperCase(java.util.Locale.ROOT) + "_CLIENT_SECRET";
+        return tokens().serviceAccessToken(client, Files.readString(directory.resolve("migration").resolve(name)), scope);
+    }
+
+    String academicAdminToken() throws Exception {
+        return newTokens().userAccessToken("sdu-test-academic-admin",
+                Files.readString(directory.resolve("migration/SDU_ACADEMIC_ADMIN_SEED_PASSWORD")));
     }
 
     int status(String method, String path, String token, String body, String origin) throws Exception {

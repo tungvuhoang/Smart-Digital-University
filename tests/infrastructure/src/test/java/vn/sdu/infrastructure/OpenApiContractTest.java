@@ -86,6 +86,25 @@ class OpenApiContractTest {
     }
 
     @Test
+    void studentSubjectsAreOpaqueAsciiInBothContracts() {
+        JsonNode canonical = document("student");
+        JsonNode active = YAML.readTree(OPENAPI.resolve("student-s0-s1-v1.yaml").toFile());
+        for (var doc : List.of(canonical, active)) {
+            var operation = doc.required("paths").required("/internal/v1/students/by-sub/{sub}").required("get");
+            var parameter = operation.required("parameters").required(0);
+            assertEquals("sub", parameter.required("name").asString());
+            var subject = schema(doc, parameter.required("schema"));
+            for (String valid : List.of("11000000-0000-4000-8000-000000000001", "oidc-subject-42",
+                    "Case/ %", "x".repeat(255))) {
+                assertValid(subject, JSON.getNodeFactory().stringNode(valid));
+            }
+            for (String invalid : List.of("", "é", "x".repeat(256))) {
+                assertInvalid(subject, JSON.getNodeFactory().stringNode(invalid));
+            }
+        }
+    }
+
+    @Test
     void accountingStatusEnforcesStateShapeAndAuthoritativeTimestamps() {
         var doc = document("integration");
         var content = doc.required("paths").required("/api/v1/invoices/{id}/sync-status").required("get")

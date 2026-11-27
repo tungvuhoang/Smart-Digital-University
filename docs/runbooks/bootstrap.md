@@ -6,9 +6,11 @@
 
 ## Test identities
 
-`infra/keycloak/sdu-realm.json` is the seed identity manifest for the test realm. The configured HTTPS `KC_HOSTNAME` plus `/realms/sdu` defines the issuer. Each imported user ID is its OIDC `sub`. The `sdu.fixture.studentId` attribute supplies the separate Student UUID. Keep both UUIDs stable and bind each Student identity to the verified `(iss, sub)` pair.
+`infra/keycloak/sdu-realm.json` is the seed identity manifest for the test realm. The configured HTTPS `KC_HOSTNAME` plus `/realms/sdu` defines the issuer. Each imported user ID is its OIDC `sub`. The `sdu.fixture.studentId` attribute supplies the separate Student UUID. Keep both identifiers stable and bind each Student identity to the verified `(iss, sub)` pair. The test realm uses UUID-shaped subjects. Student preserves each subject as opaque, case-sensitive ASCII and percent-decodes it once for internal identity lookup.
 
 The 100 ACTIVE profiles are `sdu-test-student` and `sdu-test-student-002` through `sdu-test-student-100`. The separate `sdu-test-student-inactive` profile can authenticate and is INACTIVE for Student eligibility. The Keycloak fixture attributes describe the planned Student seed input. OIDC tokens carry identity and roles. S1's controlled Student seed applies the fixture status to Student's own database and records its normal history and outbox effects.
+
+After applying the Student Flyway migration with `student_migration`, run the packaged Student JAR with `seed infra/keycloak/sdu-realm.json`. Set `SDU_STUDENT_ISSUER` to the verified HTTPS issuer, `SDU_STUDENT_JDBC_URL` to the dedicated Student database, `SDU_STUDENT_DB_PASSWORD_FILE` to the runtime secret file and `SDU_STUDENT_SEED_ACTOR_ISSUER` / `SDU_STUDENT_SEED_ACTOR_SUBJECT` to the trusted local seed actor. Starting the JAR in HTTP mode also requires `SDU_STUDENT_JWKS_URI` and `SDU_STUDENT_ISSUER_CA`.
 
 For a registration fixture, read `clock_timestamp()` from the Enrollment test database to capture the fixture clock. Use a window such as 30 seconds before that instant through one hour after it and derive term dates and weekly slots from the same instant in Asia/Ho_Chi_Minh. Boundary tests derive their own window from their fixture clock.
 

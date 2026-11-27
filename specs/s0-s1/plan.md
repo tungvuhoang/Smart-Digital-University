@@ -67,7 +67,7 @@ Full active REST schemas and operation parameters/status/security in `contracts/
 | DELETE /api/v1/registrations/{id} | STUDENT owner | 204 | 404 owner,409 closed |
 | GET /api/v1/registrations/me | STUDENT | termId,status,page,size→200 RegistrationPage | 503 identity |
 | PUT /api/v1/admin/terms/{id}/fee-policy | FINANCE_ADMIN | FeePolicyPut+conditional If-Match→201/200 FeePolicy+ETag | 409 frozen |
-| GET /internal/v1/students/by-sub/{sub} | student.identity.read | issuer required→200 Identity | 404 unknown |
+| GET /internal/v1/students/by-sub/{sub} | student.identity.read | configured issuer required, opaque ASCII subject decoded once→200 Identity | 400 invalid subject, 404 unknown |
 | GET /internal/v1/students/{id}/eligibility | student.eligibility.read | 200 Eligibility | 404 unknown |
 | GET /internal/v1/students | student.cohort.read | status=ACTIVE→200 Cohort | atomic complete snapshot |
 | GET /internal/v1/terms/{id}/fee-policy | billing.fee-policy.read | 200 FeePolicy | 404 absent |

@@ -20,6 +20,7 @@ As a developer, I can start the version-pinned demo on Windows 11/Docker Desktop
 As a student, I can read my profile, and registration evaluates my eligibility without client-controlled identity.
 - Given valid STUDENT JWT, GET /api/v1/me returns mapped student only; wrong role 403, invalid/expired/wrong-aud 401, unknown mapping 404 (AT-22,23,98–100).
 - Given service identity with student.eligibility.read, GET eligibility returns status and version from same row plus checkedAt; eligible iff ACTIVE. Student credentials cannot access internal API.
+- Given an authorized service with student.identity.read, resolve the exact opaque, case-sensitive ASCII subject (1–255 characters) under the configured issuer. Decode the path segment once and preserve its value.
 - Given seeded student creation/status change, status history and StudentStatusChanged.v1 commit atomically; repeated seed is a no-op. Identity (issuer,sub) immutable. No public status-write endpoint.
 - Given INACTIVE, new registration rejects 422; accepted snapshot decision remains valid if status changes after decision (AT-124); own cancellation allowed (AT-125).
 
