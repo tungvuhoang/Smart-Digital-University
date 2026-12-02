@@ -2,6 +2,7 @@ package vn.sdu.catalog.application;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -163,6 +164,45 @@ public final class CatalogDraftCommands {
         });
     }
 
+    public PrepareAccepted prepareTerm(UUID termId, byte[] raw, Actor actor) {
+        String action = "TERM_PREPARE";
+        return execute(action, termId, actor, () -> {
+            CatalogDraftInputs.publication(raw);
+            var term = lockTerm(termId);
+            if (!"DRAFT".equals(term.preparationStatus())) {
+                var job = repository.findJobForTerm(termId)
+                        .orElseThrow(CatalogFailure.RESOURCE_INTEGRITY_BLOCKED::rejection);
+                if ("PREPARING".equals(term.preparationStatus()) && "FAILED".equals(job.status())
+                        && repository.retryFailedPreparation(job.id())) {
+                    var original = repository.findPreparationOrigin(termId, job.id())
+                            .orElseThrow(CatalogFailure.RESOURCE_INTEGRITY_BLOCKED::rejection);
+                    repository.addAudit(actor.issuer(), actor.subject(), "TERM_PREPARE_RETRY", termId,
+                            original.correlationId(), "SUCCESS", null, PreparationManifest.json(Map.of(
+                                    "jobId", job.id().toString(), "requestCorrelationId", actor.correlationId().toString(),
+                                    "originalActorIssuer", original.issuer(), "originalActorSubject", original.subject())));
+                }
+                return new PrepareAccepted(job.id(), termId, term.preparationStatus());
+            }
+            var sections = repository.findManifestSections(termId);
+            if (sections.isEmpty() || sections.stream().anyMatch(section -> section.snapshotHash() == null)) {
+                throw CatalogFailure.TERM_NOT_READY.rejection();
+            }
+            if (sections.size() > 1000) {
+                throw CatalogFailure.INVALID_BUSINESS_CONFIGURATION.rejection();
+            }
+            verifyDates(term.openAt(), term.closeAt(), term.paymentDueAt());
+            var manifest = PreparationManifest.create(term, sections);
+            String json = manifest.json();
+            String hash = PreparationManifest.hash(json);
+            UUID jobId = UUID.randomUUID();
+            repository.lockManifest(termId, incrementVersion(term.version()), manifest.manifestVersion(), hash, json);
+            repository.insertPreparationJob(jobId, termId, hash);
+            repository.addAudit(actor.issuer(), actor.subject(), action, termId, actor.correlationId(),
+                    "SUCCESS", null, PreparationManifest.jobMetadata(jobId));
+            return new PrepareAccepted(jobId, termId, "PREPARING");
+        });
+    }
+
     private Term lockTerm(UUID termId) {
         return repository.lockTerm(termId).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
     }
@@ -239,7 +279,7 @@ public final class CatalogDraftCommands {
         return incrementVersion(version);
     }
 
-    private static long incrementVersion(long version) {
+    static long incrementVersion(long version) {
         if (version >= MAX_VERSION) {
             throw CatalogFailure.INVALID_BUSINESS_CONFIGURATION.rejection();
         }
@@ -253,4 +293,6 @@ public final class CatalogDraftCommands {
     public record Actor(String issuer, String subject, UUID correlationId) {}
 
     public record SectionDetail(Section section, List<Slot> slots) {}
+
+    public record PrepareAccepted(UUID jobId, UUID termId, String preparationStatus) {}
 }

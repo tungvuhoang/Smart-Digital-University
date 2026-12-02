@@ -55,7 +55,8 @@ class CatalogSecurity {
                                 CatalogHttp.writeError(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(routes -> routes
                         .pathMatchers(HttpMethod.POST, "/api/v1/admin/terms", "/api/v1/admin/courses",
-                                "/api/v1/admin/sections", "/api/v1/admin/sections/*/publish")
+                                "/api/v1/admin/sections", "/api/v1/admin/sections/*/publish",
+                                "/api/v1/admin/terms/*/prepare")
                         .hasAuthority("ACADEMIC_ADMIN")
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/admin/terms/*", "/api/v1/admin/courses/*",
                                 "/api/v1/admin/sections/*")

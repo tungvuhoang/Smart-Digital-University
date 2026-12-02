@@ -20,7 +20,13 @@ public final class CatalogRecords {
 
     public record Slot(UUID id, int dayOfWeek, LocalTime startTime, LocalTime endTime) {}
 
+    public record ManifestSection(UUID sectionId, long snapshotVersion, String snapshotHash) {}
+
     public record PreparationJob(UUID id, UUID termId, String status, String manifestHash, int attempts,
                                  OffsetDateTime nextAttemptAt, OffsetDateTime leaseUntil, UUID claimToken,
                                  String lastErrorCode, OffsetDateTime updatedAt) {}
+
+    public record PreparationOrigin(String issuer, String subject, UUID correlationId) {}
+
+    public record FrozenFeePolicy(UUID id, long unitPriceVnd, long version) {}
 }

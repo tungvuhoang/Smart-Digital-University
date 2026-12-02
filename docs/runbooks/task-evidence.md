@@ -1,5 +1,46 @@
 # Bằng chứng thực thi S0/S1
 
+## T-024 — PASS · 2026-12-02
+
+Catalog thêm `PreparationWorkerConfiguration.java`, `PreparationWorker.java`, `BillingFeePolicyClient.java` và `TermPreparedEvent.java`. Cập nhật `CatalogApplication.java`, `CatalogRepository.java`, `CatalogDraftCommands.java`, `CatalogRecords.java` và `PreparationManifest.java`. Kiểm thử trong `PrepareWorkerIT.java` chạy Catalog và Billing thật, với hai DB riêng trên PostgreSQL.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=PrepareWorkerIT clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | 5 ca red vì chưa có worker xử lý job. |
+| `mvnw.cmd -B -ntp -pl services/catalog verify` | 0 | 6/6 `CatalogMigrationIT` PASS. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=PrepareWorkerIT,FoundationSmokeIT clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 6 ca worker và 2 ca smoke PASS. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 109/109 PASS, 0 failure, 0 error, 0 skip. |
+
+AT-116 xác minh crash sau khi Billing commit và trước khi Catalog nhận phản hồi. Worker reclaim lease hết hạn và dùng đúng policy đã freeze. Test lấy khóa term và job trong khi worker đang chờ HTTP, rồi xác minh token cũ bị từ chối. PREPARED, fee evidence, outbox, job SUCCESS và audit cùng commit. Test ép lỗi outbox và audit để xác minh rollback, đồng thời kiểm tra event thực tế theo JSON Schema và hash RFC 8785. Lỗi 503 tự retry cùng job. Retry FAILED qua prepare giữ origin audit và correlation, ghi actor của yêu cầu retry và để worker audit theo identity tin cậy. Backoff 1–60 giây, lease 60 giây.
+
+Kích hoạt worker bằng `SDU_CATALOG_PREPARATION_WORKER_ENABLED=true`, `SDU_CATALOG_BILLING_BASE_URL` và `SDU_CATALOG_CLIENT_SECRET_FILE`. Worker dùng issuer và CA đã cấu hình cho Catalog. Actor mặc định của worker là `urn:sdu:catalog` / `catalog-preparation-worker`. Đã kiểm thử với Windows, Microsoft OpenJDK 21.0.9, Maven Wrapper 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn blocker trong T-024.
+
+## T-023 — PASS · 2026-12-02
+
+Catalog thêm `PreparationManifest.java` và cập nhật `CatalogAdminController.java`, `CatalogDraftCommands.java`, `CatalogFailure.java`, `CatalogRepository.java`, `CatalogRecords.java`, `CatalogSecurity.java`. Năm ca `PrepareIT` trong `CatalogAdminIT.java`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT$PrepareIT clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | 5 ca red vì chưa có route prepare. Lượt trước `clean` lỗi lớp test incremental. |
+| `mvnw.cmd -B -ntp -pl services/catalog verify` | 0 | 6/6 `CatalogMigrationIT` PASS. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 26 ca Catalog gồm 5 ca prepare và 2 ca smoke PASS. |
+| `mvnw.cmd -B -ntp clean verify` ở cuối nhóm | 0 | 109/109 PASS, 0 failure, 0 error, 0 skip. |
+
+AT-120 và NV-07 xác minh khóa term khi chuẩn bị manifest, từ chối term rỗng hoặc còn section DRAFT, thứ tự section ổn định và hash độc lập. PREPARING, manifest, một job và audit actor/correlation cùng commit. Retry trả cùng job. Test race xác nhận lệnh thêm section chờ khóa term rồi bị từ chối, PATCH bị từ chối sau khi khóa và lỗi audit rollback cả job lẫn manifest. Cùng môi trường với T-024. Không còn blocker trong T-023.
+
+## T-022 — PASS · 2026-12-02
+
+Billing thêm `BillingApplication.java`, `BillingSecurity.java`, `BillingHttp.java`, `BillingFailure.java`, `FeePolicyController.java`, `FeePolicy.java`, `FeePolicyInputs.java`, `FeePolicyCommands.java` và `FeePolicyRepository.java`. Cập nhật `services/billing/pom.xml`, thêm `application.yaml`, `V1__initial_schema.sql` khớp byte với reference và `afterMigrate__runtime_grants.sql`. Kiểm thử trong `FeePolicyIT.java` dùng token do `FoundationCompose.java` lấy từ Keycloak thật.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FeePolicyIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | Red tại fixture vì chưa có Billing JAR. |
+| `mvnw.cmd -B -ntp -pl services/billing package` | 0 | Build Billing JAR. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FeePolicyIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 8 ca fee policy và 2 ca smoke PASS. Lượt trước sửa tên biến cấu hình issuer thất bại khi khởi động Billing. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 98/98 PASS, 0 failure, 0 error, 0 skip. |
+
+AT-56 và AT-133 xác minh default 450000 VND, freeze lặp trả cùng chính sách, hàng duy nhất theo term UUID, PUT có ETag khi DRAFT và từ chối sửa FROZEN ở HTTP lẫn DB. Verified actor, scope, correlation, audit rejection và rollback cả PUT/freeze khi audit insert lỗi. DB unavailable trả 503 và log đã che dữ liệu. Flyway migrate và validate trên PostgreSQL 16.11. Windows, Microsoft OpenJDK 21.0.9, Maven Wrapper 3.9.11, Docker Engine 29.9.3, RabbitMQ 4.1.4, Keycloak 26.7.0. Không còn blocker trong T-022.
+
 ## T-021 — PASS · 2026-12-02
 
 Chủ dự án phê duyệt HTTP 200 với representation và ETag đã lưu cho PUBLISHED trước hoặc sau khi khóa manifest. DRAFT chỉ publish trong term mở khóa và trả 409 IMMUTABLE_RESOURCE trong term đã khóa. Diff đồng bộ SDD §12.1/16.10, ADR corrections, Spec US-03, Plan §4/6 và hai OpenAPI Catalog. Module Catalog cập nhật `CatalogRepository.java`, `CatalogAdminController.java`, `CatalogDraftCommands.java`, `CatalogDraftInputs.java`, `CatalogSecurity.java` và thêm `SectionPublishedEvent.java`. Sáu ca `SectionPublishIT` nằm trong `CatalogAdminIT.java`.

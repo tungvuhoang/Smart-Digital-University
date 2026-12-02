@@ -96,6 +96,11 @@ final class FoundationCompose implements AutoCloseable {
                 Files.readString(directory.resolve("migration/SDU_ACADEMIC_ADMIN_SEED_PASSWORD")));
     }
 
+    String financeAdminToken() throws Exception {
+        return newTokens().userAccessToken("sdu-test-finance-admin",
+                Files.readString(directory.resolve("migration/SDU_FINANCE_ADMIN_SEED_PASSWORD")));
+    }
+
     int status(String method, String path, String token, String body, String origin) throws Exception {
         return tokens().status(method, path, token, body, origin);
     }

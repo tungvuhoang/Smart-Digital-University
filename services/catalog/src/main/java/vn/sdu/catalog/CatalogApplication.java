@@ -31,8 +31,17 @@ public class CatalogApplication {
     }
 
     @Bean
-    CatalogDraftCommands catalogDraftCommands(DriverManagerDataSource dataSource) {
-        return new CatalogDraftCommands(new CatalogRepository(new JdbcTemplate(dataSource)),
-                new JdbcTransactionManager(dataSource));
+    CatalogRepository catalogRepository(DriverManagerDataSource dataSource) {
+        return new CatalogRepository(new JdbcTemplate(dataSource));
+    }
+
+    @Bean
+    JdbcTransactionManager catalogTransactionManager(DriverManagerDataSource dataSource) {
+        return new JdbcTransactionManager(dataSource);
+    }
+
+    @Bean
+    CatalogDraftCommands catalogDraftCommands(CatalogRepository repository, JdbcTransactionManager transactions) {
+        return new CatalogDraftCommands(repository, transactions);
     }
 }

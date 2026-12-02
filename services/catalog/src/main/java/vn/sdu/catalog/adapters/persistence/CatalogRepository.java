@@ -9,7 +9,9 @@ import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.RowMapper;
 import vn.sdu.catalog.domain.CatalogRecords.Course;
+import vn.sdu.catalog.domain.CatalogRecords.ManifestSection;
 import vn.sdu.catalog.domain.CatalogRecords.PreparationJob;
+import vn.sdu.catalog.domain.CatalogRecords.PreparationOrigin;
 import vn.sdu.catalog.domain.CatalogRecords.Section;
 import vn.sdu.catalog.domain.CatalogRecords.Slot;
 import vn.sdu.catalog.domain.CatalogRecords.Term;
@@ -32,6 +34,11 @@ public final class CatalogRepository {
             row.getObject("fee_policy_id", UUID.class), row.getObject("closure_id", UUID.class), row.getLong("version"));
     private static final RowMapper<Course> COURSE = (row, index) -> new Course(row.getObject("course_id", UUID.class),
             row.getString("code"), row.getString("name"), row.getInt("default_credits"), row.getLong("version"));
+    private static final RowMapper<PreparationJob> JOB = (row, index) -> new PreparationJob(
+            row.getObject("job_id", UUID.class), row.getObject("term_id", UUID.class), row.getString("status"),
+            row.getString("manifest_hash"), row.getInt("attempts"), row.getObject("next_attempt_at", OffsetDateTime.class),
+            row.getObject("lease_until", OffsetDateTime.class), row.getObject("claim_token", UUID.class),
+            row.getString("last_error_code"), row.getObject("updated_at", OffsetDateTime.class));
 
     private final JdbcOperations jdbc;
 
@@ -97,11 +104,16 @@ public final class CatalogRepository {
 
     public void addAudit(String issuer, String subject, String action, UUID resourceId,
                          UUID correlationId, String outcome, String reason) {
+        addAudit(issuer, subject, action, resourceId, correlationId, outcome, reason, "{}");
+    }
+
+    public void addAudit(String issuer, String subject, String action, UUID resourceId,
+                         UUID correlationId, String outcome, String reason, String metadata) {
         jdbc.update("""
                 INSERT INTO audit_records (audit_id, actor_issuer, actor_subject, action, resource_id,
-                                           correlation_id, outcome, reason)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, UUID.randomUUID(), issuer, subject, action, resourceId, correlationId, outcome, reason);
+                                           correlation_id, outcome, reason, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
+                """, UUID.randomUUID(), issuer, subject, action, resourceId, correlationId, outcome, reason, metadata);
     }
 
     public Optional<Section> findSection(UUID id) {
@@ -190,15 +202,105 @@ public final class CatalogRepository {
                 row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class)), sectionId);
     }
 
+    public List<ManifestSection> findManifestSections(UUID termId) {
+        return jdbc.query("""
+                SELECT section_id, version, snapshot_hash FROM sections
+                WHERE term_id = ? ORDER BY section_id LIMIT 1001
+                """, (row, index) -> new ManifestSection(row.getObject("section_id", UUID.class),
+                row.getLong("version"), row.getString("snapshot_hash")), termId);
+    }
+
+    public void lockManifest(UUID termId, long termVersion, long manifestVersion, String hash, String payload) {
+        jdbc.update("""
+                UPDATE terms SET preparation_status = 'PREPARING', manifest_version = ?, manifest_hash = ?,
+                    manifest_payload = CAST(? AS jsonb), version = ?, updated_at = clock_timestamp()
+                WHERE term_id = ?
+                """, manifestVersion, hash, payload, termVersion, termId);
+    }
+
+    public void insertPreparationJob(UUID jobId, UUID termId, String manifestHash) {
+        jdbc.update("""
+                INSERT INTO preparation_jobs (job_id, term_id, status, manifest_hash, attempts,
+                                              next_attempt_at, updated_at)
+                VALUES (?, ?, 'PENDING', ?, 0, clock_timestamp(), clock_timestamp())
+                """, jobId, termId, manifestHash);
+    }
+
     public Optional<PreparationJob> findJobForTerm(UUID termId) {
         return DataAccessUtils.optionalResult(jdbc.query("""
-                SELECT job_id, term_id, status, manifest_hash, attempts, next_attempt_at,
-                       lease_until, claim_token, last_error_code, updated_at
-                FROM preparation_jobs WHERE term_id = ?
-                """, (row, index) -> new PreparationJob(row.getObject("job_id", UUID.class),
-                row.getObject("term_id", UUID.class), row.getString("status"), row.getString("manifest_hash"),
-                row.getInt("attempts"), row.getObject("next_attempt_at", OffsetDateTime.class),
-                row.getObject("lease_until", OffsetDateTime.class), row.getObject("claim_token", UUID.class),
-                row.getString("last_error_code"), row.getObject("updated_at", OffsetDateTime.class)), termId));
+                SELECT * FROM preparation_jobs WHERE term_id = ?
+                """, JOB, termId));
+    }
+
+    public Optional<PreparationOrigin> findPreparationOrigin(UUID termId, UUID jobId) {
+        return DataAccessUtils.optionalResult(jdbc.query("""
+                SELECT actor_issuer, actor_subject, correlation_id FROM audit_records
+                WHERE resource_id = ? AND action = 'TERM_PREPARE' AND outcome = 'SUCCESS'
+                    AND metadata->>'jobId' = ?
+                """, (row, index) -> new PreparationOrigin(row.getString("actor_issuer"),
+                row.getString("actor_subject"), row.getObject("correlation_id", UUID.class)), termId,
+                jobId.toString()));
+    }
+
+    public boolean retryFailedPreparation(UUID jobId) {
+        return jdbc.update("""
+                UPDATE preparation_jobs SET status = 'PENDING', next_attempt_at = clock_timestamp(),
+                    updated_at = clock_timestamp()
+                WHERE job_id = ? AND status = 'FAILED'
+                """, jobId) == 1;
+    }
+
+    public void setPreparationTransactionLimits() {
+        jdbc.execute("SET LOCAL lock_timeout = '1s'");
+        jdbc.execute("SET LOCAL statement_timeout = '3s'");
+    }
+
+    public Optional<PreparationJob> claimPreparation(UUID token) {
+        return DataAccessUtils.optionalResult(jdbc.query("""
+                WITH candidate AS (
+                    SELECT job_id FROM preparation_jobs
+                    WHERE (status IN ('PENDING', 'RETRYING') AND next_attempt_at <= clock_timestamp())
+                       OR (status = 'PROCESSING' AND lease_until <= clock_timestamp())
+                    ORDER BY next_attempt_at, job_id
+                    LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE preparation_jobs j
+                SET status = 'PROCESSING', attempts = attempts + 1, claim_token = ?,
+                    lease_until = clock_timestamp() + interval '60 seconds', updated_at = clock_timestamp()
+                FROM candidate WHERE j.job_id = candidate.job_id RETURNING j.*
+                """, JOB, token));
+    }
+
+    public Optional<PreparationJob> lockPreparationClaim(UUID jobId, UUID token) {
+        return DataAccessUtils.optionalResult(jdbc.query("""
+                SELECT * FROM preparation_jobs
+                WHERE job_id = ? AND status = 'PROCESSING' AND claim_token = ? FOR UPDATE
+                """, JOB, jobId, token));
+    }
+
+    public boolean finishPreparationClaim(PreparationJob job, String status, String error, int delaySeconds) {
+        return jdbc.update("""
+                UPDATE preparation_jobs SET status = ?, last_error_code = ?, claim_token = NULL, lease_until = NULL,
+                    next_attempt_at = clock_timestamp() + make_interval(secs => ?), updated_at = clock_timestamp()
+                WHERE job_id = ? AND status = 'PROCESSING' AND claim_token = ? AND lease_until > clock_timestamp()
+                """, status, error, delaySeconds, job.id(), job.claimToken()) == 1;
+    }
+
+    public void markTermPrepared(UUID termId, UUID feePolicyId, long version, OffsetDateTime occurredAt) {
+        jdbc.update("""
+                UPDATE terms SET preparation_status = 'PREPARED', fee_policy_id = ?, version = ?, updated_at = ?
+                WHERE term_id = ?
+                """, feePolicyId, version, occurredAt, termId);
+    }
+
+    public void addTermPrepared(UUID eventId, UUID termId, long version, UUID correlationId,
+                                String body, String hash, OffsetDateTime occurredAt) {
+        jdbc.update("""
+                INSERT INTO outbox_events (event_id, event_type, aggregate_type, aggregate_id, aggregate_version,
+                                           routing_key, correlation_id, payload, payload_hash, occurred_at,
+                                           status, next_attempt_at)
+                VALUES (?, 'TermRegistrationPrepared.v1', 'CatalogTerm', ?, ?, 'university.catalog.term-prepared.v1',
+                        ?, CAST(? AS jsonb), ?, ?, 'PENDING', ?)
+                """, eventId, termId, version, correlationId, body, hash, occurredAt, occurredAt);
     }
 }

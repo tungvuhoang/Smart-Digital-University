@@ -619,6 +619,222 @@ class CatalogAdminIT {
         private record PublishEvent(UUID id, String body, String hash, String routingKey, String status) {}
     }
 
+    @Nested
+    class PrepareIT {
+        private static final String SECTIONS = "/api/v1/admin/sections";
+
+        @Test
+        void missingPublishedSectionRejects() throws Exception {
+            UUID term = newTerm();
+            var empty = UUID.randomUUID();
+            assertError(prepare(term, empty), 409, "TERM_NOT_READY");
+            assertAudit(empty, term, "TERM_PREPARE", "REJECTED", "TERM_NOT_READY");
+            UUID course = newCourse();
+            publish(newSection(term, course));
+            newSection(term, course);
+            assertError(prepare(term, UUID.randomUUID()), 409, "TERM_NOT_READY");
+            assertEquals(0, count("SELECT count(*) FROM preparation_jobs WHERE term_id = ?", term));
+            assertEquals("DRAFT", termRow(term).required("preparation_status").asString());
+        }
+
+        @Test
+        void sameJobOnRetry() throws Exception {
+            UUID term = newTerm();
+            publish(newSection(term, newCourse()));
+            var trace = UUID.randomUUID();
+            var first = accepted(prepare(term, trace), term);
+            var retry = accepted(prepare(term, UUID.randomUUID()), term);
+            assertEquals(first, retry);
+            assertEquals(1, count("SELECT count(*) FROM preparation_jobs WHERE term_id = ?", term));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id = ? AND action = 'TERM_PREPARE'
+                    AND outcome = 'SUCCESS'
+                    """, term));
+            assertEquals(0, count("SELECT count(*) FROM outbox_events WHERE aggregate_id = ?", term));
+            assertAudit(trace, term, "TERM_PREPARE", "SUCCESS", null);
+            try (var db = connection(); var sql = db.prepareStatement(
+                    "SELECT status, attempts, metadata->>'jobId' FROM preparation_jobs j "
+                            + "JOIN audit_records a ON a.resource_id = j.term_id WHERE a.correlation_id = ?")) {
+                sql.setObject(1, trace);
+                try (var rows = sql.executeQuery()) {
+                    assertTrue(rows.next());
+                    assertEquals("PENDING", rows.getString(1));
+                    assertEquals(0, rows.getInt(2));
+                    assertEquals(first.required("jobId").asString(), rows.getString(3));
+                    assertFalse(rows.next());
+                }
+            }
+        }
+
+        @Test
+        void manifestImmutable() throws Exception {
+            UUID term = newTerm();
+            UUID course = newCourse();
+            UUID one = newSection(term, course);
+            UUID two = newSection(term, course);
+            publish(two);
+            publish(one);
+            accepted(prepare(term, UUID.randomUUID()), term);
+
+            var prepared = termRow(term);
+            var manifest = prepared.required("manifest_payload");
+            var snapshots = manifest.required("expectedSections");
+            assertEquals(2, snapshots.size());
+            assertEquals(List.of(one.toString(), two.toString()).stream().sorted().toList(),
+                    List.of(snapshots.get(0).required("sectionId").asString(),
+                            snapshots.get(1).required("sectionId").asString()));
+            assertEquals(term.toString(), manifest.required("termId").asString());
+            assertEquals(1, manifest.required("manifestVersion").asInt());
+            assertEquals("2027-01-01T00:00:00Z", manifest.required("registrationOpenAt").asString());
+            for (var snapshot : snapshots) {
+                try (var db = connection(); var sql = db.prepareStatement("""
+                        SELECT version, snapshot_hash FROM sections WHERE section_id = ?
+                        """)) {
+                    sql.setObject(1, UUID.fromString(snapshot.required("sectionId").asString()));
+                    try (var rows = sql.executeQuery()) {
+                        assertTrue(rows.next());
+                        assertEquals(rows.getLong(1), snapshot.required("snapshotVersion").asLong());
+                        assertEquals(rows.getString(2), snapshot.required("snapshotHash").asString());
+                    }
+                }
+            }
+            var canonical = new JsonCanonicalizer(manifest.toString()).getEncodedUTF8();
+            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));
+            assertEquals(hash, prepared.required("manifest_hash").asString());
+            assertEquals(1, count("SELECT count(*) FROM preparation_jobs WHERE manifest_hash = ?", hash));
+            assertError(send("PATCH", TERMS + "/" + term, admin, "\"2\"", UUID.randomUUID(),
+                    "{\"name\":\"new name\"}"), 409, "IMMUTABLE_RESOURCE");
+            assertError(send("PATCH", SECTIONS + "/" + one, admin, "\"2\"", UUID.randomUUID(),
+                    "{\"capacity\":5}"), 409, "IMMUTABLE_RESOURCE");
+            try (var db = connection(); var sql = db.prepareStatement(
+                    "UPDATE terms SET manifest_payload = '{}'::jsonb WHERE term_id = ?")) {
+                sql.setObject(1, term);
+                var rejected = org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, sql::executeUpdate);
+                assertEquals("23514", rejected.getSQLState());
+            }
+            assertEquals(prepared, termRow(term));
+        }
+
+        @Test
+        void addSectionRace() throws Exception {
+            UUID term = newTerm();
+            UUID course = newCourse();
+            publish(newSection(term, course));
+            try (var pause = connection(); var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                pause.setAutoCommit(false);
+                try (var sql = pause.createStatement()) {
+                    sql.execute("LOCK TABLE preparation_jobs IN ACCESS EXCLUSIVE MODE");
+                }
+                var preparing = pool.submit(() -> prepare(term, UUID.randomUUID()));
+                java.util.concurrent.Future<HttpResponse<String>> adding;
+                try {
+                    awaitBusy("preparation_jobs");
+                    adding = pool.submit(() -> post(SECTIONS, UUID.randomUUID(), section(term, course)));
+                    awaitBusy("terms");
+                } finally {
+                    pause.rollback();
+                }
+                accepted(preparing.get(5, TimeUnit.SECONDS), term);
+                assertError(adding.get(5, TimeUnit.SECONDS), 409, "IMMUTABLE_RESOURCE");
+            }
+            assertEquals(1, count("SELECT count(*) FROM sections WHERE term_id = ?", term));
+        }
+
+        @Test
+        void prepareAuditFailureRollsBackJobAndManifest() throws Exception {
+            UUID term = newTerm();
+            publish(newSection(term, newCourse()));
+            var trace = UUID.randomUUID();
+            var before = termRow(term);
+            try (var db = connection(); var sql = db.createStatement()) {
+                sql.execute("ALTER TABLE audit_records ADD CONSTRAINT reject_prepare_audit CHECK (correlation_id <> '%s')"
+                        .formatted(trace));
+                try {
+                    assertError(prepare(term, trace), 500, "INTERNAL_ERROR");
+                    assertEquals(before, termRow(term));
+                    assertEquals(0, count("SELECT count(*) FROM preparation_jobs WHERE term_id = ?", term));
+                    assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+                } finally {
+                    sql.execute("ALTER TABLE audit_records DROP CONSTRAINT reject_prepare_audit");
+                }
+            }
+            accepted(prepare(term, UUID.randomUUID()), term);
+        }
+
+        private void awaitBusy(String table) throws Exception {
+            var deadline = Instant.now().plusSeconds(2);
+            try (var db = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+                    postgres.getPassword()); var sql = db.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename = 'catalog_runtime'
+                        AND wait_event_type = 'Lock' AND query LIKE ?)
+                    """)) {
+                sql.setString(1, "%" + table + "%");
+                while (Instant.now().isBefore(deadline)) {
+                    try (var rows = sql.executeQuery()) {
+                        assertTrue(rows.next());
+                        if (rows.getBoolean(1)) {
+                            return;
+                        }
+                    }
+                    Thread.sleep(15);
+                }
+            }
+            throw new AssertionError("No Catalog request waiting on " + table);
+        }
+
+        private JsonNode termRow(UUID termId) throws Exception {
+            try (var db = connection(); var sql = db.prepareStatement("""
+                    SELECT to_jsonb(t)::text FROM terms t WHERE term_id = ?
+                    """)) {
+                sql.setObject(1, termId);
+                try (var rows = sql.executeQuery()) {
+                    assertTrue(rows.next());
+                    return JSON.readTree(rows.getString(1));
+                }
+            }
+        }
+
+        private HttpResponse<String> prepare(UUID termId, UUID trace) throws Exception {
+            return post(TERMS + "/" + termId + "/prepare", trace, "{}");
+        }
+
+        private JsonNode accepted(HttpResponse<String> reply, UUID termId) {
+            assertEquals(202, reply.statusCode(), reply.body());
+            assertEquals(TERMS + "/" + termId + "/registration-status", reply.headers().firstValue("Location").orElseThrow());
+            var result = JSON.readTree(reply.body());
+            assertEquals(termId.toString(), result.required("termId").asString());
+            assertEquals("PREPARING", result.required("preparationStatus").asString());
+            UUID.fromString(result.required("jobId").asString());
+            return result;
+        }
+
+        private UUID newTerm() throws Exception {
+            return UUID.fromString(result(post(TERMS, UUID.randomUUID(), term(UUID.randomUUID().toString())), 201, 1)
+                    .required("termId").asString());
+        }
+
+        private UUID newCourse() throws Exception {
+            return UUID.fromString(result(post(COURSES, UUID.randomUUID(), course(UUID.randomUUID().toString(), 3)), 201, 1)
+                    .required("courseId").asString());
+        }
+
+        private UUID newSection(UUID termId, UUID courseId) throws Exception {
+            return UUID.fromString(result(post(SECTIONS, UUID.randomUUID(), section(termId, courseId)), 201, 1)
+                    .required("sectionId").asString());
+        }
+
+        private void publish(UUID sectionId) throws Exception {
+            result(post(SECTIONS + "/" + sectionId + "/publish", UUID.randomUUID(), "{}"), 200, 2);
+        }
+
+        private String section(UUID termId, UUID courseId) {
+            return """
+                    {"termId":"%s","courseId":"%s","sectionCode":"%s","credits":3,"capacity":30,
+                     "scheduleSlots":[{"dayOfWeek":1,"startTime":"08:00:00","endTime":"10:00:00"}]}
+                    """.formatted(termId, courseId, UUID.randomUUID());
+        }
+    }
+
     private static Connection connection() throws Exception {
         return DriverManager.getConnection(url, "catalog_migration", migrationPassword);
     }

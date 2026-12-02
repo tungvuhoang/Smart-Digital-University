@@ -1,5 +1,7 @@
 package vn.sdu.catalog.api;
 
+import java.net.URI;
+
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -25,6 +27,7 @@ import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import vn.sdu.catalog.application.CatalogDraftCommands;
+import vn.sdu.catalog.application.CatalogDraftCommands.PrepareAccepted;
 import vn.sdu.catalog.application.CatalogDraftCommands.Actor;
 import vn.sdu.catalog.application.CatalogDraftCommands.SectionDetail;
 import vn.sdu.catalog.application.CatalogFailure;
@@ -86,6 +89,17 @@ class CatalogAdminController {
     Mono<ResponseEntity<SectionResponse>> publishSection(@PathVariable("id") String id,
             @RequestBody(required = false) byte[] body, @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
         return run(() -> section(HttpStatus.OK, commands.publishSection(CatalogHttp.uuid(id), body, actor(jwt, exchange))));
+    }
+
+    @PostMapping(path = "/terms/{id}/prepare", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<ResponseEntity<PrepareAccepted>> prepareTerm(@PathVariable("id") String id,
+            @RequestBody(required = false) byte[] body, @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
+        return run(() -> {
+            var accepted = commands.prepareTerm(CatalogHttp.uuid(id), body, actor(jwt, exchange));
+            return ResponseEntity.accepted()
+                    .location(URI.create("/api/v1/admin/terms/" + accepted.termId() + "/registration-status"))
+                    .body(accepted);
+        });
     }
 
     @ExceptionHandler(CatalogFailure.Rejected.class)

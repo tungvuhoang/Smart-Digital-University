@@ -3,6 +3,7 @@ package vn.sdu.catalog.application;
 public enum CatalogFailure {
     INVALID_REQUEST(400),
     RESOURCE_NOT_FOUND(404),
+    TERM_NOT_READY(409),
     DUPLICATE_CODE(409),
     IMMUTABLE_RESOURCE(409),
     VERSION_MISMATCH(412),
@@ -11,7 +12,8 @@ public enum CatalogFailure {
     PRECONDITION_REQUIRED(428),
     INTERNAL_ERROR(500),
     CONCURRENT_UPDATE_RETRY(503),
-    DEPENDENCY_UNAVAILABLE(503);
+    DEPENDENCY_UNAVAILABLE(503),
+    RESOURCE_INTEGRITY_BLOCKED(503);
 
     private final int status;
 
