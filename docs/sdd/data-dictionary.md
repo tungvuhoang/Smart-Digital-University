@@ -16,5 +16,6 @@ SDD §10 remains the source for the complete schema inventory. This supplement r
 | `dead_messages` | UUID key, source queue, lowercase SHA-256 payload hash, error code and received timestamp required. Event ID, routing key and protected raw payload can be absent. | Catalog and Enrollment. Quarantine uses source queue, hash and error code for deduplication. |
 | `integrity_blocks` | UUID key, term ID, scope, resource ID, reason, evidence and created timestamp required. Unresolved block unique per term, scope and resource. | Enrollment. Retain evidence and clear only through approved remediation. |
 | `audit_records` | UUID key, required actor issuer and subject, action, correlation UUID, created timestamp and outcome. Record resource UUID when known and reason when required. | Student, Catalog, Enrollment and Billing. Successful audit is atomic with its local effect under SDD §27.9. |
+| `preparation_jobs.status` | Required VARCHAR(30). CHECK admits PENDING, PROCESSING, RETRYING, SUCCESS and FAILED. | Catalog. SDD §10.5 and T-018 approval. |
 
 Provisional claims may be completed by update within the same transaction. The deferred trigger reads the final row and rejects incomplete metadata. Replay uses persisted data even after the current business resource changes. Retention is governed by SDD §§10.13 and 14.

@@ -307,7 +307,7 @@ CREATE TABLE section_schedule_slots (
 );
 CREATE TABLE preparation_jobs (
  job_id uuid PRIMARY KEY, term_id uuid NOT NULL UNIQUE REFERENCES terms(term_id),
- status varchar(20) NOT NULL CHECK(status IN ('PENDING','PROCESSING','RETRYING','SUCCESS','FAILED')),
+ status varchar(30) NOT NULL CHECK(status IN ('PENDING','PROCESSING','RETRYING','SUCCESS','FAILED')),
  manifest_hash char(64) NOT NULL CHECK(manifest_hash ~ '^[0-9a-f]{64}$'), attempts integer NOT NULL DEFAULT 0 CHECK(attempts>=0),
  next_attempt_at timestamptz NOT NULL, lease_until timestamptz, claim_token uuid, last_error_code varchar(100),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),

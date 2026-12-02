@@ -28,3 +28,7 @@ S0 acceptance continues to require the remaining REST and SOAP contracts, versio
 ## Student subject path parameter (T-017)
 
 On 2026-11-27 the Project Owner approved an exception to SDD §16.1 under ADR-02 for `GET /internal/v1/students/by-sub/{sub}`. The subject is opaque, case-sensitive ASCII of length 1–255. Treat it as one percent-encoded path segment, decode once, and preserve its exact value. Resolve it only under the configured issuer after verifying the caller's service token, audience, scope and service identity. Business UUIDs, Gateway authorization and NV-01–NV-24 retain their approved rules. Both Student OpenAPI files carry the same exception.
+
+## Catalog preparation job status column (T-018)
+
+On 2026-11-27 the Project Owner confirmed `preparation_jobs.status VARCHAR(30)` under SDD §10.5 and ADR-04. The plan and Catalog Flyway reference use this width. The existing CHECK restricts the column to PENDING, PROCESSING, RETRYING, SUCCESS and FAILED. The status transitions and business invariants retain their approved definitions. Any database that has already applied an earlier migration requires an additive migration under Flyway's immutability rule.

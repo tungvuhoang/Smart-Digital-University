@@ -1,5 +1,37 @@
 # Bằng chứng thực thi S0/S1
 
+## T-019 — PASS · 2026-12-02
+
+Diff T-019 trong `services/catalog`: `pom.xml`, `CatalogApplication.java`, `CatalogRepository.java`, `CatalogAdminController.java`, `CatalogHttp.java`, `CatalogDraftCommands.java`, `CatalogDraftInputs.java`, `CatalogFailure.java`, `CatalogSecurity.java` và `application.yaml`. Test HTTP thật nằm tại `tests/infrastructure/src/test/java/vn/sdu/infrastructure/CatalogAdminIT.java`.
+
+| Acceptance | Bằng chứng |
+|---|---|
+| POST/PATCH draft term và course | `createTerm`, `rejectInvalidDates`, `courseCreditsBound`, `duplicateCode409` xác minh 201/200, ETag tăng theo version, thứ tự ngày, credits 1–6 và mã trùng 409. |
+| Optimistic locking | `staleETag412` và `missingETag428` xác minh AT-146/147. Code đối chiếu version sau khóa hàng PostgreSQL trong giao dịch READ COMMITTED. |
+| Xác thực, phân quyền, input | `CatalogAdminIT` kiểm tra 401 khi thiếu token, 403 với role STUDENT và DELETE, 400 với JSON có khóa trùng hoặc trường lạ. Actor audit lấy từ JWT Keycloak đã xác thực dù request gửi header giả mạo. Cấu hình Catalog kiểm tra chữ ký qua JWKS HTTPS, issuer, audience và thời hạn JWT. |
+| Audit và log | Các ca thành công và từ chối đối chiếu actor, resource ID khi biết, correlation, timestamp, outcome và reason. `auditFailureRollsBackCreateAndPatch` xác minh audit lỗi làm rollback mutation. `databaseUnavailableUsesRedacted503` xác minh 503, log có correlation ID và không chứa payload thử nghiệm hoặc mật khẩu migration. |
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT verify` (red) | 1 | Gói Catalog chưa có entry point HTTP. |
+| `mvnw.cmd -B -ntp -pl services/catalog verify` và `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT verify` (green) | 0 | 6/6 `CatalogMigrationIT`, 9/9 `CatalogAdminIT`. Lần API trước đó đạt 8/9 và phát hiện payload lọt vào log. Bản sửa nhận body dạng byte và kiểm tra UTF-8 trước khi parse JSON. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | BUILD SUCCESS do người dùng chạy. Đối chiếu Surefire/Failsafe XML tại chỗ: 78/78 PASS, gồm 9/9 `CatalogAdminIT`, 0 fail/error/skip. |
+| `mvnw.cmd -v`, `docker version`, `git diff --check` | 0 | Xác nhận môi trường hiện tại và diff sạch lỗi whitespace. |
+
+Windows 11, Microsoft OpenJDK 21.0.9+10, Maven Wrapper 3.9.11, Node 22.23.5, npm 10.9.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Báo cáo JVM xác nhận Java và thư mục tạm dưới `D:\DevTools`. Junction `C:\Users\Admin\.m2` trỏ đến `D:\DevTools\Maven`. Phiên chốt chỉ cập nhật evidence và checklist, dùng lại kết quả root verify. Không còn vấn đề mở trong phạm vi T-019.
+
+## T-018 — PASS · 2026-11-27
+
+Chủ dự án xác nhận `preparation_jobs.status VARCHAR(30)` theo SDD §10.5, với nguyên CHECK năm trạng thái. Diff đồng bộ Plan Appendix A, Catalog Flyway reference, ADR và data dictionary. Module Catalog thêm `pom.xml`, Flyway V1, callback runtime grants, `CatalogRecords`, `CatalogRepository`, `CatalogPostgresFixture` và `CatalogMigrationIT`. Git history không có Catalog V1 runtime, Docker không có container hiện hữu. Bản reference cũ chỉ được áp dụng trong Testcontainers tạm của S0, nên đây là V1 runtime đầu tiên. Repo dùng `catalog_migration` cho Flyway và `catalog_runtime` cho dữ liệu. Quyền DELETE và RLS giới hạn runtime theo C-13.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/catalog verify` (red và chẩn đoán) | 1 | Red xác nhận thiếu migration classpath. Sau khi bổ sung, 5/6 ca đạt, một fixture FK bị unique constraint bắt trước. Fixture dùng term khác để tách hai ràng buộc. |
+| `fc.exe /b`, so sánh Plan Appendix A, `git diff --check` | 0 | V1 runtime trùng từng byte với reference. Appendix A khớp SQL sau chuẩn hóa newline. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 69/69 PASS, gồm sáu `CatalogMigrationIT`. 0 fail/error/skip. |
+
+PostgreSQL xác nhận độ rộng cột 30, năm trạng thái và CHECK, local FK, ngày/slot không hợp lệ, mã trùng và guard giữ nguyên dữ liệu frozen. Runtime không có DDL, giữ được idempotency chưa hết hạn hoặc không hết hạn. NV-07 được xác minh ở lớp DB. AT-39 ở lớp nghiệp vụ chờ T-021. Windows, OpenJDK 21.0.9, Maven 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn lỗi mở cho T-018.
+
 ## T-018 — BLOCKED · 2026-11-27
 
 [SDD §10.5](../sdd/SDD-v2.0.md#105-catalog_db) quy định `preparation_jobs.status VARCHAR(30)`. [Plan §3 và Appendix A](../../specs/s0-s1/plan.md#3-infrastructure) yêu cầu sao chép Flyway V1 từ reference và định nghĩa cột này là `VARCHAR(20)`, cùng [reference-migrations/catalog/V1__initial_schema.sql:41](../../reference-migrations/catalog/V1__initial_schema.sql#L41). Cả hai cùng khai báo năm trạng thái, nhưng khác độ rộng cột trong schema PostgreSQL. C-12 phê duyệt retry và backoff, chưa phê duyệt thay đổi kiểu cột này.
