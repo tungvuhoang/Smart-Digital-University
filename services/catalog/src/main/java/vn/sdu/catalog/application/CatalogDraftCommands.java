@@ -17,6 +17,8 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.sdu.catalog.adapters.persistence.CatalogRepository;
 import vn.sdu.catalog.domain.CatalogRecords.Course;
+import vn.sdu.catalog.domain.CatalogRecords.Section;
+import vn.sdu.catalog.domain.CatalogRecords.Slot;
 import vn.sdu.catalog.domain.CatalogRecords.Term;
 
 public final class CatalogDraftCommands {
@@ -86,13 +88,106 @@ public final class CatalogDraftCommands {
         });
     }
 
+    public SectionDetail createSection(byte[] raw, Actor actor) {
+        return audited("SECTION_CREATE", null, actor, result -> result.section().id(), () -> {
+            var input = CatalogDraftInputs.section(raw, true);
+            lockDraftTerm(input.termId());
+            var course = repository.findCourse(input.courseId()).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+            var section = repository.insertSection(UUID.randomUUID(), input.termId(), course, input.code(),
+                    input.credits(), input.capacity()).orElseThrow(CatalogFailure.DUPLICATE_CODE::rejection);
+            repository.replaceSlots(section.id(), input.slots());
+            return new SectionDetail(section, input.slots());
+        });
+    }
+
+    public SectionDetail patchSection(UUID id, List<String> match, byte[] raw, Actor actor) {
+        return audited("SECTION_UPDATE", id, actor, result -> result.section().id(), () -> {
+            String etag = ifMatch(match);
+            var input = CatalogDraftInputs.section(raw, false);
+            var termId = repository.findSection(id).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection).termId();
+            lockDraftTerm(termId);
+            var current = repository.lockSection(id).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+            long version = nextVersion(current.version(), etag);
+            if (!"DRAFT".equals(current.publicationStatus())) {
+                throw CatalogFailure.IMMUTABLE_RESOURCE.rejection();
+            }
+            var courseId = supplied(input.courseId(), current.courseId());
+            String courseCode = current.courseCodeSnapshot();
+            String courseName = current.courseNameSnapshot();
+            if (!courseId.equals(current.courseId())) {
+                var course = repository.findCourse(courseId).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+                courseCode = course.code();
+                courseName = course.name();
+            }
+            var changes = new Section(id, termId, courseId, supplied(input.code(), current.code()), courseCode,
+                    courseName, supplied(input.credits(), current.credits()), supplied(input.capacity(), current.capacity()),
+                    current.publicationStatus(), current.snapshotHash(), current.publishedAt(), version);
+            Section updated;
+            try {
+                updated = repository.updateDraftSection(changes);
+            } catch (DuplicateKeyException conflict) {
+                throw CatalogFailure.DUPLICATE_CODE.rejection();
+            }
+            if (input.slots() != null) {
+                repository.replaceSlots(id, input.slots());
+                return new SectionDetail(updated, input.slots());
+            }
+            return new SectionDetail(updated, repository.findSlots(id));
+        });
+    }
+
+    public SectionDetail publishSection(UUID id, byte[] raw, Actor actor) {
+        String action = "SECTION_PUBLISH";
+        return execute(action, id, actor, () -> {
+            CatalogDraftInputs.publication(raw);
+            var termId = repository.findSection(id).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection).termId();
+            var term = lockTerm(termId);
+            var section = repository.lockSection(id).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+            if ("PUBLISHED".equals(section.publicationStatus())) {
+                return new SectionDetail(section, repository.findSlots(id));
+            }
+            requireDraftTerm(term);
+            var course = repository.lockCourse(section.courseId()).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+            var slots = repository.findSlots(id);
+            CatalogDraftInputs.validateSortedSlots(slots);
+            if (section.credits() < 1 || section.credits() > 6 || section.capacity() < 1 || section.capacity() > 1000) {
+                throw CatalogFailure.INVALID_BUSINESS_CONFIGURATION.rejection();
+            }
+            long version = incrementVersion(section.version());
+            var at = repository.clockTime();
+            var event = SectionPublishedEvent.create(section, course, slots, version, at, actor.correlationId());
+            var published = repository.publishSection(id, course, version, event.snapshotHash(), at);
+            repository.addSectionPublished(event.id(), published, actor.correlationId(), event.body(), event.bodyHash());
+            audit(action, id, actor, "SUCCESS", null);
+            return new SectionDetail(published, slots);
+        });
+    }
+
+    private Term lockTerm(UUID termId) {
+        return repository.lockTerm(termId).orElseThrow(CatalogFailure.RESOURCE_NOT_FOUND::rejection);
+    }
+
+    private void lockDraftTerm(UUID termId) {
+        requireDraftTerm(lockTerm(termId));
+    }
+
+    private static void requireDraftTerm(Term term) {
+        if (!"DRAFT".equals(term.preparationStatus()) || term.manifestVersion() != 0) {
+            throw CatalogFailure.IMMUTABLE_RESOURCE.rejection();
+        }
+    }
+
     private <T> T audited(String action, UUID knownId, Actor actor, Function<T, UUID> id, Supplier<T> mutation) {
+        return execute(action, knownId, actor, () -> {
+            T response = mutation.get();
+            audit(action, id.apply(response), actor, "SUCCESS", null);
+            return response;
+        });
+    }
+
+    private <T> T execute(String action, UUID knownId, Actor actor, Supplier<T> operation) {
         try {
-            return transaction.execute(state -> {
-                T response = mutation.get();
-                audit(action, id.apply(response), actor, "SUCCESS", null);
-                return response;
-            });
+            return transaction.execute(state -> operation.get());
         } catch (CatalogFailure.Rejected business) {
             try {
                 transaction.executeWithoutResult(state -> audit(action, knownId, actor, "REJECTED", business.code()));
@@ -141,6 +236,10 @@ public final class CatalogDraftCommands {
         if (!("\"" + version + "\"").equals(etag)) {
             throw CatalogFailure.VERSION_MISMATCH.rejection();
         }
+        return incrementVersion(version);
+    }
+
+    private static long incrementVersion(long version) {
         if (version >= MAX_VERSION) {
             throw CatalogFailure.INVALID_BUSINESS_CONFIGURATION.rejection();
         }
@@ -152,4 +251,6 @@ public final class CatalogDraftCommands {
     }
 
     public record Actor(String issuer, String subject, UUID correlationId) {}
+
+    public record SectionDetail(Section section, List<Slot> slots) {}
 }

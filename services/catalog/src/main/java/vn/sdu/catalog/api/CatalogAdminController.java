@@ -1,6 +1,9 @@
 package vn.sdu.catalog.api;
 
 import java.time.Instant;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.core.io.buffer.DataBufferLimitException;
@@ -23,6 +26,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import vn.sdu.catalog.application.CatalogDraftCommands;
 import vn.sdu.catalog.application.CatalogDraftCommands.Actor;
+import vn.sdu.catalog.application.CatalogDraftCommands.SectionDetail;
 import vn.sdu.catalog.application.CatalogFailure;
 import vn.sdu.catalog.domain.CatalogRecords.Course;
 import vn.sdu.catalog.domain.CatalogRecords.Term;
@@ -30,6 +34,7 @@ import vn.sdu.catalog.domain.CatalogRecords.Term;
 @RestController
 @RequestMapping(path = "/api/v1/admin", produces = MediaType.APPLICATION_JSON_VALUE)
 class CatalogAdminController {
+    private static final DateTimeFormatter WEEKLY_TIME = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
     private final CatalogDraftCommands commands;
 
     CatalogAdminController(CatalogDraftCommands commands) {
@@ -64,6 +69,25 @@ class CatalogAdminController {
                 exchange.getRequest().getHeaders().get(HttpHeaders.IF_MATCH), body, actor(jwt, exchange))));
     }
 
+    @PostMapping(path = "/sections", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<ResponseEntity<SectionResponse>> createSection(@RequestBody(required = false) byte[] body,
+            @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
+        return run(() -> section(HttpStatus.CREATED, commands.createSection(body, actor(jwt, exchange))));
+    }
+
+    @PatchMapping(path = "/sections/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<ResponseEntity<SectionResponse>> patchSection(@PathVariable("id") String id,
+            @RequestBody(required = false) byte[] body, @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
+        return run(() -> section(HttpStatus.OK, commands.patchSection(CatalogHttp.uuid(id),
+                exchange.getRequest().getHeaders().get(HttpHeaders.IF_MATCH), body, actor(jwt, exchange))));
+    }
+
+    @PostMapping(path = "/sections/{id}/publish", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<ResponseEntity<SectionResponse>> publishSection(@PathVariable("id") String id,
+            @RequestBody(required = false) byte[] body, @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
+        return run(() -> section(HttpStatus.OK, commands.publishSection(CatalogHttp.uuid(id), body, actor(jwt, exchange))));
+    }
+
     @ExceptionHandler(CatalogFailure.Rejected.class)
     ResponseEntity<CatalogHttp.Error> rejected(CatalogFailure.Rejected failure, ServerWebExchange exchange) {
         var status = HttpStatus.valueOf(failure.status());
@@ -94,6 +118,16 @@ class CatalogAdminController {
                 .body(new CourseResponse(course.id(), course.code(), course.name(), course.defaultCredits(), course.version()));
     }
 
+    private static ResponseEntity<SectionResponse> section(HttpStatus status, SectionDetail detail) {
+        var section = detail.section();
+        var slots = detail.slots().stream().map(slot -> new SlotResponse(slot.dayOfWeek(),
+                slot.startTime().format(WEEKLY_TIME), slot.endTime().format(WEEKLY_TIME))).toList();
+        return ResponseEntity.status(status).eTag(etag(section.version())).body(new SectionResponse(
+                section.id(), section.termId(), section.courseId(), section.code(), section.courseCodeSnapshot(),
+                section.courseNameSnapshot(), section.credits(), section.capacity(), slots,
+                section.publicationStatus(), section.version()));
+    }
+
     private static String etag(long version) {
         return "\"" + version + "\"";
     }
@@ -107,4 +141,10 @@ class CatalogAdminController {
                         String registrationStatus, long version) {}
 
     record CourseResponse(UUID courseId, String code, String name, int defaultCredits, long version) {}
+
+    record SectionResponse(UUID sectionId, UUID termId, UUID courseId, String sectionCode, String courseCode,
+                           String courseName, int credits, int capacity, List<SlotResponse> scheduleSlots,
+                           String status, long version) {}
+
+    record SlotResponse(int dayOfWeek, String startTime, String endTime) {}
 }

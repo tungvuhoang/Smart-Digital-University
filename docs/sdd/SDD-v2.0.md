@@ -2497,9 +2497,9 @@ Academic Admin invokes section publish.
 Catalog transaction:
 
 1. Lock parent term.
-2. Verify term preparation status DRAFT.
-3. Lock section.
-4. Verify section is DRAFT.
+2. Lock section.
+3. If the section is already PUBLISHED, return its stored PUBLISHED representation and ETag, even when the term manifest is locked.
+4. For a DRAFT section, verify that the term is DRAFT and the manifest is unlocked. Return 409 IMMUTABLE_RESOURCE when the term is locked. Lock the course before reading its metadata.
 5. Validate credits.
 6. Validate capacity.
 7. Validate all schedule slots.
@@ -2512,9 +2512,7 @@ Catalog transaction:
 14. Commit.
 15. Return published section.
 
-Repeated publish of an unchanged already-published section returns its existing representation.
-
-It MUST NOT create a new SectionPublished event.
+Authentication, authorization and request validation apply to each call. Repeated publish of a PUBLISHED section performs no mutation, version increment, outbox insertion or mutation audit. A successful first publication persists the snapshot, outbox event and durable audit in the same transaction.
 
 ## 12.2. Term Preparation Workflow
 
@@ -3803,7 +3801,7 @@ Request:
 
 Success: HTTP 200 with PUBLISHED section representation.
 
-Repeated publish is naturally idempotent.
+Repeated publish returns HTTP 200 with the stored PUBLISHED representation and ETag even after the term manifest is locked. It performs no mutation, version increment, outbox insertion or mutation audit. A DRAFT section in a locked term returns HTTP 409 IMMUTABLE_RESOURCE.
 
 ### POST /api/v1/admin/terms/{id}/prepare
 

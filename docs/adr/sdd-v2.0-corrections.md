@@ -32,3 +32,7 @@ On 2026-11-27 the Project Owner approved an exception to SDD §16.1 under ADR-02
 ## Catalog preparation job status column (T-018)
 
 On 2026-11-27 the Project Owner confirmed `preparation_jobs.status VARCHAR(30)` under SDD §10.5 and ADR-04. The plan and Catalog Flyway reference use this width. The existing CHECK restricts the column to PENDING, PROCESSING, RETRYING, SUCCESS and FAILED. The status transitions and business invariants retain their approved definitions. Any database that has already applied an earlier migration requires an additive migration under Flyway's immutability rule.
+
+## Catalog section publish retries (T-021)
+
+On 2026-12-02 the Project Owner confirmed HTTP 200 for a repeat publish of a PUBLISHED section, including after manifest lock. The stored representation and ETag are returned without a mutation, version increment, outbox event or mutation audit. A DRAFT section in a locked term returns HTTP 409 IMMUTABLE_RESOURCE. Authentication, authorization, request validation and the term → section → course lock order for first publication apply under ADR-05/06 and NV-07/18.

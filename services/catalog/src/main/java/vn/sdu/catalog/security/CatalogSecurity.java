@@ -54,9 +54,11 @@ class CatalogSecurity {
                         .accessDeniedHandler((exchange, failure) ->
                                 CatalogHttp.writeError(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(routes -> routes
-                        .pathMatchers(HttpMethod.POST, "/api/v1/admin/terms", "/api/v1/admin/courses")
+                        .pathMatchers(HttpMethod.POST, "/api/v1/admin/terms", "/api/v1/admin/courses",
+                                "/api/v1/admin/sections", "/api/v1/admin/sections/*/publish")
                         .hasAuthority("ACADEMIC_ADMIN")
-                        .pathMatchers(HttpMethod.PATCH, "/api/v1/admin/terms/*", "/api/v1/admin/courses/*")
+                        .pathMatchers(HttpMethod.PATCH, "/api/v1/admin/terms/*", "/api/v1/admin/courses/*",
+                                "/api/v1/admin/sections/*")
                         .hasAuthority("ACADEMIC_ADMIN")
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())

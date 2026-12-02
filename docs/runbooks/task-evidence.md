@@ -1,5 +1,39 @@
 # Bằng chứng thực thi S0/S1
 
+## T-021 — PASS · 2026-12-02
+
+Chủ dự án phê duyệt HTTP 200 với representation và ETag đã lưu cho PUBLISHED trước hoặc sau khi khóa manifest. DRAFT chỉ publish trong term mở khóa và trả 409 IMMUTABLE_RESOURCE trong term đã khóa. Diff đồng bộ SDD §12.1/16.10, ADR corrections, Spec US-03, Plan §4/6 và hai OpenAPI Catalog. Module Catalog cập nhật `CatalogRepository.java`, `CatalogAdminController.java`, `CatalogDraftCommands.java`, `CatalogDraftInputs.java`, `CatalogSecurity.java` và thêm `SectionPublishedEvent.java`. Sáu ca `SectionPublishIT` nằm trong `CatalogAdminIT.java`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT clean verify` (red) | 1 | Sau khi khắc phục lớp test incremental lỗi bằng clean, 15 ca cũ đạt, cả 6 ca publication thất bại vì endpoint chưa có. 0 skip. |
+| `mvnw.cmd -B -ntp -pl services/catalog clean verify` | 0 | 6/6 `CatalogMigrationIT` PASS. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 21/21 Catalog HTTP PASS, gồm 6/6 `SectionPublishIT`. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 90/90 PASS, 0 fail/error/skip. `SectionPublishIT` xác minh thêm event thực tế theo JSON Schema. |
+
+Kiểm thử bao phủ đủ bốn tổ hợp DRAFT/PUBLISHED và manifest khóa/chưa khóa. Ca DRAFT/khóa dùng fixture DB để xác minh guard vì quy trình chuẩn bị term yêu cầu mọi section đã PUBLISHED. Publish lặp giữ nguyên toàn bộ row, representation, ETag và event đã lưu, không ghi audit mutation. Validation, authentication và authorization vẫn áp dụng. PostgreSQL xác nhận publish chờ khóa course và dùng mã mới nếu giao dịch đổi mã thắng trước. Test tính lại hash snapshot và hash envelope bằng RFC 8785 độc lập, kiểm tra audit với actor Keycloak và correlation ID, và xác minh cả lỗi outbox lẫn lỗi audit rollback publication. AT-39, NV-07 và NV-18 được xác minh tại Catalog. Windows, OpenJDK 21.0.9, Maven Wrapper 3.9.11, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn lỗi mở trong T-021.
+
+## T-021 — BLOCKED · 2026-12-02
+
+Trường hợp cần chốt là gửi lại `POST /api/v1/admin/sections/{id}/publish` cho section đã PUBLISHED sau khi term chuyển sang PREPARING. Đây là trạng thái hợp lệ vì SDD §12.2 yêu cầu mọi section đã PUBLISHED trước khi khóa manifest. SDD §12.1 và §16.10 yêu cầu lần publish lặp trả representation đã lưu và không phát sinh event, và Spec US-03 cùng AC T-021 yêu cầu giữ nguyên version. Plan §4 ghi `409 locked term` cho chính endpoint publish và không nêu ngoại lệ cho lần gọi lặp. SDD §12.1 cũng đặt bước kiểm tra term DRAFT trước bước kiểm tra section. Hai thứ tự kiểm tra cho ra 200 hoặc 409 với cùng request và trạng thái. [SDD §12.1–12.2](../sdd/SDD-v2.0.md#121-section-publication) · [Plan §4](../../specs/s0-s1/plan.md#4-rest-contracts) · [Spec US-03](../../specs/s0-s1/spec.md#us-03-p1-manage-and-publish-catalog)
+
+Cần chủ dự án phê duyệt thứ tự xử lý. Đề xuất trả 200 với snapshot và ETag đã lưu khi section đã PUBLISHED, kể cả sau khi khóa term. Giữ 409 cho yêu cầu thực sự chuyển DRAFT sang PUBLISHED trong term đã khóa. Cả hai trường hợp đều giữ nguyên dữ liệu immutable và không tạo thêm event.
+
+`git status --short`, đối chiếu bằng `rg -n` và `git diff --check` trả exit 0. Diff T-021 chỉ ghi evidence. Chưa triển khai publish hoặc chạy `SectionPublishIT`. AT-39 và bằng chứng atomicity của publication còn mở. T-021 giữ ô chưa hoàn thành. Root gate gần nhất là T-020 với 84/84 PASS.
+
+## T-020 — PASS · 2026-12-02
+
+Diff Catalog trong `CatalogDraftInputs.java`, `CatalogDraftCommands.java`, `CatalogRepository.java`, `CatalogAdminController.java` và `CatalogSecurity.java`. Sáu ca `SectionIT` chạy trong `CatalogAdminIT.java` với PostgreSQL và Keycloak thật.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT verify` (red) | 1 | 9 ca cũ đạt, 6 ca section thất bại vì endpoint chưa có, 0 skip. |
+| `mvnw.cmd -B -ntp -pl services/catalog verify` | 0 | 6/6 `CatalogMigrationIT` PASS. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=CatalogAdminIT verify` (green) | 0 | 15/15 PASS, gồm 6/6 `SectionIT`. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 84/84 PASS, 0 fail/error/skip. |
+
+Create và PATCH khóa term trước section, kiểm tra DRAFT và manifest mở khóa, giữ nguyên termId và cập nhật ETag trên PATCH. Lịch thay nguyên tử trong giao dịch READ COMMITTED. Test xác minh slot liền kề, chồng lấn, trùng, qua đêm, giới hạn capacity/credits, từ chối term khóa và rollback metadata cùng lịch khi audit lỗi. Audit thành công ghi actor Keycloak, correlation và resource ID. Từ chối nghiệp vụ lưu lý do ở giao dịch riêng. Bao phủ quy tắc lịch NV-04 tại Catalog và guard term của AT-120. AT-120 đầy đủ còn cần luồng chuẩn bị term. Windows, OpenJDK 21.0.9, Maven Wrapper 3.9.11, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn lỗi mở trong T-020.
+
 ## T-019 — PASS · 2026-12-02
 
 Diff T-019 trong `services/catalog`: `pom.xml`, `CatalogApplication.java`, `CatalogRepository.java`, `CatalogAdminController.java`, `CatalogHttp.java`, `CatalogDraftCommands.java`, `CatalogDraftInputs.java`, `CatalogFailure.java`, `CatalogSecurity.java` và `application.yaml`. Test HTTP thật nằm tại `tests/infrastructure/src/test/java/vn/sdu/infrastructure/CatalogAdminIT.java`.

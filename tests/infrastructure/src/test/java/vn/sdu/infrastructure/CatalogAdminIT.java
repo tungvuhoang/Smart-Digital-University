@@ -1,10 +1,14 @@
 package vn.sdu.infrastructure;
 
+import com.networknt.schema.InputFormat;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.SpecificationVersion;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.MessageDigest;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -12,12 +16,16 @@ import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import org.erdtman.jcs.JsonCanonicalizer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -253,6 +261,362 @@ class CatalogAdminIT {
                 .findFirst().orElse("Request data appeared in the Catalog log"));
         assertFalse(log.contains(migrationPassword));
         assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+    }
+
+    @Nested
+    class SectionIT {
+        private static final String SECTIONS = "/api/v1/admin/sections";
+        private static final String FIRST = """
+                {"dayOfWeek":2,"startTime":"08:00:00","endTime":"09:00:00"}
+                """;
+        private static final String ADJACENT = """
+                {"dayOfWeek":2,"startTime":"09:00:00","endTime":"10:00:00"}
+                """;
+
+        @Test
+        void validMultiSlot() throws Exception {
+            var parent = parent();
+            var trace = UUID.randomUUID();
+            var created = result(post(SECTIONS, trace, section(parent, 10, ADJACENT + "," + FIRST)), 201, 1);
+            var id = UUID.fromString(created.required("sectionId").asString());
+            assertEquals("DRAFT", created.required("status").asString());
+            assertEquals(parent.term(), created.required("termId").asString());
+            assertEquals("08:00:00", created.required("scheduleSlots").required(0).required("startTime").asString());
+            assertEquals(2, count("SELECT count(*) FROM section_schedule_slots WHERE section_id = ?", id));
+            assertAudit(trace, id, "SECTION_CREATE", "SUCCESS", null);
+            var update = UUID.randomUUID();
+            var patched = result(send("PATCH", SECTIONS + "/" + id, admin, "\"1\"", update,
+                    "{\"capacity\":12,\"scheduleSlots\":[" + ADJACENT + "]}"), 200, 2);
+            assertEquals(12, patched.required("capacity").asInt());
+            assertEquals(1, patched.required("scheduleSlots").size());
+            assertEquals(1, count("SELECT count(*) FROM section_schedule_slots WHERE section_id = ?", id));
+            assertAudit(update, id, "SECTION_UPDATE", "SUCCESS", null);
+        }
+
+        @Test
+        void adjacentSlots() throws Exception {
+            result(post(SECTIONS, UUID.randomUUID(), section(parent(), 1, FIRST + "," + ADJACENT)), 201, 1);
+        }
+
+        @Test
+        void rejectInternalOverlap() throws Exception {
+            var parent = parent();
+            for (var bad : List.of(FIRST, FIRST.replace("08:00:00", "08:59:00"),
+                    FIRST.replace("08:00:00", "23:00:00"))) {
+                var trace = UUID.randomUUID();
+                assertError(post(SECTIONS, trace, section(parent, 10, FIRST + "," + bad)),
+                        422, "INVALID_BUSINESS_CONFIGURATION");
+                assertAudit(trace, null, "SECTION_CREATE", "REJECTED", "INVALID_BUSINESS_CONFIGURATION");
+            }
+        }
+
+        @Test
+        void rejectInvalidCapacity() throws Exception {
+            var parent = parent();
+            for (int capacity : List.of(0, 1001)) {
+                assertError(post(SECTIONS, UUID.randomUUID(), section(parent, capacity, FIRST)),
+                        422, "INVALID_BUSINESS_CONFIGURATION");
+            }
+            assertError(post(SECTIONS, UUID.randomUUID(), section(parent, 10, FIRST).replace("\"credits\":3", "\"credits\":7")),
+                    422, "INVALID_BUSINESS_CONFIGURATION");
+        }
+
+        @Test
+        void termImmutable() throws Exception {
+            var parent = parent();
+            var created = result(post(SECTIONS, UUID.randomUUID(), section(parent, 10, FIRST)), 201, 1);
+            var id = UUID.fromString(created.required("sectionId").asString());
+            assertError(send("PATCH", SECTIONS + "/" + id, admin, "\"1\"", UUID.randomUUID(),
+                    "{\"termId\":\"" + UUID.randomUUID() + "\"}"), 400, "INVALID_REQUEST");
+            try (var db = connection(); var query = db.prepareStatement("""
+                    UPDATE terms SET preparation_status = 'PREPARING', manifest_version = 1,
+                        manifest_hash = repeat('a', 64), manifest_payload = '{}'::jsonb WHERE term_id = ?
+                    """)) {
+                query.setObject(1, UUID.fromString(parent.term()));
+                assertEquals(1, query.executeUpdate());
+            }
+            assertError(send("PATCH", SECTIONS + "/" + id, admin, "\"1\"", UUID.randomUUID(),
+                    "{\"capacity\":11}"), 409, "IMMUTABLE_RESOURCE");
+            assertError(post(SECTIONS, UUID.randomUUID(), section(parent, 10, FIRST)), 409, "IMMUTABLE_RESOURCE");
+        }
+
+        @Test
+        void auditFailureRollsBackSectionAndSlots() throws Exception {
+            var parent = parent();
+            var trace = UUID.randomUUID();
+            try (var db = connection(); var sql = db.createStatement()) {
+                sql.execute("ALTER TABLE audit_records ADD CONSTRAINT section_test_audit_failure CHECK (correlation_id <> '"
+                        + trace + "')");
+            }
+            assertError(post(SECTIONS, trace, section(parent, 10, FIRST)), 500, "INTERNAL_ERROR");
+            assertEquals(0, count("SELECT count(*) FROM sections WHERE term_id = ?", UUID.fromString(parent.term())));
+            var created = result(post(SECTIONS, UUID.randomUUID(), section(parent, 10, FIRST)), 201, 1);
+            var id = UUID.fromString(created.required("sectionId").asString());
+            assertError(send("PATCH", SECTIONS + "/" + id, admin, "\"1\"", trace,
+                    "{\"capacity\":12,\"scheduleSlots\":[" + ADJACENT + "]}"), 500, "INTERNAL_ERROR");
+            assertEquals(1, count("SELECT count(*) FROM sections WHERE section_id = ? AND version = 1 AND capacity = 10", id));
+            assertEquals(1, count("SELECT count(*) FROM section_schedule_slots WHERE section_id = ?", id));
+            assertEquals(1, count("SELECT count(*) FROM section_schedule_slots WHERE section_id = ? AND start_time = TIME '08:00:00'", id));
+            assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+        }
+
+        private Parent parent() throws Exception {
+            var term = result(post(TERMS, UUID.randomUUID(), term(UUID.randomUUID().toString())), 201, 1);
+            var course = result(post(COURSES, UUID.randomUUID(), course(UUID.randomUUID().toString(), 3)), 201, 1);
+            return new Parent(term.required("termId").asString(), course.required("courseId").asString());
+        }
+
+        private String section(Parent parent, int capacity, String slots) {
+            return """
+                    {"termId":"%s","courseId":"%s","sectionCode":"%s","credits":3,"capacity":%d,"scheduleSlots":[%s]}
+                    """.formatted(parent.term(), parent.course(), UUID.randomUUID(), capacity, slots);
+        }
+
+        private record Parent(String term, String course) {}
+    }
+
+    @Nested
+    class SectionPublishIT {
+        private static final String SECTIONS = "/api/v1/admin/sections";
+
+        @Test
+        void oneEventOnRepeatedPublish() throws Exception {
+            var draft = draft();
+            var trace = UUID.randomUUID();
+            var first = result(publish(draft, trace), 200, 2);
+            assertEquals("PUBLISHED", first.required("status").asString());
+            var event = outbox(draft.section());
+            var schema = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
+                    .getSchema(Files.readString(ROOT.resolve("contracts/json-schema/section-published-v1.json")),
+                            InputFormat.JSON);
+            var violations = schema.validate(event.body(), InputFormat.JSON,
+                    context -> context.executionConfig(config -> config.formatAssertionsEnabled(true)));
+            assertTrue(violations.isEmpty(), violations::toString);
+            var envelope = JSON.readTree(event.body());
+            var data = envelope.required("data");
+            assertEquals("SectionPublished.v1", envelope.required("eventType").asString());
+            assertEquals("catalog-service", envelope.required("producer").asString());
+            assertEquals("Section", envelope.required("aggregateType").asString());
+            assertTrue(envelope.required("causationId").isNull());
+            assertEquals(draft.section().toString(), envelope.required("aggregateId").asString());
+            assertEquals(event.id().toString(), envelope.required("eventId").asString());
+            assertEquals(trace.toString(), envelope.required("correlationId").asString());
+            assertEquals(2L, envelope.required("aggregateVersion").asLong());
+            assertEquals(2L, data.required("snapshotVersion").asLong());
+            assertEquals(first.required("courseName"), data.required("courseName"));
+            assertEquals(first.required("scheduleSlots"), data.required("scheduleSlots"));
+            assertEquals("08:00:00", data.required("scheduleSlots").required(0).required("startTime").asString());
+            assertEquals(envelope.required("occurredAt"), data.required("publishedAt"));
+            var input = ((tools.jackson.databind.node.ObjectNode) data).deepCopy();
+            String snapshotHash = input.remove("snapshotHash").asString();
+            input.remove("publishedAt");
+            assertEquals(hash(input), snapshotHash);
+            assertEquals(hash(envelope), event.hash());
+            assertEquals("university.catalog.section-published.v1", event.routingKey());
+            assertEquals("PENDING", event.status());
+            assertEquals(1, count("""
+                    SELECT count(*) FROM sections s JOIN outbox_events e ON e.aggregate_id = s.section_id
+                    WHERE s.section_id = ? AND s.snapshot_hash = e.payload->'data'->>'snapshotHash'
+                        AND s.published_at = e.occurred_at AND s.version = e.aggregate_version
+                    """, draft.section()));
+            assertAudit(trace, draft.section(), "SECTION_PUBLISH", "SUCCESS", null);
+            String stored = sectionRow(draft.section());
+            assertRepeat(draft, first);
+            lockManifest(draft.term());
+            assertRepeat(draft, first);
+            assertEquals(stored, sectionRow(draft.section()));
+            assertEquals(event, outbox(draft.section()));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id = ? AND action = 'SECTION_PUBLISH'
+                    """, draft.section()));
+            assertError(send("POST", publishPath(draft), null, null, UUID.randomUUID(), "{}"),
+                    401, "UNAUTHENTICATED");
+            assertError(send("POST", publishPath(draft), foundation.studentToken(), null, UUID.randomUUID(), "{}"),
+                    403, "FORBIDDEN");
+            assertError(post(publishPath(draft), UUID.randomUUID(), "{\"extra\":true}"), 400, "INVALID_REQUEST");
+        }
+
+        @Test
+        void draftInLockedTermRejected() throws Exception {
+            var draft = draft();
+            // Defensive fixture for the impossible-through-normal-workflow DRAFT/locked combination.
+            lockManifest(draft.term());
+            var trace = UUID.randomUUID();
+            assertError(publish(draft, trace), 409, "IMMUTABLE_RESOURCE");
+            assertDraft(draft);
+            assertAudit(trace, draft.section(), "SECTION_PUBLISH", "REJECTED", "IMMUTABLE_RESOURCE");
+        }
+
+        @Test
+        void publishedImmutable() throws Exception {
+            var draft = draft();
+            var published = result(publish(draft, UUID.randomUUID()), 200, 2);
+            for (String body : List.of("{\"capacity\":11}", "{\"sectionCode\":\"new-code\"}",
+                    "{\"scheduleSlots\":[{\"dayOfWeek\":1,\"startTime\":\"07:00:00\",\"endTime\":\"08:00:00\"}]}")) {
+                assertError(send("PATCH", SECTIONS + "/" + draft.section(), admin, "\"2\"", UUID.randomUUID(), body),
+                        409, "IMMUTABLE_RESOURCE");
+            }
+            String course = COURSES + "/" + draft.course();
+            assertError(send("PATCH", course, admin, "\"1\"", UUID.randomUUID(), "{\"code\":\"new-code\"}"),
+                    409, "IMMUTABLE_RESOURCE");
+            result(send("PATCH", course, admin, "\"1\"", UUID.randomUUID(), "{\"name\":\"Renamed\"}"), 200, 2);
+            assertRepeat(draft, published);
+        }
+
+        @Test
+        void courseCodeRace() throws Exception {
+            var draft = draft();
+            var trace = UUID.randomUUID();
+            try (var executor = Executors.newSingleThreadExecutor(); var writer = connection();
+                 var lockObserver = connection()) {
+                writer.setAutoCommit(false);
+                try (var update = writer.prepareStatement("UPDATE courses SET code = 'RACE-WINNER' WHERE course_id = ?")) {
+                    update.setObject(1, draft.course());
+                    assertEquals(1, update.executeUpdate());
+                }
+                String transactionId;
+                try (var sql = writer.createStatement(); var rows = sql.executeQuery("SELECT pg_current_xact_id()::text")) {
+                    assertTrue(rows.next());
+                    transactionId = rows.getString(1);
+                }
+                var publishing = executor.submit(() -> publish(draft, trace));
+                assertTrue(awaitTransactionLock(lockObserver, transactionId), "Publication must wait for the course row");
+                writer.commit();
+                var response = result(publishing.get(5, TimeUnit.SECONDS), 200, 2);
+                assertEquals("RACE-WINNER", response.required("courseCode").asString());
+                assertEquals("RACE-WINNER", JSON.readTree(outbox(draft.section()).body())
+                        .required("data").required("courseCode").asString());
+            }
+        }
+
+        @Test
+        void outboxFailureRollsBack() throws Exception {
+            var draft = draft();
+            var trace = UUID.randomUUID();
+            failInsert("outbox_events", "section_publish_test_outbox_failure", trace);
+            assertError(publish(draft, trace), 500, "INTERNAL_ERROR");
+            assertDraft(draft);
+            assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+            result(publish(draft, UUID.randomUUID()), 200, 2);
+        }
+
+        @Test
+        void auditFailureRollsBackPublicationAndOutbox() throws Exception {
+            var draft = draft();
+            var trace = UUID.randomUUID();
+            failInsert("audit_records", "section_publish_test_audit_failure", trace);
+            assertError(publish(draft, trace), 500, "INTERNAL_ERROR");
+            assertDraft(draft);
+            assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+        }
+
+        private Draft draft() throws Exception {
+            var term = result(post(TERMS, UUID.randomUUID(), term(UUID.randomUUID().toString())), 201, 1);
+            var courseBody = JSON.createObjectNode().put("code", UUID.randomUUID().toString())
+                    .put("name", "Café \ud83d\udcda\u001b").put("defaultCredits", 3);
+            var course = result(post(COURSES, UUID.randomUUID(), courseBody.toString()), 201, 1);
+            var created = result(post(SECTIONS, UUID.randomUUID(), """
+                    {"termId":"%s","courseId":"%s","sectionCode":"SEC","credits":3,"capacity":10,"scheduleSlots":[
+                     {"dayOfWeek":2,"startTime":"09:00:00","endTime":"10:00:00"},
+                     {"dayOfWeek":2,"startTime":"08:00:00","endTime":"09:00:00"}]}
+                    """.formatted(term.required("termId").asString(), course.required("courseId").asString())), 201, 1);
+            return new Draft(UUID.fromString(created.required("sectionId").asString()),
+                    UUID.fromString(term.required("termId").asString()), UUID.fromString(course.required("courseId").asString()));
+        }
+
+        private void assertRepeat(Draft draft, JsonNode first) throws Exception {
+            var trace = UUID.randomUUID();
+            assertEquals(first, result(publish(draft, trace), 200, 2));
+            assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id = ?", trace));
+            assertEquals(1, count("SELECT count(*) FROM outbox_events WHERE aggregate_id = ?", draft.section()));
+        }
+
+        private void assertDraft(Draft draft) throws Exception {
+            assertEquals(1, count("""
+                    SELECT count(*) FROM sections WHERE section_id = ? AND publication_status = 'DRAFT'
+                        AND snapshot_hash IS NULL AND published_at IS NULL AND version = 1
+                    """, draft.section()));
+            assertEquals(0, count("SELECT count(*) FROM outbox_events WHERE aggregate_id = ?", draft.section()));
+        }
+
+        private String sectionRow(UUID id) throws Exception {
+            try (var db = connection(); var sql = db.prepareStatement("SELECT to_jsonb(s)::text FROM sections s WHERE section_id = ?")) {
+                sql.setObject(1, id);
+                try (var rows = sql.executeQuery()) {
+                    assertTrue(rows.next());
+                    return rows.getString(1);
+                }
+            }
+        }
+
+        private PublishEvent outbox(UUID id) throws Exception {
+            try (var db = connection(); var sql = db.prepareStatement("""
+                    SELECT event_id, payload::text, payload_hash, routing_key, status
+                    FROM outbox_events WHERE aggregate_id = ?
+                    """)) {
+                sql.setObject(1, id);
+                try (var rows = sql.executeQuery()) {
+                    assertTrue(rows.next());
+                    var event = new PublishEvent(rows.getObject(1, UUID.class), rows.getString(2), rows.getString(3),
+                            rows.getString(4), rows.getString(5));
+                    assertFalse(rows.next());
+                    return event;
+                }
+            }
+        }
+
+        private boolean awaitTransactionLock(Connection observer, String transactionId) throws Exception {
+            var deadline = Instant.now().plusSeconds(3);
+            try (var query = observer.prepareStatement("""
+                    SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'transactionid'
+                        AND transactionid::text = ? AND NOT granted)
+                    """)) {
+                query.setString(1, transactionId);
+                do {
+                    try (var rows = query.executeQuery()) {
+                        assertTrue(rows.next());
+                        if (rows.getBoolean(1)) {
+                            return true;
+                        }
+                    }
+                    Thread.sleep(20);
+                } while (Instant.now().isBefore(deadline));
+            }
+            return false;
+        }
+
+        private void lockManifest(UUID term) throws Exception {
+            try (var db = connection(); var query = db.prepareStatement("""
+                    UPDATE terms SET preparation_status = 'PREPARING', manifest_version = 1,
+                        manifest_hash = repeat('a', 64), manifest_payload = '{}'::jsonb WHERE term_id = ?
+                    """)) {
+                query.setObject(1, term);
+                assertEquals(1, query.executeUpdate());
+            }
+        }
+
+        private void failInsert(String table, String constraint, UUID trace) throws Exception {
+            try (var db = connection(); var sql = db.createStatement()) {
+                sql.execute("ALTER TABLE " + table + " ADD CONSTRAINT " + constraint
+                        + " CHECK (correlation_id <> '" + trace + "')");
+            }
+        }
+
+        private String hash(JsonNode value) throws Exception {
+            var canonical = new JsonCanonicalizer(value.toString()).getEncodedUTF8();
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical));
+        }
+
+        private HttpResponse<String> publish(Draft draft, UUID trace) throws Exception {
+            return post(publishPath(draft), trace, "{}");
+        }
+
+        private String publishPath(Draft draft) {
+            return SECTIONS + "/" + draft.section() + "/publish";
+        }
+
+        private record Draft(UUID section, UUID term, UUID course) {}
+        private record PublishEvent(UUID id, String body, String hash, String routingKey, String status) {}
     }
 
     private static Connection connection() throws Exception {

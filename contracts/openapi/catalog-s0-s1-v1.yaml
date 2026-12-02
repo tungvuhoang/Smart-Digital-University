@@ -796,7 +796,11 @@ paths:
   /api/v1/admin/sections/{id}/publish:
     post:
       operationId: publishSection
-      description: 'Required roles: ACADEMIC_ADMIN'
+      description: >-
+        Required roles: ACADEMIC_ADMIN. For PUBLISHED, return HTTP 200 with the
+        stored representation and ETag even after manifest lock, without a
+        mutation, version increment, outbox event or mutation audit. For DRAFT
+        in a locked term, return HTTP 409 IMMUTABLE_RESOURCE.
       security:
       - userToken: []
       x-required-roles:

@@ -105,16 +105,81 @@ public final class CatalogRepository {
     }
 
     public Optional<Section> findSection(UUID id) {
+        return loadSection(id, "");
+    }
+
+    public Optional<Section> lockSection(UUID id) {
+        return loadSection(id, "FOR UPDATE");
+    }
+
+    private Optional<Section> loadSection(UUID id, String lock) {
         return DataAccessUtils.optionalResult(jdbc.query("""
                 SELECT section_id, term_id, course_id, code, course_code_snapshot, course_name_snapshot, credits,
                        capacity, publication_status, snapshot_hash, published_at, version
                 FROM sections WHERE section_id = ?
-                """, (row, index) -> new Section(row.getObject("section_id", UUID.class),
+                """ + lock, SECTION, id));
+    }
+
+    private static final RowMapper<Section> SECTION = (row, index) -> new Section(row.getObject("section_id", UUID.class),
                 row.getObject("term_id", UUID.class), row.getObject("course_id", UUID.class),
                 row.getString("code"), row.getString("course_code_snapshot"), row.getString("course_name_snapshot"),
                 row.getInt("credits"), row.getInt("capacity"), row.getString("publication_status"),
                 row.getString("snapshot_hash"), row.getObject("published_at", OffsetDateTime.class),
-                row.getLong("version")), id));
+                row.getLong("version"));
+
+    public Optional<Section> insertSection(UUID id, UUID termId, Course course, String code, int credits, int capacity) {
+        return DataAccessUtils.optionalResult(jdbc.query("""
+                INSERT INTO sections (section_id, term_id, course_id, code, course_code_snapshot, course_name_snapshot,
+                                      credits, capacity, publication_status, version)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', 1)
+                ON CONFLICT (term_id, code) DO NOTHING RETURNING *
+                """, SECTION, id, termId, course.id(), code, course.code(), course.name(), credits, capacity));
+    }
+
+    public Section updateDraftSection(Section section) {
+        return jdbc.queryForObject("""
+                UPDATE sections SET course_id = ?, code = ?, course_code_snapshot = ?, course_name_snapshot = ?,
+                                    credits = ?, capacity = ?, version = ?, updated_at = clock_timestamp()
+                WHERE section_id = ? RETURNING *
+                """, SECTION, section.courseId(), section.code(), section.courseCodeSnapshot(), section.courseNameSnapshot(),
+                section.credits(), section.capacity(), section.version(), section.id());
+    }
+
+    public OffsetDateTime clockTime() {
+        return jdbc.queryForObject("SELECT clock_timestamp()", (row, index) -> row.getObject(1, OffsetDateTime.class));
+    }
+
+    public Section publishSection(UUID id, Course course, long version, String hash, OffsetDateTime at) {
+        return jdbc.queryForObject("""
+                UPDATE sections SET course_code_snapshot = ?, course_name_snapshot = ?, publication_status = 'PUBLISHED',
+                                    snapshot_hash = ?, published_at = ?, updated_at = ?, version = ?
+                WHERE section_id = ? RETURNING *
+                """, SECTION, course.code(), course.name(), hash, at, at, version, id);
+    }
+
+    public void addSectionPublished(UUID eventId, Section section, UUID correlationId, String body, String hash) {
+        jdbc.update("""
+                INSERT INTO outbox_events (event_id, event_type, aggregate_type, aggregate_id, aggregate_version,
+                                           routing_key, correlation_id, payload, payload_hash, occurred_at,
+                                           status, next_attempt_at)
+                VALUES (?, 'SectionPublished.v1', 'Section', ?, ?, 'university.catalog.section-published.v1',
+                        ?, CAST(? AS jsonb), ?, ?, 'PENDING', ?)
+                """, eventId, section.id(), section.version(), correlationId, body, hash,
+                section.publishedAt(), section.publishedAt());
+    }
+
+    public void replaceSlots(UUID sectionId, List<Slot> slots) {
+        jdbc.update("DELETE FROM section_schedule_slots WHERE section_id = ?", sectionId);
+        jdbc.batchUpdate("""
+                INSERT INTO section_schedule_slots (slot_id, section_id, day_of_week, start_time, end_time)
+                VALUES (?, ?, ?, ?, ?)
+                """, slots, slots.size(), (statement, slot) -> {
+            statement.setObject(1, slot.id());
+            statement.setObject(2, sectionId);
+            statement.setInt(3, slot.dayOfWeek());
+            statement.setObject(4, slot.startTime());
+            statement.setObject(5, slot.endTime());
+        });
     }
 
     public List<Slot> findSlots(UUID sectionId) {
