@@ -114,7 +114,7 @@ Vhost sdu, topic exchange sdu.domain.events.v1, direct DLX sdu.dead-letter.v1. E
 
 Publisher polls500ms, claims up to50 with FOR UPDATE SKIP LOCKED; PUBLISHING lease60s+claimToken, commit before network. Correlated confirm timeout5s; mark PUBLISHED only ACK and no mandatory return; use framework correlated result not independent callback race. NACK/return/timeout/connection loss→PENDING, exponential1..60s+jitter, same ID/payload. Reclaim expired rows; CAS token prevents stale update; archive published forever MVP. Validate all required bindings at startup, periodically, and before resuming publication after a topology failure under SDD §19.6. A missing binding blocks the affected event type and sets messaging health to DEGRADED. Race after topology check handled archive replay. Confirm does not prove all consumers received.
 
-Consumer validates schema/semantics, inserts inbox and all local effects/outbox in same TX under aggregate lock. ACK after commit. Duplicate identical no-op, stale IGNORED_STALE, equal identical IGNORED_EQUAL; conflicting payload quarantined, no applied inbox. On invalid message commit local dead_messages with hash and optional protected raw bytes; ACK only after durable commit. On conflict after partial writes roll back then quarantine separately; original event not falsely applied. DB down pause/backoff1..60s, no hot requeue/ACK. DLQ inspection central S3; S1 local quarantine and safe broker DLQ. Replay archived original ID/body, never edit historical event.
+Consumer validates schema and identity, then takes a transaction advisory lock on consumer/eventId and verifies the inbox before acquiring aggregate locks. Lock keys use PostgreSQL `hashtextextended` with seed 0 and length-delimited string components in the namespaces `sdu:inbox:event` and `sdu:inbox:aggregate`. Keep the existing term advisory lock and term row order before the aggregate-scope advisory lock. Read the highest APPLIED version and any hash already observed at the incoming version under these locks. Identical envelope is a duplicate. An older version records IGNORED_STALE unless it conflicts with a known hash. Identical data at the head records IGNORED_EQUAL. Insert the final outcome before the local effect and any local outbox or task, all in the same transaction. ACK after commit. Conflicts and invalid messages commit local dead_messages before ACK. Roll back any partial effects before quarantine. DB failures back off 1–60s with the delivery unacknowledged. Replay uses the archived original event. See the additive Catalog and Enrollment V2 references for append-only ordering history.
 
 ## 6. Technical transactions
 ### Student
@@ -469,7 +469,7 @@ CREATE TABLE catalog_projection (
  snapshot_hash char(64) NOT NULL CHECK(snapshot_hash ~ '^[0-9a-f]{64}$'), published_at timestamptz NOT NULL,
  UNIQUE(section_id,term_id,course_id,credits), UNIQUE(section_id,capacity)
 );
-CREATE INDEX ix_catalog_projection_term ON catalog_projection(term_id,section_id);
+CREATE INDEX ix_catalog_projection_term ON catalog_projection(term_id);
 CREATE TABLE catalog_schedule_projection (
  section_id uuid NOT NULL REFERENCES catalog_projection(section_id), slot_index integer NOT NULL CHECK(slot_index>=0),
  day_of_week integer NOT NULL CHECK(day_of_week BETWEEN 1 AND 7), start_time time NOT NULL, end_time time NOT NULL,
@@ -508,7 +508,7 @@ CREATE UNIQUE INDEX uq_reg_active_section ON registrations(student_id,section_id
 CREATE UNIQUE INDEX uq_reg_active_course_term ON registrations(student_id,term_id,course_id) WHERE status='ACTIVE';
 CREATE INDEX ix_reg_student_term ON registrations(student_id,term_id,status);
 CREATE INDEX ix_reg_section ON registrations(section_id,status);
-CREATE INDEX ix_reg_term_cursor ON registrations(term_id,registration_id) WHERE status='ACTIVE';
+CREATE INDEX ix_reg_term_cursor ON registrations(term_id,registration_id);
 CREATE TABLE integrity_blocks (
  block_id uuid PRIMARY KEY, term_id uuid NOT NULL, scope varchar(20) NOT NULL CHECK(scope IN ('TERM','SECTION','STUDENT_TERM')),
  resource_id uuid NOT NULL, reason varchar(100) NOT NULL, evidence jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(), resolved_at timestamptz,
@@ -634,6 +634,10 @@ CREATE TABLE audit_records (
 );
 CREATE INDEX ix_audit_resource ON audit_records(resource_id,created_at);
 ```
+
+### Additive inbox ordering migrations
+
+Catalog and Enrollment retain the V1 definitions above and apply the service-owned V2 references for append-only inbox metadata and lookup. [Catalog V2](../../reference-migrations/catalog/V2__inbox_ordering_metadata.sql) · [Enrollment V2](../../reference-migrations/enrollment/V2__inbox_ordering_metadata.sql)
 
 ## Appendix B — Full computed S1 event examples
 

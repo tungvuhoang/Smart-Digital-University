@@ -36,3 +36,15 @@ On 2026-11-27 the Project Owner confirmed `preparation_jobs.status VARCHAR(30)` 
 ## Catalog section publish retries (T-021)
 
 On 2026-12-02 the Project Owner confirmed HTTP 200 for a repeat publish of a PUBLISHED section, including after manifest lock. The stored representation and ETag are returned without a mutation, version increment, outbox event or mutation audit. A DRAFT section in a locked term returns HTTP 409 IMMUTABLE_RESOURCE. Authentication, authorization, request validation and the term → section → course lock order for first publication apply under ADR-05/06 and NV-07/18.
+
+## Enrollment term lookup and cursor indexes (T-025)
+
+On 2026-12-02 the Project Owner approved the SDD §10.6 definitions for Enrollment V1. Use an unfiltered index on `registrations(term_id, registration_id)` and a single-column index on `catalog_projection(term_id)`. These definitions support term lookup and registration keyset pagination. The final snapshot query still filters for ACTIVE and orders by registration ID under SDD §§12.6, 17.7 and Plan §6. Manifest matching still uses the projection primary key on section ID and term membership checks. Both ACTIVE-only uniqueness constraints, the primary and foreign keys, and the business invariants retain their approved definitions.
+
+Plan Appendix A and the reference SQL change only these two index definitions. The earlier reference was applied in disposable S0 test databases. The first service-owned Enrollment V1 uses the corrected reference. Any persistent database that has already applied V1 requires an additive migration.
+
+## Inbox claim ordering and full-state fingerprints (T-027)
+
+On 2026-12-02 the Project Owner approved the ordering in SDD §20.3. Serialize each consumer/eventId with a stable local transaction advisory lock, then verify any inbox row before taking the existing aggregate locks. The aggregate-scope advisory lock covers absent rows. Determine the final outcome beneath those locks. Insert that outcome before applying the local effect in the same transaction. Runtime retains SELECT and INSERT access, and ACK follows commit of either the accepted outcome or quarantine evidence.
+
+Catalog and Enrollment V2 retain the SHA-256 of all canonical data fields at each observed version in the append-only inbox. The highest APPLIED version determines ordering. Retaining previously observed fingerprints permits detection of conflicting equal-version data after a newer event is applied. Preserve legacy V1 receipts and their envelope hashes. V2 leaves applied migration files intact. JSON object key order has no effect on either digest. Preserve arrays, nulls, and all data fields.

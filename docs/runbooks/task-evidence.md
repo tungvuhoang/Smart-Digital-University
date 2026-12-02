@@ -1,5 +1,76 @@
 # Bằng chứng thực thi S0/S1
 
+## T-027 — PASS · 2026-12-02
+
+Chủ dự án phê duyệt thứ tự khóa/giao dịch và migration additive. Đồng bộ SDD §20.3 và phần ordering §18.16, ADR corrections, Plan §5/Appendix A và data dictionary. Catalog và Enrollment thêm `V2__inbox_ordering_metadata.sql` trong runtime và reference, khớp từng byte. V1 giữ nguyên. V2 giữ receipt legacy và yêu cầu metadata trên mọi insert mới. Runtime vẫn chỉ SELECT/INSERT inbox.
+
+Thêm `InboxConfiguration.java`, `InboxListener.java`, `InboxProcessor.java`, `InboxEventValidator.java`, `InboxJsonContract.java`, `InboxEvent.java` và `InboxHandler.java` trong messaging adapter của từng service. POM đóng gói schema hiện hành. Runtime dùng Jackson và kiểm tra các keyword của năm schema tiêu thụ hiện hành, không thêm dependency runtime. `OutboxConfiguration.java` chỉ định đúng connection factory khi cả hai adapter được bật. Kiểm thử trong `InboxIT.java` và `EnrollmentInboxIT.java`. Các fixture `CatalogPostgresFixture.java`, `DatabaseIsolationIT.java` và `EnrollmentMigrationIT.java` cập nhật số migration để kiểm tra cả V2.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/catalog -Dit.test=InboxIT verify` (red) | 1 | Chưa có lớp inbox và oracle JCS trong module test. |
+| `mvnw.cmd -B -ntp -pl services/catalog,services/enrollment verify` | 0 | 27/27 PASS, gồm 11 InboxIT và 2 EnrollmentInboxIT. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FoundationSmokeIT,DatabaseIsolationIT,EnrollmentMigrationIT,ReferenceIdempotencyIT clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 16/16 PASS. Lượt incremental trước trả exit 1 do lỗi nạp lớp trong 2 fixture. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 138/138 PASS, 0 failure, 0 error, 0 skip. |
+
+PostgreSQL xác nhận khóa transaction theo consumer/eventId, khóa term C-03 và aggregate scope, kể cả chưa có row term. Cạnh tranh cùng ID chỉ có một local effect. Cạnh tranh 2 version giữ version đã apply cao hơn. So khớp fingerprint chuẩn JCS độc lập với thứ tự object keys và số nguyên viết dạng thập phân. Hai lần nhận cùng version và khác data vẫn quarantine sau khi head tiến lên. Xác minh quarantine xung đột envelope/payload và schema/version không hỗ trợ, inbox gốc giữ nguyên. PostgreSQL rollback cả receipt, local effect và local outbox khi lỗi SQL. RabbitMQ thật redeliver khi channel đóng trước commit hoặc trước ACK sau commit. DB từ chối kết nối thì consumer giữ delivery chưa ACK và retry với backoff 1–60 giây. Các metric duplicate, quarantine và processing failure được đối chiếu với delivery và row thực tế.
+
+Bao phủ các assertion T-027 của AT-66–68, AT-70–73, AT-75 và AT-159. AT-74 xác minh bằng suite RabbitTopologyIT hiện có. Adapter cấu hình prefetch 10, manual ACK và chỉ kích hoạt khi `SDU_<SERVICE>_INBOX_ENABLED=true` và đầy đủ handler theo event type. Kiểm thử dùng local effect SQL trong TX để xác minh adapter. Business handler SectionPublished, chuẩn bị manifest và lifecycle được nối ở T-028 đến T-030. Windows, Microsoft OpenJDK 21.0.9, Maven Wrapper 3.9.11, PostgreSQL 16.11, RabbitMQ 4.1.4. Không còn blocker T-027.
+
+## T-026 — PASS · 2026-12-02
+
+Student, Catalog và Enrollment thêm các adapter thuộc DB sở hữu trong `adapters/messaging`: `OutboxStore.java`, `OutboxSender.java`, `OutboxPublisher.java`, `OutboxTopology.java` và `OutboxConfiguration.java`. POM của ba module dùng Spring Rabbit đã khóa bởi BOM và đóng gói `infra/rabbitmq/definitions.json`. `StudentApplication.java` cấp DataSource hiện có cho repository và publisher. `OutboxIT.java` kiểm thử trực tiếp adapter Catalog với outbox từ lệnh publish section thật. Các SQL migration và thay đổi T-025 được giữ lại.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/catalog -Dit.test=OutboxIT verify` (red) | 1 | Thiếu các lớp publisher và wiring AMQP. |
+| `mvnw.cmd -B -ntp -pl services/student,services/catalog,services/enrollment verify` | 0 | 26/26 ca module đạt, gồm 8 ca OutboxIT. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FoundationSmokeIT,RabbitTopologyIT,EnrollmentMigrationIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 16/16 PASS, 0 failure, 0 error, 0 skip. |
+| `mvnw.cmd -B -ntp -pl services/catalog -Dit.test=OutboxIT verify` (bản cuối) | 0 | 8/8 PASS, gồm kiểm tra không giữ khóa DB trong lúc chờ confirm. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 125/125 PASS, 0 failure, 0 error, 0 skip. |
+
+Claim dùng SKIP LOCKED, tối đa 50 row, lease 60 giây và token theo event. Sau khi SQL claim commit, sender dùng Spring AMQP correlated confirm timeout 5 giây, mandatory và persistent. Chỉ ACK dương cùng absence of return mới cho phép CAS sang PUBLISHED. Lỗi trả PENDING với backoff 1–60 giây có jitter. Test đọc row PUBLISHING từ kết nối PostgreSQL riêng bằng FOR UPDATE NOWAIT khi publish đang chờ confirm. Thử từ chối kết nối AMQP, mandatory return với zero route, mất kết quả confirm sau real send, lease hết hạn, retry giữ event ID và byte SHA-256, claim token cũ, thiếu một binding và khôi phục cùng event từ archive sau race giữa topology check và publish. PUBLISHED được giữ trong DB sở hữu. Các assertion tương ứng giai đoạn adapter của AT-12/13, AT-61–65, AT-148 và AT-156. Kịch bản vận hành toàn hệ thống, audit replay, broker restart và các consumer downstream thuộc task/sprint tương ứng.
+
+Đã quan sát metric pending, oldest unpublished age, confirm failure, mandatory return và expired lease với SQL và RabbitMQ thật. Lease chưa hết hạn không tăng counter. Thiếu binding chặn route bị ảnh hưởng và báo DEGRADED. Publisher được bật qua `SDU_<SERVICE>_OUTBOX_ENABLED=true`, dùng vhost `sdu`, tài khoản `sdu_<service>` và observer chỉ đọc để validate topology. Cấu hình dùng `SDU_RABBIT_HOST`, `SDU_RABBIT_PORT` mặc định 5672, `SDU_<SERVICE>_RABBIT_PASSWORD_FILE`, `SDU_RABBIT_MANAGEMENT_URI` và `SDU_RABBIT_OBSERVER_PASSWORD_FILE`. Windows, Microsoft OpenJDK 21.0.9, Maven Wrapper 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4. Không còn blocker T-026.
+
+## T-027 — BLOCKED · 2026-12-02
+
+SDD §20.3 đặt bước insert/verify inbox trước khóa projection và kiểm tra version. Với eventId mới, outcome chỉ xác định được sau khi so sánh trạng thái dưới khóa. SDD §10.12, C-04 và C-15 yêu cầu outcome cuối là APPLIED, IGNORED_STALE hoặc IGNORED_EQUAL, đồng thời bảo toàn row gốc khi có conflict. V1 Catalog và Enrollment đặt outcome NOT NULL với đúng ba giá trị. Callback đã duyệt chỉ cấp SELECT/INSERT trên inbox cho runtime. Do đó quy trình ghi inbox trước khóa thiếu cách chốt outcome stale/equal trong cùng TX nếu outcome thay đổi so với lúc ghi ban đầu. [SDD §20.3](../sdd/SDD-v2.0.md#203-atomic-consumer-processing) · [Catalog grants](../../services/catalog/src/main/resources/db/migration/afterMigrate__runtime_grants.sql#L3) · [Enrollment grants](../../services/enrollment/src/main/resources/db/migration/afterMigrate__runtime_grants.sql#L3)
+
+C-15 yêu cầu hai dấu vân tay độc lập. DDL inbox chỉ lưu hash canonical của cả envelope. Catalog `terms` lưu registration status/version và closure ID, thiếu `readyAt`, `registrationCount`, `snapshotHash` và dấu vân tay toàn bộ data. Ví dụ hai TermRegistrationReady cùng version nhưng khác `readyAt` cho kết quả projection hiện tại giống nhau, trong khi C-15 yêu cầu quarantine. [ADR C-15](../adr/sdd-v2.0-corrections.md#sdd-v20--project-owner-decisions-for-t-002) · [Catalog V1](../../services/catalog/src/main/resources/db/migration/V1__initial_schema.sql#L5) · [Ready event schema](../../contracts/json-schema/term-registration-ready-v1.json#L92)
+
+Cần chủ dự án chọn cách xử lý. Đề xuất serialize theo consumer/eventId để verify inbox trước, sau đó khóa aggregate, quyết định và INSERT outcome cuối trước local effect trong cùng TX. Giữ inbox insert-only. Cần phê duyệt migration additive để lưu version/hash canonical của data theo aggregate scope tại DB sở hữu. Phương án giữ thứ tự insert trước khóa cần cơ chế reservation và finalize riêng với quyền chỉ cho chính TX tạo claim. Cả hai phương án giữ ACK sau commit và bảo toàn các migration V1.
+
+Đối chiếu bằng `rg` và kiểm tra diff. Chưa sửa adapter inbox, grants hoặc migration cho T-027. `InboxIT` và các assertion T-027 còn mở. T-028 chưa triển khai.
+
+## T-025 — PASS · 2026-12-02
+
+Chủ dự án duyệt chuẩn hóa đúng hai index theo SDD §10.6. Plan Appendix A và `reference-migrations/enrollment/V1__initial_schema.sql` chỉ đổi `ix_reg_term_cursor` và `ix_catalog_projection_term`. Quyết định ghi tại `docs/adr/sdd-v2.0-corrections.md`. Đối chiếu lịch sử Git trên các ref, môi trường Docker cục bộ và dịch vụ PostgreSQL trên host trước khi sửa. Không có Enrollment V1 runtime trong lịch sử repo, container PostgreSQL hiện diện hay volume SDU/PostgreSQL cục bộ. S0 từng chạy bản reference qua Flyway trong PostgreSQL Testcontainer dùng một lần của `DatabaseIsolationIT`. `ReferenceIdempotencyIT` cũng từng chạy SQL đó trực tiếp trên Testcontainer riêng. Các fixture này không phải schema bền vững. Việc xác nhận giới hạn ở repo và môi trường cục bộ hiện diện.
+
+Enrollment thêm `src/main/resources/db/migration/V1__initial_schema.sql` trùng byte với reference và callback `afterMigrate__runtime_grants.sql`. `services/enrollment/pom.xml` đóng gói các SQL resource vào JAR. `EnrollmentMigrationIT.java` dùng image lock và bootstrap phân quyền hiện có. Các khóa chính, khóa ngoại, unique constraints, hai partial unique index ACTIVE và các CHECK trong V1 reference giữ nguyên. Runtime có DML trên DB sở hữu, quyền chỉ ghi thêm trên projection, manifest và inbox, cập nhật trường xử lý cho quarantine/integrity, và DELETE idempotency giới hạn bằng RLS theo C-13.
+
+Truy vấn final snapshot theo SDD §§12.6, 17.7 và Plan §6 giữ `term_id`, bộ lọc ACTIVE, cursor và thứ tự `registration_id`. Test truy vấn trên dữ liệu ACTIVE và CANCELLED xác nhận kết quả. Truy vấn projection vẫn lọc theo `term_id` và dùng PK `section_id` để đối chiếu manifest. Index một cột hỗ trợ lọc theo term, thứ tự trả về do `ORDER BY` của truy vấn quyết định.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=EnrollmentMigrationIT clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | Red tại fixture vì thiếu Enrollment V1 runtime. |
+| `mvnw.cmd -B -ntp -pl services/enrollment package` | 0 | Đóng gói migration Enrollment. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=EnrollmentMigrationIT,DatabaseIsolationIT,ReferenceIdempotencyIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 16/16 PASS, gồm 8 ca migration Enrollment, 4 isolation, 2 reference idempotency, 2 smoke. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 117/117 PASS, 0 failure, 0 error, 0 skip. |
+| Đối chiếu Plan Appendix A/reference/V1 runtime và `git diff --check` | 0 | Appendix A trùng SQL reference sau chuẩn hóa xuống dòng. Runtime V1 trùng từng byte với reference. |
+
+Xác minh Flyway migrate/validate/re-run, 14 bảng nghiệp vụ, định nghĩa index, giới hạn sức chứa và tín chỉ, hai unique index ACTIVE, FK pair deferred, ràng buộc idempotency tại commit với từng trường thiếu và kiểm tra body/headers. Xác minh projection đến trước manifest, quyền DDL bị từ chối, DB isolation (AT-102) và chỉ xóa được idempotency đã hết hạn. Windows, Microsoft OpenJDK 21.0.9, Maven Wrapper 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4. Không còn blocker T-025.
+
+## T-025 — BLOCKED · 2026-12-02
+
+Checkpoint khớp HEAD `561675f`, working tree sạch tại thời điểm bắt đầu, T-024 đã PASS và hai bản Constitution khớp từng byte.
+
+SDD §10.6, mục **Additional indexes**, liệt kê `registrations(term_id, registration_id)` và `catalog_projection(term_id)`. Plan §3 yêu cầu sao chép V1 từ reference. Plan Appendix A và Enrollment reference V1 lại khai báo index `registrations(term_id, registration_id) WHERE status='ACTIVE'` và index ghép `catalog_projection(term_id, section_id)`. Index partial không chứa hàng CANCELLED. Index ghép có `term_id` làm cột đầu và hỗ trợ lọc theo term, nhưng định nghĩa vật lý khác index một cột. Các quyết định hiện hành chưa chốt hai khác biệt này. [SDD §10.6](../sdd/SDD-v2.0.md#106-enrollment_db) · [Plan §3 và Appendix A](../../specs/s0-s1/plan.md#3-infrastructure) · [Enrollment reference V1](../../reference-migrations/enrollment/V1__initial_schema.sql#L28) · [ADR corrections](../adr/sdd-v2.0-corrections.md)
+
+Cần chủ dự án xác nhận hai định nghĩa index cho V1. Có thể chuẩn hóa theo SDD hoặc phê duyệt cặp index hiện tại trong Plan và reference. Final snapshot chỉ đọc ACTIVE theo SDD §12.6 và Plan §6, nên index partial phục vụ truy vấn đó. Quyết định cần được ghi vào ADR và đồng bộ tài liệu trước triển khai.
+
+`git status --short`, `git rev-parse --short HEAD`, đối chiếu bằng `rg` và `git diff --check` trả exit 0. Diff chỉ thêm mục evidence. Chưa tạo migration, grants hoặc chạy `EnrollmentMigrationIT` và root regression cho T-025. Toàn bộ AC T-025 còn mở. Root gate gần nhất là T-024 với 109/109 PASS.
+
 ## T-024 — PASS · 2026-12-02
 
 Catalog thêm `PreparationWorkerConfiguration.java`, `PreparationWorker.java`, `BillingFeePolicyClient.java` và `TermPreparedEvent.java`. Cập nhật `CatalogApplication.java`, `CatalogRepository.java`, `CatalogDraftCommands.java`, `CatalogRecords.java` và `PreparationManifest.java`. Kiểm thử trong `PrepareWorkerIT.java` chạy Catalog và Billing thật, với hai DB riêng trên PostgreSQL.

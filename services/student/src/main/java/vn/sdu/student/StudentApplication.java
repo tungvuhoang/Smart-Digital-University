@@ -9,6 +9,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import vn.sdu.student.adapters.persistence.StudentDataSource;
 import vn.sdu.student.adapters.persistence.StudentRepository;
 import vn.sdu.student.adapters.seed.StudentSeedCommand;
@@ -29,8 +30,13 @@ public class StudentApplication {
     }
 
     @Bean
-    StudentRepository studentRepository(@Value("${SDU_STUDENT_JDBC_URL}") String url,
-                                        @Value("${SDU_STUDENT_DB_PASSWORD_FILE}") Path passwordFile) throws IOException {
-        return new StudentRepository(new JdbcTemplate(StudentDataSource.runtime(url, passwordFile)));
+    DriverManagerDataSource studentDataSource(@Value("${SDU_STUDENT_JDBC_URL}") String url,
+            @Value("${SDU_STUDENT_DB_PASSWORD_FILE}") Path passwordFile) throws IOException {
+        return StudentDataSource.runtime(url, passwordFile);
+    }
+
+    @Bean
+    StudentRepository studentRepository(DriverManagerDataSource dataSource) {
+        return new StudentRepository(new JdbcTemplate(dataSource));
     }
 }

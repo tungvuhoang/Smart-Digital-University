@@ -25,7 +25,7 @@ CREATE TABLE catalog_projection (
  snapshot_hash char(64) NOT NULL CHECK(snapshot_hash ~ '^[0-9a-f]{64}$'), published_at timestamptz NOT NULL,
  UNIQUE(section_id,term_id,course_id,credits), UNIQUE(section_id,capacity)
 );
-CREATE INDEX ix_catalog_projection_term ON catalog_projection(term_id,section_id);
+CREATE INDEX ix_catalog_projection_term ON catalog_projection(term_id);
 CREATE TABLE catalog_schedule_projection (
  section_id uuid NOT NULL REFERENCES catalog_projection(section_id), slot_index integer NOT NULL CHECK(slot_index>=0),
  day_of_week integer NOT NULL CHECK(day_of_week BETWEEN 1 AND 7), start_time time NOT NULL, end_time time NOT NULL,
@@ -64,7 +64,7 @@ CREATE UNIQUE INDEX uq_reg_active_section ON registrations(student_id,section_id
 CREATE UNIQUE INDEX uq_reg_active_course_term ON registrations(student_id,term_id,course_id) WHERE status='ACTIVE';
 CREATE INDEX ix_reg_student_term ON registrations(student_id,term_id,status);
 CREATE INDEX ix_reg_section ON registrations(section_id,status);
-CREATE INDEX ix_reg_term_cursor ON registrations(term_id,registration_id) WHERE status='ACTIVE';
+CREATE INDEX ix_reg_term_cursor ON registrations(term_id,registration_id);
 CREATE TABLE integrity_blocks (
  block_id uuid PRIMARY KEY, term_id uuid NOT NULL, scope varchar(20) NOT NULL CHECK(scope IN ('TERM','SECTION','STUDENT_TERM')),
  resource_id uuid NOT NULL, reason varchar(100) NOT NULL, evidence jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT clock_timestamp(), resolved_at timestamptz,

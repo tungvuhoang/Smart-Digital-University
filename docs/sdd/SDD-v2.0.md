@@ -4970,7 +4970,7 @@ Consumers MUST NOT silently accept unsupported event versions.
 For a full-state aggregate event:
 
 - Incoming version greater than stored version: apply.
-- Incoming version lower than stored version: ignore as stale.
+- Incoming version lower than the applied head: ignore as stale, after checking any retained fingerprint for that version under §20.3.
 - Equal version and identical normalized state: idempotent no-op.
 - Equal version and conflicting normalized state: quarantine.
 
@@ -5173,13 +5173,15 @@ Consumer workflow:
 2. Validate envelope and payload.
 3. Validate event identity.
 4. Begin database transaction.
-5. Insert or verify inbox record.
-6. Lock relevant aggregate projection.
-7. Apply version checks.
-8. Apply local business effect.
-9. Insert local outbox or durable task when required.
+5. Acquire the PostgreSQL transaction advisory lock for the consumer and eventId. Verify any existing inbox entry before locking the aggregate. An identical envelope is a duplicate. A conflicting envelope is quarantined and the original entry is retained.
+6. Acquire the aggregate locks in the existing order, including the term advisory lock and term row where required. Use an aggregate-scope transaction advisory lock to cover an absent projection. All instances use the same lock keys.
+7. Compare the version and SHA-256 of the complete canonical data. The highest applied version is the ordering head. Compare a previously observed version with its retained data hash, including when that version is now stale. Quarantine differing data for a known version.
+8. Insert the final inbox outcome. An older version without a hash conflict records IGNORED_STALE. An identical version at the head records IGNORED_EQUAL. Only APPLIED performs the local business effect.
+9. Apply the local effect and insert any required local outbox event or durable task in that same transaction.
 10. Commit.
 11. ACK.
+
+Catalog and Enrollment retain ordering scope, version and canonical data hash with each new append-only inbox record. The envelope hash covers the complete canonical event. The data hash covers the complete data value. Canonical JSON sorts object keys and preserves array order, nulls and all fields. Runtime can insert and read inbox records.
 
 If transaction fails:
 

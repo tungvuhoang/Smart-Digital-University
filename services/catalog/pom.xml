@@ -46,8 +46,42 @@
             <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>rabbitmq</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.github.erdtman</groupId>
+            <artifactId>java-json-canonicalization</artifactId>
+            <version>1.1</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}/infra/rabbitmq</directory>
+                <targetPath>rabbitmq</targetPath>
+                <includes><include>definitions.json</include></includes>
+            </resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}/contracts/json-schema</directory>
+                <targetPath>event-schemas</targetPath>
+                <includes>
+                    <include>term-registration-ready-v1.json</include>
+                    <include>term-registration-opened-v1.json</include>
+                    <include>term-registration-closed-v1.json</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -86,6 +120,7 @@
                     <systemPropertyVariables>
                         <sdu.repository.root>${maven.multiModuleProjectDirectory}</sdu.repository.root>
                         <sdu.postgres.image>${POSTGRES_IMAGE}</sdu.postgres.image>
+                        <sdu.rabbitmq.image>${RABBITMQ_IMAGE}</sdu.rabbitmq.image>
                     </systemPropertyVariables>
                 </configuration>
                 <executions>

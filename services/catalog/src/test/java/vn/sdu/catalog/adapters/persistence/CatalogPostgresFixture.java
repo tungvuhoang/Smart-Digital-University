@@ -48,7 +48,7 @@ abstract class CatalogPostgresFixture {
                         Files.readString(secrets.resolve("catalog_migration")))
                 .locations("classpath:db/migration").failOnMissingLocations(true)
                 .validateMigrationNaming(true).load();
-        assertEquals(1, flyway.migrate().migrationsExecuted);
+        assertEquals(2, flyway.migrate().migrationsExecuted);
         runtime = new JdbcTemplate(new DriverManagerDataSource(url, "catalog_runtime",
                 Files.readString(secrets.resolve("catalog_runtime"))));
     }
