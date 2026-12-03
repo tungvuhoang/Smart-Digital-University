@@ -139,7 +139,7 @@ public final class RegistrationCommand {
         return failure.reject();
     }
 
-    private static Failure mapDatabaseFailure(RuntimeException failure) {
+    static Failure mapDatabaseFailure(RuntimeException failure) {
         if (!(NestedExceptionUtils.getMostSpecificCause(failure) instanceof SQLException sql) || sql.getSQLState() == null) {
             return DEPENDENCY_UNAVAILABLE;
         }
@@ -155,7 +155,7 @@ public final class RegistrationCommand {
         };
     }
 
-    private static void logFailure(UUID correlation, RuntimeException failure) {
+    static void logFailure(UUID correlation, RuntimeException failure) {
         var cause = NestedExceptionUtils.getMostSpecificCause(failure);
         String state = cause instanceof SQLException sql ? sql.getSQLState() : null;
         LOG.warn("Registration persistence failure correlationId={} failureType={} sqlState={}",

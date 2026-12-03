@@ -58,8 +58,10 @@ class EnrollmentSecurity {
                 .exceptionHandling(errors -> errors.authenticationEntryPoint((exchange, failure) -> unauthorized(exchange))
                         .accessDeniedHandler((exchange, failure) -> EnrollmentHttp.writeError(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(routes -> routes
-                        .pathMatchers(HttpMethod.POST, "/internal/v1/terms/*/open").hasAuthority(MANAGE_TERM)
+                        .pathMatchers(HttpMethod.POST, "/internal/v1/terms/*/open", "/internal/v1/terms/*/close")
+                        .hasAuthority(MANAGE_TERM)
                         .pathMatchers(HttpMethod.POST, "/api/v1/registrations").hasRole("STUDENT")
+                        .pathMatchers(HttpMethod.DELETE, "/api/v1/registrations/*").hasRole("STUDENT")
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint((exchange, failure) -> unauthorized(exchange))

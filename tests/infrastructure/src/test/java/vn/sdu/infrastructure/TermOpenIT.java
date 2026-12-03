@@ -29,6 +29,7 @@ import org.erdtman.jcs.JsonCanonicalizer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -109,7 +110,7 @@ class TermOpenIT {
         issuer = foundation.issuer();
         enrollmentOrigin = availableOrigin();
         catalogOrigin = availableOrigin();
-        enrollment = launch("enrollment", enrollmentOrigin, Map.of());
+        enrollment = launch("enrollment", enrollmentOrigin, Map.of("SDU_ENROLLMENT_CLOSE_SCHEDULER_ENABLED", "false"));
         catalog = launch("catalog", catalogOrigin, Map.of(
                 "SDU_CATALOG_ENROLLMENT_BASE_URL", enrollmentOrigin.toString(),
                 "SDU_CATALOG_CLIENT_SECRET_FILE", directory.resolve("foundation/migration/SDU_CATALOG_CLIENT_SECRET").toString(),
@@ -331,6 +332,149 @@ class TermOpenIT {
         assertAudit("enrollment", term.id(), trace, claim(caller, "sub"), "SUCCESS", null);
     }
 
+    @Nested
+    class TermCloseEndpointIT {
+        @Test
+        void catalogCloseUsesVerifiedActorsAndCorrelation() throws Exception {
+            var now = clock();
+            var early = seed(now.minusSeconds(3600), now.plusSeconds(60), true);
+            var earlyTrace = UUID.randomUUID();
+            assertError(lifecycle(catalogOrigin, early.id(), admin, earlyTrace, "close"), 409, "CLOSING_NOT_ALLOWED_YET");
+            assertLifecycleAudit("catalog", early.id(), earlyTrace, issuer, claim(admin, "sub"), "TERM_CLOSE",
+                    "REJECTED", "CLOSING_NOT_ALLOWED_YET");
+            assertLifecycleAudit("enrollment", early.id(), earlyTrace, issuer, claim(caller, "sub"), "TERM_CLOSE",
+                    "REJECTED", "CLOSING_NOT_ALLOWED_YET");
+            assertEquals(0, closedEvents(early.id()));
+
+            var due = seed(now.minusSeconds(3600), now.minusSeconds(60), true);
+            var trace = UUID.randomUUID();
+            assertEquals(403, lifecycle(catalogOrigin, due.id(), foundation.financeAdminToken(), trace, "close").statusCode());
+            assertEquals(403, lifecycle(enrollmentOrigin, due.id(), admin, trace, "close").statusCode());
+            var readToken = foundation.serviceToken("catalog", "enrollment.term.read");
+            assertEquals(403, lifecycle(enrollmentOrigin, due.id(), readToken, trace, "close").statusCode());
+            var result = lifecycle(catalogOrigin, due.id(), admin, trace, "close");
+            assertEquals(200, result.statusCode(), result.body());
+            assertEquals(trace.toString(), result.headers().firstValue("X-Correlation-Id").orElseThrow());
+            var state = JSON.readTree(result.body());
+            assertEquals("CLOSED", state.required("status").asString());
+            assertEquals(due.id().toString(), state.required("termId").asString());
+            var closureId = UUID.fromString(state.required("closureId").asString());
+            assertEquals(closureId, scalar("enrollment", "SELECT closure_id FROM enrollment_terms WHERE term_id=?", due.id()));
+            assertEquals(3, state.required("version").asLong());
+            assertEquals(0, state.required("registrationCount").asInt());
+            assertEquals(hash("[]"), state.required("snapshotHash").asString());
+            assertEquals(state, JSON.readTree(lifecycle(catalogOrigin, due.id(), admin, UUID.randomUUID(), "close").body()));
+            assertEquals(1, closedEvents(due.id()));
+            assertNotEquals(claim(admin, "sub"), claim(caller, "sub"));
+            assertLifecycleAudit("catalog", due.id(), trace, issuer, claim(admin, "sub"), "TERM_CLOSE", "SUCCESS", null);
+            assertLifecycleAudit("enrollment", due.id(), trace, issuer, claim(caller, "sub"), "TERM_CLOSE", "SUCCESS", null);
+
+            var payload = JSON.readTree((String) scalar("enrollment", """
+                    SELECT payload::text FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'
+                    """, due.id()));
+            assertEquals(trace.toString(), payload.required("correlationId").asString());
+            assertEquals(closureId.toString(), payload.required("data").required("closureId").asString());
+            publish(payload, "university.enrollment.term-closed.v1");
+            awaitCatalog(due.id(), "CLOSED");
+            assertEquals(closureId, scalar("catalog", "SELECT closure_id FROM terms WHERE term_id=?", due.id()));
+        }
+
+        @Test
+        void auditRollback() throws Exception {
+            var now = clock();
+            var due = seed(now.minusSeconds(3600), now.minusSeconds(60), true);
+            var trace = UUID.randomUUID();
+            try (var owner = connection("enrollment", "migration"); var sql = owner.createStatement()) {
+                sql.execute("""
+                        CREATE SEQUENCE close_audit_observed;
+                        GRANT USAGE ON SEQUENCE close_audit_observed TO enrollment_runtime;
+                        CREATE FUNCTION fail_close_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.correlation_id='%s'::uuid AND NEW.action='TERM_CLOSE' AND NEW.outcome='SUCCESS' THEN
+                                IF EXISTS (SELECT FROM enrollment_terms WHERE term_id=NEW.resource_id AND lifecycle_status='CLOSED'
+                                    AND lifecycle_version=3 AND closure_id IS NOT NULL AND final_registration_count=0
+                                    AND final_snapshot_hash IS NOT NULL)
+                                    AND EXISTS (SELECT FROM outbox_events WHERE aggregate_id=NEW.resource_id
+                                        AND event_type='TermRegistrationClosed.v1') THEN
+                                    PERFORM nextval('close_audit_observed');
+                                END IF;
+                                RAISE EXCEPTION 'injected close audit failure' USING ERRCODE='23514';
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        CREATE TRIGGER fail_close_audit BEFORE INSERT ON audit_records
+                            FOR EACH ROW EXECUTE FUNCTION fail_close_audit();
+                        """.formatted(trace));
+                try {
+                    assertError(lifecycle(catalogOrigin, due.id(), admin, trace, "close"), 503, "DEPENDENCY_UNAVAILABLE");
+                    try (var observed = sql.executeQuery("SELECT is_called FROM close_audit_observed")) {
+                        assertTrue(observed.next() && observed.getBoolean(1));
+                    }
+                    assertEquals("READY", status("enrollment", due.id()));
+                    assertEquals(2L, scalar("enrollment", "SELECT lifecycle_version FROM enrollment_terms WHERE term_id=?", due.id()));
+                    assertNull(scalar("enrollment", "SELECT closure_id FROM enrollment_terms WHERE term_id=?", due.id()));
+                    assertEquals(0, closedEvents(due.id()));
+                    assertEquals(0L, scalar("enrollment", "SELECT count(*) FROM audit_records WHERE correlation_id=?", trace));
+                    assertLifecycleAudit("catalog", due.id(), trace, issuer, claim(admin, "sub"), "TERM_CLOSE",
+                            "FAILED", "DEPENDENCY_UNAVAILABLE");
+                } finally {
+                    sql.execute("""
+                            DROP TRIGGER fail_close_audit ON audit_records;
+                            DROP FUNCTION fail_close_audit();
+                            DROP SEQUENCE close_audit_observed;
+                            """);
+                }
+            }
+            assertEquals(200, lifecycle(catalogOrigin, due.id(), admin, UUID.randomUUID(), "close").statusCode());
+            assertEquals(1, closedEvents(due.id()));
+        }
+
+        @Test
+        void schedulerRecovery() throws Exception {
+            URI origin = availableOrigin();
+            var scheduler = Map.of("SDU_ENROLLMENT_CLOSE_SCHEDULER_ENABLED", "true",
+                    "SDU_ENROLLMENT_SCHEDULER_ISSUER", "urn:sdu:enrollment:test",
+                    "SDU_ENROLLMENT_SCHEDULER_SUBJECT", "term-close-test-scheduler");
+            var beforeRestart = launch("enrollment", origin, scheduler);
+            Term term;
+            try {
+                awaitHttp(beforeRestart, origin, "enrollment");
+                var now = clock();
+                term = seed(now.minusSeconds(3600), now.plusSeconds(4), true);
+                assertEquals("READY", status("enrollment", term.id()));
+            } finally {
+                stop(beforeRestart);
+                assertTrue(beforeRestart.waitFor(5, TimeUnit.SECONDS));
+            }
+            while (clock().isBefore(term.close())) Thread.sleep(20);
+            assertEquals("READY", status("enrollment", term.id()));
+            assertEquals(0, closedEvents(term.id()));
+            var afterRestart = launch("enrollment", origin, scheduler);
+            try {
+                awaitHttp(afterRestart, origin, "enrollment");
+                long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+                while (!"CLOSED".equals(status("enrollment", term.id()))) {
+                    assertTrue(System.nanoTime() < until, "Scheduler did not recover READY term after restart");
+                    Thread.sleep(25);
+                }
+                var trace = (UUID) scalar("enrollment", """
+                        SELECT correlation_id FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'
+                        """, term.id());
+                assertLifecycleAudit("enrollment", term.id(), trace, "urn:sdu:enrollment:test", "term-close-test-scheduler",
+                        "TERM_CLOSE", "SUCCESS", null);
+                assertEquals(1, closedEvents(term.id()));
+            } finally {
+                stop(afterRestart);
+            }
+        }
+    }
+
+    private static long closedEvents(UUID term) throws Exception {
+        return (Long) scalar("enrollment", """
+                SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'
+                """, term);
+    }
+
     private static Term seed(Instant open, Instant close, boolean ready) throws Exception {
         UUID term = UUID.randomUUID(), section = UUID.randomUUID(), course = UUID.randomUUID(), fee = UUID.randomUUID();
         Instant due = close.plusSeconds(3600);
@@ -391,8 +535,12 @@ class TermOpenIT {
     }
 
     private static HttpResponse<String> open(URI origin, UUID term, String token, UUID trace) throws Exception {
+        return lifecycle(origin, term, token, trace, "open");
+    }
+
+    private static HttpResponse<String> lifecycle(URI origin, UUID term, String token, UUID trace, String action) throws Exception {
         String prefix = origin.equals(catalogOrigin) ? "/api/v1/admin" : "/internal/v1";
-        var request = HttpRequest.newBuilder(origin.resolve(prefix + "/terms/" + term + "/open"))
+        var request = HttpRequest.newBuilder(origin.resolve(prefix + "/terms/" + term + "/" + action))
                 .timeout(Duration.ofSeconds(9)).header("Content-Type", "application/json")
                 .header("X-Correlation-Id", trace.toString()).header("X-Actor-Issuer", "urn:spoofed")
                 .header("X-Actor-Subject", "spoofed").POST(HttpRequest.BodyPublishers.ofString("{}"));
@@ -407,15 +555,21 @@ class TermOpenIT {
 
     private static void assertAudit(String service, UUID term, UUID trace, String subject, String outcome, String reason)
             throws Exception {
+        assertLifecycleAudit(service, term, trace, issuer, subject, "TERM_OPEN", outcome, reason);
+    }
+
+    private static void assertLifecycleAudit(String service, UUID term, UUID trace, String actorIssuer, String subject,
+                                             String action, String outcome, String reason) throws Exception {
         try (var db = connection(service, "runtime"); var sql = db.prepareStatement("""
                 SELECT actor_issuer,actor_subject,outcome,reason FROM audit_records
-                WHERE resource_id=? AND correlation_id=? AND action='TERM_OPEN'
+                WHERE resource_id=? AND correlation_id=? AND action=?
                 """)) {
             sql.setObject(1, term);
             sql.setObject(2, trace);
+            sql.setString(3, action);
             try (var row = sql.executeQuery()) {
                 assertTrue(row.next(), "Missing audit for " + service);
-                assertEquals(issuer, row.getString(1));
+                assertEquals(actorIssuer, row.getString(1));
                 assertEquals(subject, row.getString(2));
                 assertEquals(outcome, row.getString(3));
                 assertEquals(reason, row.getString(4));

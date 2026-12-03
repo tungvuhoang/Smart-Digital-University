@@ -1,13 +1,25 @@
 package vn.sdu.enrollment.adapters.persistence;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.stereotype.Repository;
+import tools.jackson.core.json.JsonWriteFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 public class TermOpenRepository {
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .disable(JsonWriteFeature.ESCAPE_NON_ASCII, JsonWriteFeature.ESCAPE_FORWARD_SLASHES,
+                    JsonWriteFeature.WRITE_HEX_UPPER_CASE).build();
     private final JdbcOperations jdbc;
 
     public TermOpenRepository(JdbcOperations jdbc) {
@@ -22,11 +34,13 @@ public class TermOpenRepository {
     public Optional<Term> lock(UUID id) {
         return jdbc.query("""
                 SELECT lifecycle_status,lifecycle_version,registration_open_at,registration_close_at,payment_due_at,
-                    fee_policy_id,unit_price_vnd,ready_at
+                    fee_policy_id,unit_price_vnd,ready_at,opened_at,closure_id,final_registration_count,final_snapshot_hash,closed_at
                 FROM enrollment_terms WHERE term_id=? FOR UPDATE
                 """, (row, index) -> new Term(id, row.getString(1), row.getLong(2), row.getObject(3, OffsetDateTime.class),
                 row.getObject(4, OffsetDateTime.class), row.getObject(5, OffsetDateTime.class), row.getObject(6, UUID.class),
-                row.getLong(7), row.getObject(8, OffsetDateTime.class)), id).stream().findFirst();
+                row.getLong(7), row.getObject(8, OffsetDateTime.class), row.getObject(9, OffsetDateTime.class),
+                row.getObject(10, UUID.class), row.getObject(11, Integer.class), row.getString(12),
+                row.getObject(13, OffsetDateTime.class)), id).stream().findFirst();
     }
 
     public Preconditions preconditions(UUID id) {
@@ -49,14 +63,84 @@ public class TermOpenRepository {
     }
 
     public void audit(UUID term, String issuer, String subject, UUID correlation, String outcome, String reason) {
-        jdbc.update("""
+        audit(term, issuer, subject, correlation, "TERM_OPEN", outcome, reason);
+    }
+
+    public void audit(UUID term, String issuer, String subject, UUID correlation, String action, String outcome, String reason) {
+        int inserted = jdbc.update("""
                 INSERT INTO audit_records (audit_id,actor_issuer,actor_subject,action,resource_id,correlation_id,outcome,reason)
-                VALUES (?,?,?,'TERM_OPEN',?,?,?,?)
-                """, UUID.randomUUID(), issuer, subject, term, correlation, outcome, reason);
+                VALUES (?,?,?,?,?,?,?,?)
+                """, UUID.randomUUID(), issuer, subject, action, term, correlation, outcome, reason);
+        if (inserted != 1) throw new IllegalStateException("Lifecycle audit was not persisted");
+    }
+
+    public boolean blocked(UUID term) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT (%s) FROM enrollment_terms t WHERE t.term_id=?
+                """.formatted(ReadinessConditions.BLOCKED), Boolean.class, term));
+    }
+
+    public List<UUID> dueForClosing() {
+        return jdbc.queryForList("""
+                SELECT term_id FROM enrollment_terms t WHERE lifecycle_status IN ('READY','OPEN')
+                    AND registration_close_at<=clock_timestamp() AND NOT (%s)
+                ORDER BY registration_close_at,term_id
+                """.formatted(ReadinessConditions.BLOCKED), UUID.class);
+    }
+
+    public Snapshot finalSnapshot(UUID term) {
+        return jdbc.query(connection -> {
+            var query = connection.prepareStatement("""
+                    SELECT registration_id,student_id,term_id,section_id,course_id,course_code,credits
+                    FROM registrations WHERE term_id=? AND status='ACTIVE' ORDER BY registration_id
+                    """);
+            query.setObject(1, term);
+            query.setFetchSize(256);
+            return query;
+        }, TermOpenRepository::digestSnapshot);
+    }
+
+    private static Snapshot digestSnapshot(ResultSet rows) throws SQLException {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            int count = 0;
+            digest.update((byte) '[');
+            while (rows.next()) {
+                if (count != 0) digest.update((byte) ',');
+                // The snapshot has fixed keys in RFC 8785 order and credits is its only numeric field.
+                var row = JSON.createObjectNode()
+                        .put("courseCode", rows.getString(6))
+                        .put("courseId", rows.getObject(5, UUID.class).toString())
+                        .put("credits", rows.getInt(7))
+                        .put("registrationId", rows.getObject(1, UUID.class).toString())
+                        .put("sectionId", rows.getObject(4, UUID.class).toString())
+                        .put("studentId", rows.getObject(2, UUID.class).toString())
+                        .put("termId", rows.getObject(3, UUID.class).toString());
+                digest.update(JSON.writeValueAsString(row).getBytes(StandardCharsets.UTF_8));
+                count = Math.incrementExact(count);
+            }
+            digest.update((byte) ']');
+            return new Snapshot(count, HexFormat.of().formatHex(digest.digest()));
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("Final registration snapshot could not be hashed", failure);
+        }
+    }
+
+    public void close(UUID term, long version, UUID closure, Snapshot snapshot, OffsetDateTime at) {
+        int updated = jdbc.update("""
+                UPDATE enrollment_terms SET lifecycle_status='CLOSED',lifecycle_version=?,closure_id=?,
+                    final_registration_count=?,final_snapshot_hash=?,closed_at=?,updated_at=?
+                WHERE term_id=? AND lifecycle_status IN ('READY','OPEN')
+                """, version, closure, snapshot.registrationCount(), snapshot.hash(), at, at, term);
+        if (updated != 1) throw new IllegalStateException("Locked enrollment term could not be closed");
     }
 
     public record Term(UUID id, String status, long version, OffsetDateTime openAt, OffsetDateTime closeAt,
-                       OffsetDateTime dueAt, UUID feePolicyId, long unitPrice, OffsetDateTime readyAt) {}
+                       OffsetDateTime dueAt, UUID feePolicyId, long unitPrice, OffsetDateTime readyAt,
+                       OffsetDateTime openedAt, UUID closureId, Integer registrationCount, String snapshotHash,
+                       OffsetDateTime closedAt) {}
 
     public record Preconditions(boolean blocked, boolean complete) {}
+
+    public record Snapshot(int registrationCount, String hash) {}
 }

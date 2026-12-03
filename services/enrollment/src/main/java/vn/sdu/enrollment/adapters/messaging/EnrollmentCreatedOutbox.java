@@ -5,6 +5,9 @@ import java.util.UUID;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+import vn.sdu.enrollment.adapters.persistence.RegistrationRepository.CancellableRegistration;
+import vn.sdu.enrollment.adapters.persistence.RegistrationRepository.CancellationTarget;
 import vn.sdu.enrollment.adapters.persistence.RegistrationRepository.Section;
 
 @Component
@@ -17,37 +20,57 @@ public final class EnrollmentCreatedOutbox {
     }
 
     public void append(UUID registration, UUID student, Section section, long pairVersion, OffsetDateTime at, UUID correlation) {
+        var data = registrationData(registration, student, section.term(), section.id(), section.course(),
+                section.courseCode(), section.credits(), pairVersion, at);
+        data.put("status", "ACTIVE");
+        data.putNull("cancelledAt");
+        append(registration, "EnrollmentCreated.v1", 1, "university.enrollment.created.v1", at, correlation, data);
+    }
+
+    public void appendCancelled(UUID registration, UUID student, CancellationTarget target, CancellableRegistration row,
+                                long pairVersion, OffsetDateTime at, UUID correlation) {
+        var data = registrationData(registration, student, target.term(), target.section(), row.course(),
+                row.courseCode(), row.credits(), pairVersion, row.registeredAt());
+        data.put("status", "CANCELLED");
+        data.put("cancelledAt", at.toInstant().toString());
+        append(registration, "EnrollmentCancelled.v1", 2, "university.enrollment.cancelled.v1", at, correlation, data);
+    }
+
+    private static ObjectNode registrationData(UUID registration, UUID student, UUID term, UUID section, UUID course,
+                                               String courseCode, int credits, long pairVersion, OffsetDateTime registeredAt) {
+        return JSON.createObjectNode()
+                .put("registrationId", registration.toString())
+                .put("studentId", student.toString())
+                .put("termId", term.toString())
+                .put("sectionId", section.toString())
+                .put("courseId", course.toString())
+                .put("courseCode", courseCode)
+                .put("credits", credits)
+                .put("enrollmentPairVersion", pairVersion)
+                .put("registeredAt", registeredAt.toInstant().toString());
+    }
+
+    private void append(UUID registration, String type, int version, String route, OffsetDateTime at,
+                        UUID correlation, ObjectNode data) {
         UUID eventId = UUID.randomUUID();
-        String occurredAt = at.toInstant().toString();
         var event = JSON.createObjectNode();
         event.put("eventId", eventId.toString());
-        event.put("eventType", "EnrollmentCreated.v1");
-        event.put("occurredAt", occurredAt);
+        event.put("eventType", type);
+        event.put("occurredAt", at.toInstant().toString());
         event.put("correlationId", correlation.toString());
         event.putNull("causationId");
         event.put("aggregateType", "Registration");
         event.put("aggregateId", registration.toString());
-        event.put("aggregateVersion", 1);
+        event.put("aggregateVersion", version);
         event.put("producer", "enrollment-service");
-        var data = event.putObject("data");
-        data.put("registrationId", registration.toString());
-        data.put("studentId", student.toString());
-        data.put("termId", section.term().toString());
-        data.put("sectionId", section.id().toString());
-        data.put("courseId", section.course().toString());
-        data.put("courseCode", section.courseCode());
-        data.put("credits", section.credits());
-        data.put("status", "ACTIVE");
-        data.put("enrollmentPairVersion", pairVersion);
-        data.put("registeredAt", occurredAt);
-        data.putNull("cancelledAt");
+        event.set("data", data);
         int written = jdbc.update("""
                 INSERT INTO outbox_events(event_id,event_type,aggregate_type,aggregate_id,aggregate_version,routing_key,
                     correlation_id,payload,payload_hash,occurred_at,status,next_attempt_at)
-                VALUES (?,'EnrollmentCreated.v1','Registration',?,1,'university.enrollment.created.v1',
+                VALUES (?,?,'Registration',?,?,?,
                     ?,CAST(? AS jsonb),?,?,'PENDING',?)
-                """, eventId, registration, correlation, JSON.writeValueAsString(event),
+                """, eventId, type, registration, version, route, correlation, JSON.writeValueAsString(event),
                 InboxEventValidator.canonicalHash(event), at, at);
-        if (written != 1) throw new IllegalStateException("EnrollmentCreated was not persisted");
+        if (written != 1) throw new IllegalStateException("Registration event was not persisted");
     }
 }

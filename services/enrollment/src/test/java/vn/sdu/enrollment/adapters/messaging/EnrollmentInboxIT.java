@@ -33,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -46,6 +47,9 @@ import vn.sdu.enrollment.application.RegistrationDecision;
 import vn.sdu.enrollment.application.RegistrationDeadline;
 import vn.sdu.enrollment.application.RegistrationIdempotency;
 import vn.sdu.enrollment.application.RegistrationCommand;
+import vn.sdu.enrollment.application.RegistrationCancellation;
+import vn.sdu.enrollment.application.TermCloseService;
+import vn.sdu.enrollment.application.TermOpenService;
 import vn.sdu.enrollment.adapters.persistence.RegistrationIdempotencyRepository;
 import vn.sdu.enrollment.adapters.persistence.RegistrationRepository;
 import vn.sdu.enrollment.application.RegistrationValidation;
@@ -798,12 +802,19 @@ class EnrollmentInboxIT {
         }
 
         private RegistrationIdempotency.Execution register(Attempt request) {
-            return command().register(request.idempotency(), request.section().id(), request.correlation(),
+            return register(request, new JdbcTransactionManager(dataSource));
+        }
+
+        private RegistrationIdempotency.Execution register(Attempt request, JdbcTransactionManager manager) {
+            return command(manager).register(request.idempotency(), request.section().id(), request.correlation(),
                     RegistrationDeadline.start(), () -> new Evidence(request.student(), 1, databaseClock(), System.nanoTime()));
         }
 
         private RegistrationCommand command() {
-            var manager = new JdbcTransactionManager(dataSource);
+            return command(new JdbcTransactionManager(dataSource));
+        }
+
+        private RegistrationCommand command(JdbcTransactionManager manager) {
             return new RegistrationCommand(new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc), manager),
                     new RegistrationRepository(jdbc), new RegistrationDecision(new TermOpenRepository(jdbc)),
                     new EnrollmentCreatedOutbox(jdbc), manager, metrics);
@@ -824,6 +835,14 @@ class EnrollmentInboxIT {
         }
 
         private OpenTerm openTerm(List<Candidate> candidates) throws Exception {
+            return openTerm(candidates, Duration.ofHours(1));
+        }
+
+        private OpenTerm openTerm(List<Candidate> candidates, Duration remaining) throws Exception {
+            return prepareTerm(candidates, remaining, true);
+        }
+
+        private OpenTerm prepareTerm(List<Candidate> candidates, Duration remaining, boolean open) throws Exception {
             var term = UUID.randomUUID();
             var now = new TermOpenRepository(jdbc).clock().withNano(0);
             var events = new java.util.ArrayList<ObjectNode>();
@@ -842,7 +861,7 @@ class EnrollmentInboxIT {
             var prepared = preparedEvent(term, events.toArray(ObjectNode[]::new));
             var data = (ObjectNode) prepared.required("data");
             data.put("registrationOpenAt", now.minusHours(1).toInstant().toString())
-                    .put("registrationCloseAt", now.plusHours(1).toInstant().toString())
+                    .put("registrationCloseAt", now.plus(remaining).toInstant().toString())
                     .put("paymentDueAt", now.plusDays(1).toInstant().toString());
             var manifest = JSON.createObjectNode();
             for (var key : List.of("termId", "manifestVersion", "registrationOpenAt", "registrationCloseAt",
@@ -852,10 +871,11 @@ class EnrollmentInboxIT {
             data.put("manifestHash", InboxEventValidator.canonicalHash(manifest));
             deliverReadiness(prepared);
             assertEquals("READY", termStatus(term), () -> outcome(prepared));
-            new vn.sdu.enrollment.application.TermOpenService(new TermOpenRepository(jdbc), new TermOpenedOutbox(jdbc),
-                    new JdbcTransactionManager(dataSource)).open(term,
-                    new vn.sdu.enrollment.application.TermOpenService.Actor("https://sdu.example/realms/sdu",
-                            "catalog-test", UUID.randomUUID()));
+            if (open) {
+                new TermOpenService(new TermOpenRepository(jdbc), new TermOpenedOutbox(jdbc),
+                        new JdbcTransactionManager(dataSource)).open(term,
+                        new TermOpenService.Actor("https://sdu.example/realms/sdu", "catalog-test", UUID.randomUUID()));
+            }
             return new OpenTerm(term, candidates);
         }
 
@@ -864,6 +884,588 @@ class EnrollmentInboxIT {
         private record OpenTerm(UUID id, List<Candidate> sections) {}
 
         private record Attempt(Candidate section, UUID student, UUID correlation, RegistrationIdempotency.Request idempotency) {}
+    }
+
+    @Nested
+    class CancellationIT {
+        private final RegistrationIT creation = new RegistrationIT();
+        private final UUID student = UUID.randomUUID();
+        private final UUID trace = UUID.randomUUID();
+        private final RegistrationCancellation.Actor actor = new RegistrationCancellation.Actor(
+                "https://sdu.example/realms/sdu", student.toString(), trace);
+
+        @Test
+        void successCore() throws Exception {
+            var term = openTerm();
+            var id = create(term);
+            cancel(id);
+            assertCancelled(term, id);
+            var body = JSON.readTree(jdbc.queryForObject("""
+                    SELECT payload::text FROM outbox_events WHERE aggregate_id=? AND event_type='EnrollmentCancelled.v1'
+                    """, String.class, id));
+            assertEquals("EnrollmentCancelled.v1", body.required("eventType").asString());
+            assertEquals("Registration", body.required("aggregateType").asString());
+            assertEquals("enrollment-service", body.required("producer").asString());
+            assertEquals(id.toString(), body.required("aggregateId").asString());
+            assertEquals(2, body.required("aggregateVersion").asInt());
+            assertEquals(trace.toString(), body.required("correlationId").asString());
+            assertTrue(body.required("causationId").isNull());
+            var data = body.required("data");
+            assertEquals(id.toString(), data.required("registrationId").asString());
+            assertEquals(student.toString(), data.required("studentId").asString());
+            assertEquals(term.id().toString(), data.required("termId").asString());
+            assertEquals(term.sections().getFirst().id().toString(), data.required("sectionId").asString());
+            assertEquals(term.sections().getFirst().course().toString(), data.required("courseId").asString());
+            assertEquals("DBI101", data.required("courseCode").asString());
+            assertEquals(3, data.required("credits").asInt());
+            assertEquals("CANCELLED", data.required("status").asString());
+            assertEquals(2, data.required("enrollmentPairVersion").asInt());
+            assertEquals(jdbc.queryForObject("SELECT registered_at FROM registrations WHERE registration_id=?",
+                    OffsetDateTime.class, id).toInstant(), Instant.parse(data.required("registeredAt").asString()));
+            assertEquals(jdbc.queryForObject("SELECT cancelled_at FROM registrations WHERE registration_id=?",
+                    OffsetDateTime.class, id).toInstant(), Instant.parse(data.required("cancelledAt").asString()));
+            assertEquals(body.required("occurredAt"), data.required("cancelledAt"));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='EnrollmentCancelled.v1'
+                        AND routing_key='university.enrollment.cancelled.v1' AND payload_hash=?
+                    """, id, InboxEventValidator.canonicalHash(body)));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND correlation_id=?
+                        AND actor_issuer=? AND actor_subject=? AND action='REGISTRATION_CANCEL' AND outcome='SUCCESS'
+                    """, id, trace, actor.issuer(), actor.subject()));
+        }
+
+        @Test
+        void doubleDelete() throws Exception {
+            var term = openTerm();
+            var id = create(term);
+            var secondTrace = UUID.randomUUID();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor();
+                 var blocker = dataSource.getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var lock = blocker.prepareStatement("""
+                        SELECT credits FROM student_term_state WHERE student_id=? AND term_id=? FOR UPDATE
+                        """)) {
+                    lock.setObject(1, student);
+                    lock.setObject(2, term.id());
+                    assertTrue(lock.executeQuery().next());
+                }
+                var first = executor.submit(() -> cancel(id));
+                var second = executor.submit(() -> command().cancel(id, new RegistrationCancellation.Actor(
+                        actor.issuer(), actor.subject(), secondTrace), () -> student));
+                awaitWaiters(2);
+                try (var probe = dataSource.getConnection(); var lock = probe.prepareStatement(
+                        "SELECT registration_id FROM registrations WHERE registration_id=? FOR UPDATE NOWAIT")) {
+                    lock.setObject(1, id);
+                    assertTrue(lock.executeQuery().next(), "Cancellation must wait for student state before registration");
+                }
+                blocker.rollback();
+                first.get(5, TimeUnit.SECONDS);
+                second.get(5, TimeUnit.SECONDS);
+            }
+            assertCancelled(term, id);
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND action='REGISTRATION_CANCEL' AND outcome='SUCCESS'
+                    """, id));
+        }
+
+        @Test
+        void createCancelRace() throws Exception {
+            var term = openTerm();
+            var id = create(term);
+            var start = new CountDownLatch(1);
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var cancellation = executor.submit(() -> { await(start); return cancel(id); });
+                var registration = executor.submit(() -> {
+                    await(start);
+                    try {
+                        return create(term);
+                    } catch (Rejected rejected) {
+                        assertEquals(Failure.ALREADY_ENROLLED, rejected.failure());
+                        return null;
+                    }
+                });
+                start.countDown();
+                cancellation.get(5, TimeUnit.SECONDS);
+                var replacement = registration.get(5, TimeUnit.SECONDS);
+                assertEquals(replacement == null ? 0 : 1,
+                        count("SELECT count(*) FROM registrations WHERE term_id=? AND status='ACTIVE'", term.id()));
+                assertCounters(term, replacement == null ? 0 : 1);
+                assertEquals("CANCELLED", state(id));
+                assertEquals(1, cancelEvents(id));
+            }
+        }
+
+        @Test
+        void wrongOwner404() throws Exception {
+            var term = openTerm();
+            var id = create(term);
+            try (var blocker = dataSource.getConnection(); var lock = blocker.prepareStatement(
+                    "SELECT term_id FROM enrollment_terms WHERE term_id=? FOR UPDATE")) {
+                blocker.setAutoCommit(false);
+                lock.setObject(1, term.id());
+                assertTrue(lock.executeQuery().next());
+                assertEquals(Failure.RESOURCE_NOT_FOUND,
+                        assertThrows(Rejected.class, () -> command().cancel(id, actor, UUID::randomUUID)).failure());
+                blocker.rollback();
+            }
+            assertEquals("ACTIVE", state(id));
+            assertCounters(term, 1);
+            assertEquals(0, cancelEvents(id));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND correlation_id=?
+                        AND action='REGISTRATION_CANCEL' AND outcome='REJECTED' AND reason='RESOURCE_NOT_FOUND'
+                    """, id, trace));
+        }
+
+        @Test
+        void reenrollNewIdAndVersion() throws Exception {
+            var term = openTerm();
+            var original = creation.request(term.sections().getFirst(), student);
+            var accepted = creation.register(original);
+            var id = accepted.response().resourceId();
+            cancel(id);
+            String previous = jdbc.queryForObject("SELECT to_jsonb(r)::text FROM registrations r WHERE registration_id=?",
+                    String.class, id);
+            var replay = creation.register(original);
+            assertTrue(replay.replay());
+            assertEquals(id, replay.response().resourceId());
+            assertEquals(accepted.response().status(), replay.response().status());
+            assertEquals(accepted.response().headers(), replay.response().headers());
+            assertEquals(InboxEventValidator.canonicalHash(accepted.response().body()),
+                    InboxEventValidator.canonicalHash(replay.response().body()));
+            var replacement = create(term);
+            assertNotEquals(id, replacement);
+            cancel(id);
+            assertEquals(previous, jdbc.queryForObject("SELECT to_jsonb(r)::text FROM registrations r WHERE registration_id=?",
+                    String.class, id));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM registrations WHERE registration_id=? AND status='ACTIVE'
+                        AND version=1 AND enrollment_pair_version=3
+                    """, replacement));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM enrollment_pair_state WHERE section_id=? AND latest_registration_id=?
+                        AND pair_version=3 AND desired_status='ENROLLED'
+                    """, term.sections().getFirst().id(), replacement));
+            assertCounters(term, 1);
+            assertEquals(1, cancelEvents(id));
+        }
+
+        @Test
+        void cancelledRetryAfterClose() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(4));
+            var id = create(term);
+            cancel(id);
+            var end = jdbc.queryForObject("SELECT registration_close_at FROM enrollment_terms WHERE term_id=?",
+                    OffsetDateTime.class, term.id());
+            while (new TermOpenRepository(jdbc).clock().isBefore(end)) Thread.sleep(20);
+            assertEquals(1, jdbc.update("""
+                    UPDATE enrollment_terms SET lifecycle_status='CLOSED', lifecycle_version=lifecycle_version+1,
+                        closed_at=clock_timestamp(), closure_id=?, final_registration_count=0, final_snapshot_hash=?
+                    WHERE term_id=? AND registration_close_at<=clock_timestamp()
+                    """, UUID.randomUUID(), "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945", term.id()));
+            cancel(id);
+            assertCancelled(term, id);
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND action='REGISTRATION_CANCEL' AND outcome='SUCCESS'
+                    """, id));
+        }
+
+        @Test
+        void auditFailureRollsBack() throws Exception {
+            var term = openTerm();
+            var id = create(term);
+            var owner = new JdbcTemplate(new DriverManagerDataSource(dataSource.getUrl(), "enrollment_migration",
+                    Files.readString(secrets.resolve("enrollment_migration"))));
+            owner.execute("CREATE SEQUENCE cancel_audit_observed");
+            owner.execute("GRANT USAGE ON SEQUENCE cancel_audit_observed TO enrollment_runtime");
+            owner.execute("""
+                    CREATE FUNCTION fail_cancel_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW.correlation_id='%s'::uuid AND NEW.outcome='SUCCESS' THEN
+                            IF EXISTS (SELECT FROM registrations WHERE registration_id=NEW.resource_id AND status='CANCELLED')
+                               AND EXISTS (SELECT FROM outbox_events WHERE aggregate_id=NEW.resource_id AND event_type='EnrollmentCancelled.v1')
+                               AND EXISTS (SELECT FROM seat_ledger WHERE section_id='%s' AND used_seats=0)
+                               AND EXISTS (SELECT FROM student_term_state WHERE term_id='%s' AND student_id='%s' AND credits=0)
+                               AND EXISTS (SELECT FROM enrollment_pair_state WHERE latest_registration_id=NEW.resource_id
+                                   AND pair_version=2 AND desired_status='UNENROLLED') THEN
+                                PERFORM nextval('cancel_audit_observed');
+                            END IF;
+                            RAISE EXCEPTION 'injected cancellation audit failure' USING ERRCODE='23514';
+                        END IF;
+                        RETURN NEW;
+                    END $$;
+                    CREATE TRIGGER fail_cancel_audit BEFORE INSERT ON audit_records
+                        FOR EACH ROW EXECUTE FUNCTION fail_cancel_audit();
+                    """.formatted(trace, term.sections().getFirst().id(), term.id(), student));
+            try {
+                assertEquals(Failure.DEPENDENCY_UNAVAILABLE, assertThrows(Rejected.class, () -> cancel(id)).failure());
+                assertEquals(true, owner.queryForObject("SELECT is_called FROM cancel_audit_observed", Boolean.class));
+                assertEquals("ACTIVE", state(id));
+                assertCounters(term, 1);
+                assertEquals(0, cancelEvents(id));
+                assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'", trace));
+                assertEquals(1, count("""
+                        SELECT count(*) FROM enrollment_pair_state WHERE latest_registration_id=?
+                            AND pair_version=1 AND desired_status='ENROLLED'
+                        """, id));
+            } finally {
+                owner.execute("DROP TRIGGER fail_cancel_audit ON audit_records; DROP FUNCTION fail_cancel_audit(); DROP SEQUENCE cancel_audit_observed");
+            }
+            cancel(id);
+            assertCancelled(term, id);
+        }
+
+        private RegistrationCancellation command() {
+            return new RegistrationCancellation(new RegistrationRepository(jdbc), new TermOpenRepository(jdbc),
+                    new EnrollmentCreatedOutbox(jdbc), new JdbcTransactionManager(dataSource));
+        }
+
+        private Void cancel(UUID id) {
+            command().cancel(id, actor, () -> student);
+            return null;
+        }
+
+        private RegistrationIT.OpenTerm openTerm() throws Exception {
+            return creation.openTerm(List.of(candidate()));
+        }
+
+        private RegistrationIT.Candidate candidate() {
+            return creation.candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00");
+        }
+
+        private UUID create(RegistrationIT.OpenTerm term) {
+            return creation.register(creation.request(term.sections().getFirst(), student)).response().resourceId();
+        }
+
+        private void assertCancelled(RegistrationIT.OpenTerm term, UUID id) {
+            assertCounters(term, 0);
+            assertEquals(1, count("""
+                    SELECT count(*) FROM registrations WHERE registration_id=? AND status='CANCELLED'
+                        AND version=2 AND enrollment_pair_version=2 AND cancelled_at IS NOT NULL
+                    """, id));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM enrollment_pair_state WHERE latest_registration_id=?
+                        AND pair_version=2 AND desired_status='UNENROLLED'
+                    """, id));
+            assertEquals(1, cancelEvents(id));
+        }
+
+        private void assertCounters(RegistrationIT.OpenTerm term, int active) {
+            assertEquals(active, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", term.sections().getFirst().id()));
+            assertEquals(active * 3, count("SELECT credits FROM student_term_state WHERE term_id=? AND student_id=?", term.id(), student));
+        }
+
+        private String state(UUID id) {
+            return jdbc.queryForObject("SELECT status FROM registrations WHERE registration_id=?", String.class, id);
+        }
+
+        private int cancelEvents(UUID id) {
+            return count("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='EnrollmentCancelled.v1'", id);
+        }
+
+        private void awaitWaiters(int expected) throws Exception {
+            long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+            while (count("""
+                    SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND wait_event_type='Lock'
+                        AND query LIKE '%FROM student_term_state WHERE student_id=%FOR UPDATE%'
+                    """) < expected) {
+                assertTrue(System.nanoTime() < deadline, "Cancellation did not wait for student state");
+                Thread.sleep(5);
+            }
+        }
+    }
+
+    @Nested
+    class TermCloseIT {
+        private static final String EMPTY_HASH = "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945";
+        private final RegistrationIT creation = new RegistrationIT();
+        private final TermOpenRepository terms = new TermOpenRepository(jdbc);
+        private final TermOpenService.Actor actor =
+                new TermOpenService.Actor("https://sdu.example/realms/sdu", "catalog-test", UUID.randomUUID());
+
+        @Test
+        void beforeDeadline409() throws Exception {
+            var term = creation.openTerm(List.of(candidate()));
+            assertEquals("CLOSING_NOT_ALLOWED_YET",
+                    assertThrows(TermOpenService.Rejected.class, () -> close(term.id())).code());
+            assertEquals("OPEN", termStatus(term.id()));
+            assertEquals(0, closeEvents(term.id()));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND correlation_id=? AND action='TERM_CLOSE'
+                        AND outcome='REJECTED' AND reason='CLOSING_NOT_ALLOWED_YET'
+                    """, term.id(), actor.correlation()));
+        }
+
+        @Test
+        void exactCloseBoundary() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(3));
+            Instant cutoff = deadline(term.id());
+            awaitDatabaseTime(cutoff);
+            var error = assertThrows(Rejected.class,
+                    () -> creation.register(creation.request(term.sections().getFirst(), UUID.randomUUID())));
+            assertEquals(Failure.REGISTRATION_CLOSED, error.failure());
+            var closed = close(term.id());
+            assertFalse(closed.closedAt().toInstant().isBefore(cutoff));
+            assertEquals(0, closed.registrationCount());
+        }
+
+        @Test
+        void waitedRequestRejected() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(3));
+            var request = creation.request(term.sections().getFirst(), UUID.randomUUID());
+            Instant cutoff = deadline(term.id());
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor(); var blocker = dataSource.getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var sql = blocker.prepareStatement("SELECT term_id FROM enrollment_terms WHERE term_id=? FOR UPDATE")) {
+                    sql.setObject(1, term.id());
+                    assertTrue(sql.executeQuery().next());
+                }
+                awaitDatabaseTime(cutoff.minusMillis(450));
+                assertTrue(terms.clock().toInstant().isBefore(cutoff));
+                var registration = executor.submit(() -> assertThrows(Rejected.class, () -> creation.register(request)));
+                awaitTermWait("FOR SHARE");
+                awaitDatabaseTime(cutoff);
+                blocker.rollback();
+                assertEquals(Failure.REGISTRATION_CLOSED, registration.get(5, TimeUnit.SECONDS).failure());
+            }
+            assertEquals(0, count("SELECT count(*) FROM registrations WHERE term_id=?", term.id()));
+            assertEquals(0, count("SELECT count(*) FROM outbox_events WHERE correlation_id=?", request.correlation()));
+            assertEquals(0, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?",
+                    request.idempotency().identity().key()));
+            assertEquals(0, close(term.id()).registrationCount());
+        }
+
+        @Test
+        void admittedCommitIncluded() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(4));
+            var section = term.sections().getFirst();
+            creation.register(creation.request(section, UUID.randomUUID()));
+            var request = creation.request(section, UUID.randomUUID());
+            var commitGate = new CommitGate();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var accepted = executor.submit(() -> creation.register(request, commitGate));
+                try {
+                    await(commitGate.admitted);
+                    assertEquals(1, count("SELECT count(*) FROM registrations WHERE term_id=?", term.id()));
+                    awaitDatabaseTime(deadline(term.id()));
+                    var closing = executor.submit(() -> close(term.id()));
+                    awaitTermWait("FOR UPDATE");
+                    assertEquals("OPEN", termStatus(term.id()));
+                    assertFalse(closing.isDone());
+                    commitGate.finish.countDown();
+                    assertEquals(201, accepted.get(5, TimeUnit.SECONDS).response().status());
+                    assertSnapshot(term.id(), closing.get(5, TimeUnit.SECONDS), 2);
+                } finally {
+                    commitGate.finish.countDown();
+                }
+            }
+        }
+
+        @Test
+        void cancelCommitIncluded() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(4));
+            UUID student = UUID.randomUUID();
+            UUID cancelled = creation.register(creation.request(term.sections().getFirst(), student)).response().resourceId();
+            UUID survivor = creation.register(creation.request(term.sections().getFirst(), UUID.randomUUID())).response().resourceId();
+            var commitGate = new CommitGate();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var cancellation = executor.submit(() -> cancel(cancelled, student, commitGate));
+                try {
+                    await(commitGate.admitted);
+                    assertEquals(2, count("SELECT count(*) FROM registrations WHERE term_id=? AND status='ACTIVE'", term.id()));
+                    awaitDatabaseTime(deadline(term.id()));
+                    var closing = executor.submit(() -> close(term.id()));
+                    awaitTermWait("FOR UPDATE");
+                    assertFalse(closing.isDone());
+                    commitGate.finish.countDown();
+                    cancellation.get(5, TimeUnit.SECONDS);
+                    assertSnapshot(term.id(), closing.get(5, TimeUnit.SECONDS), 1);
+                } finally {
+                    commitGate.finish.countDown();
+                }
+            }
+            assertEquals(1, count("SELECT count(*) FROM registrations WHERE registration_id=? AND status='ACTIVE'", survivor));
+            cancel(cancelled, student, new JdbcTransactionManager(dataSource));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='EnrollmentCancelled.v1'
+                    """, cancelled));
+        }
+
+        @Test
+        void concurrentCloseOneEvent() throws Exception {
+            var term = dueReady();
+            var commitGate = new CommitGate();
+            var competing = new TermOpenService.Actor(actor.issuer(), actor.subject(), UUID.randomUUID());
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var first = executor.submit(() -> new TermCloseService(terms, new TermOpenedOutbox(jdbc), commitGate)
+                        .close(term.id(), actor));
+                try {
+                    await(commitGate.admitted);
+                    var second = executor.submit(() -> command().close(term.id(), competing));
+                    awaitTermWait("FOR UPDATE");
+                    commitGate.finish.countDown();
+                    var result = first.get(5, TimeUnit.SECONDS);
+                    var replay = second.get(5, TimeUnit.SECONDS);
+                    assertEquals(result.closureId(), replay.closureId());
+                    assertEquals(result.version(), replay.version());
+                    assertEquals(result.closedAt(), replay.closedAt());
+                    assertEquals(result.snapshotHash(), replay.snapshotHash());
+                    assertEquals(result.registrationCount(), replay.registrationCount());
+                } finally {
+                    commitGate.finish.countDown();
+                }
+            }
+            assertEquals(1, closeEvents(term.id()));
+        }
+
+        @Test
+        void neverOpenedEmpty() throws Exception {
+            var term = dueReady();
+            var closed = close(term.id());
+            assertSnapshot(term.id(), closed, 0);
+            assertEquals(3, closed.version());
+            assertEquals(EMPTY_HASH, closed.snapshotHash());
+            var body = closeEvent(term.id());
+            assertTrue(body.required("data").required("openedAt").isNull());
+            assertEquals("CLOSED", termStatus(term.id()));
+        }
+
+        @Test
+        void lateReadyCloses() throws Exception {
+            var term = dueReady();
+            assertEquals(1, count("SELECT count(*) FROM enrollment_terms WHERE term_id=? AND ready_at>registration_close_at", term.id()));
+            var open = new TermOpenService(terms, new TermOpenedOutbox(jdbc), new JdbcTransactionManager(dataSource));
+            assertEquals("REGISTRATION_CLOSED",
+                    assertThrows(TermOpenService.Rejected.class, () -> open.open(term.id(), actor)).code());
+            var closed = close(term.id());
+            assertSnapshot(term.id(), closed, 0);
+            assertEquals("REGISTRATION_CLOSED",
+                    assertThrows(TermOpenService.Rejected.class, () -> open.open(term.id(), actor)).code());
+            assertEquals(0, count("""
+                    SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationOpened.v1'
+                    """, term.id()));
+        }
+
+        @Test
+        void activeCancelAfterClose() throws Exception {
+            var term = creation.openTerm(List.of(candidate()), Duration.ofSeconds(3));
+            UUID student = UUID.randomUUID();
+            UUID id = creation.register(creation.request(term.sections().getFirst(), student)).response().resourceId();
+            awaitDatabaseTime(deadline(term.id()));
+            var closed = close(term.id());
+            assertEquals(Failure.REGISTRATION_CLOSED,
+                    assertThrows(Rejected.class, () -> cancel(id, student, new JdbcTransactionManager(dataSource))).failure());
+            assertSnapshot(term.id(), closed, 1);
+            assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", term.sections().getFirst().id()));
+            assertEquals(3, count("SELECT credits FROM student_term_state WHERE student_id=? AND term_id=?", student, term.id()));
+            assertEquals(0, count("""
+                    SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='EnrollmentCancelled.v1'
+                    """, id));
+        }
+
+        private RegistrationIT.Candidate candidate() {
+            return creation.candidate(UUID.randomUUID(), 3, 4, "09:00:00", "10:00:00");
+        }
+
+        private RegistrationIT.OpenTerm dueReady() throws Exception {
+            return creation.prepareTerm(List.of(candidate()), Duration.ofSeconds(-2), false);
+        }
+
+        private TermCloseService command() {
+            return new TermCloseService(terms, new TermOpenedOutbox(jdbc), new JdbcTransactionManager(dataSource));
+        }
+
+        private TermCloseService.Closed close(UUID term) {
+            return command().close(term, actor);
+        }
+
+        private void cancel(UUID id, UUID student, JdbcTransactionManager transactions) {
+            var cancellation = new RegistrationCancellation(new RegistrationRepository(jdbc), terms,
+                    new EnrollmentCreatedOutbox(jdbc), transactions);
+            cancellation.cancel(id, new RegistrationCancellation.Actor(actor.issuer(), student.toString(), UUID.randomUUID()),
+                    () -> student);
+        }
+
+        private int closeEvents(UUID term) {
+            return count("SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'", term);
+        }
+
+        private JsonNode closeEvent(UUID term) {
+            return JSON.readTree(jdbc.queryForObject("""
+                    SELECT payload::text FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'
+                    """, String.class, term));
+        }
+
+        private void assertSnapshot(UUID term, TermCloseService.Closed closed, int expectedCount) {
+            String canonicalRows = jdbc.queryForObject("""
+                    SELECT coalesce(jsonb_agg(jsonb_build_object('registrationId',registration_id,'studentId',student_id,
+                        'termId',term_id,'sectionId',section_id,'courseId',course_id,'courseCode',course_code,'credits',credits)
+                        ORDER BY registration_id), '[]'::jsonb)::text FROM registrations WHERE term_id=? AND status='ACTIVE'
+                    """, String.class, term);
+            assertEquals(expectedCount, closed.registrationCount());
+            assertEquals(InboxEventValidator.canonicalHash(JSON.readTree(canonicalRows)), closed.snapshotHash());
+            assertEquals(1, count("""
+                    SELECT count(*) FROM enrollment_terms WHERE term_id=? AND lifecycle_status='CLOSED' AND lifecycle_version=?
+                        AND closure_id=? AND closed_at=? AND final_registration_count=? AND final_snapshot_hash=?
+                    """, term, closed.version(), closed.closureId(), closed.closedAt(), expectedCount, closed.snapshotHash()));
+            var event = closeEvent(term);
+            var data = event.required("data");
+            assertEquals("TermRegistrationClosed.v1", event.required("eventType").asString());
+            assertEquals(term.toString(), event.required("aggregateId").asString());
+            assertEquals("EnrollmentTerm", event.required("aggregateType").asString());
+            assertEquals("enrollment-service", event.required("producer").asString());
+            assertEquals(actor.correlation().toString(), event.required("correlationId").asString());
+            assertEquals(closed.version(), event.required("aggregateVersion").asLong());
+            assertEquals(term.toString(), data.required("termId").asString());
+            assertEquals("CLOSED", data.required("status").asString());
+            assertEquals(closed.version(), data.required("termVersion").asLong());
+            assertEquals(closed.closureId().toString(), data.required("closureId").asString());
+            assertEquals(expectedCount, data.required("registrationCount").asInt());
+            assertEquals(closed.snapshotHash(), data.required("snapshotHash").asString());
+            assertEquals(closed.closedAt().toInstant().toString(), data.required("closedAt").asString());
+            assertEquals(data.required("closedAt"), event.required("occurredAt"));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM outbox_events WHERE aggregate_id=? AND event_type='TermRegistrationClosed.v1'
+                        AND routing_key='university.enrollment.term-closed.v1' AND payload_hash=?
+                    """, term, InboxEventValidator.canonicalHash(event)));
+        }
+
+        private Instant deadline(UUID term) {
+            return jdbc.queryForObject("SELECT registration_close_at FROM enrollment_terms WHERE term_id=?",
+                    OffsetDateTime.class, term).toInstant();
+        }
+
+        private void awaitDatabaseTime(Instant point) throws Exception {
+            while (terms.clock().toInstant().isBefore(point)) Thread.sleep(10);
+        }
+
+        private void awaitTermWait(String lock) throws Exception {
+            long until = System.nanoTime() + Duration.ofMillis(800).toNanos();
+            while (count("""
+                    SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND wait_event_type='Lock'
+                        AND query LIKE ?
+                    """, "%FROM enrollment_terms WHERE term_id=%" + lock + "%") == 0) {
+                assertTrue(System.nanoTime() < until, "Missing term lock waiter for " + lock);
+                Thread.sleep(5);
+            }
+        }
+
+        private final class CommitGate extends JdbcTransactionManager {
+            private final CountDownLatch admitted = new CountDownLatch(1);
+            private final CountDownLatch finish = new CountDownLatch(1);
+
+            private CommitGate() {
+                super(dataSource);
+            }
+
+            @Override
+            protected void doCommit(DefaultTransactionStatus status) {
+                admitted.countDown();
+                await(finish);
+                super.doCommit(status);
+            }
+        }
     }
 
     @Nested

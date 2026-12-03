@@ -16,6 +16,7 @@ import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import vn.sdu.enrollment.application.TermCloseService;
 import vn.sdu.enrollment.application.TermOpenService;
 import vn.sdu.enrollment.application.TermOpenService.Actor;
 import vn.sdu.enrollment.application.TermOpenService.Rejected;
@@ -23,9 +24,26 @@ import vn.sdu.enrollment.application.TermOpenService.Rejected;
 @RestController
 final class TermOpenController {
     private final TermOpenService service;
+    private final TermCloseService closing;
 
-    TermOpenController(TermOpenService service) {
+    TermOpenController(TermOpenService service, TermCloseService closing) {
         this.service = service;
+        this.closing = closing;
+    }
+
+    @PostMapping(path = "/internal/v1/terms/{id}/close", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<Lifecycle> close(@PathVariable("id") String id, @RequestBody(required = false) byte[] body,
+                          @AuthenticationPrincipal Jwt caller, ServerWebExchange exchange) {
+        EnrollmentHttp.requireEmptyObject(body);
+        UUID termId = EnrollmentHttp.uuid(id);
+        var actor = new Actor(caller.getClaimAsString("iss"), caller.getSubject(), EnrollmentHttp.correlation(exchange));
+        return Mono.fromSupplier(() -> {
+            var closed = closing.close(termId, actor);
+            var term = closed.term();
+            return new Lifecycle(term.id(), "CLOSED", closed.version(), term.openAt().toInstant().toString(),
+                    term.closeAt().toInstant().toString(), term.dueAt().toInstant().toString(), term.feePolicyId(),
+                    closed.closureId(), closed.registrationCount(), closed.snapshotHash(), closed.closedAt().toInstant().toString());
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping(path = "/internal/v1/terms/{id}/open", consumes = MediaType.APPLICATION_JSON_VALUE)

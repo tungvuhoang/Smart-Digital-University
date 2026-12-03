@@ -49,9 +49,17 @@ public final class EnrollmentTermClient {
     }
 
     public JsonNode open(UUID term, UUID correlation) {
+        return command(term, correlation, "open", "OPEN");
+    }
+
+    public JsonNode close(UUID term, UUID correlation) {
+        return command(term, correlation, "close", "CLOSED");
+    }
+
+    private JsonNode command(UUID term, UUID correlation, String action, String status) {
         try {
             String accessToken = serviceToken(correlation);
-            var result = client.post().uri(enrollment.resolve("/internal/v1/terms/" + term + "/open"))
+            var result = client.post().uri(enrollment.resolve("/internal/v1/terms/" + term + "/" + action))
                     .headers(headers -> headers.setBearerAuth(accessToken))
                     .header("X-Correlation-Id", correlation.toString()).contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON).bodyValue("{}")
@@ -60,7 +68,7 @@ public final class EnrollmentTermClient {
                     .timeout(Duration.ofSeconds(5)).block();
             if (result == null) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
             if (result.status() != 200) throw downstreamError(result);
-            return validLifecycle(result.body(), term);
+            return validLifecycle(result.body(), term, status);
         } catch (CatalogFailure.Rejected known) {
             throw known;
         } catch (RuntimeException failure) {
@@ -84,13 +92,11 @@ public final class EnrollmentTermClient {
         return token;
     }
 
-    private static JsonNode validLifecycle(JsonNode body, UUID term) {
+    private static JsonNode validLifecycle(JsonNode body, UUID term, String status) {
         if (!body.isObject() || !LIFECYCLE_FIELDS.equals(Set.copyOf(body.propertyNames()))
                 || !term.toString().equals(body.required("termId").asString())
-                || !"OPEN".equals(body.required("status").asString()) || !body.required("version").isIntegralNumber()
-                || body.required("version").asLong() < 1 || body.required("version").asLong() > 9_007_199_254_740_991L
-                || List.of("closureId", "registrationCount", "snapshotHash", "closedAt").stream()
-                        .anyMatch(field -> !body.required(field).isNull())) {
+                || !status.equals(body.required("status").asString()) || !body.required("version").isIntegralNumber()
+                || body.required("version").asLong() < 1 || body.required("version").asLong() > 9_007_199_254_740_991L) {
             throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
         }
         String fee = body.required("feePolicyId").asString();
@@ -100,7 +106,23 @@ public final class EnrollmentTermClient {
         if (!open.isBefore(close) || !close.isBefore(timestamp(body, "paymentDueAt"))) {
             throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
         }
+        if ("CLOSED".equals(status)) validateClosure(body, close);
+        else if (List.of("closureId", "registrationCount", "snapshotHash", "closedAt").stream()
+                .anyMatch(field -> !body.required(field).isNull())) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
         return body;
+    }
+
+    private static void validateClosure(JsonNode body, Instant cutoff) {
+        String closure = body.required("closureId").asString();
+        var count = body.required("registrationCount");
+        if (!UUID.fromString(closure).toString().equals(closure) || !count.isIntegralNumber()
+                || !count.canConvertToInt() || count.asInt() < 0
+                || !body.required("snapshotHash").asString().matches("[0-9a-f]{64}")
+                || timestamp(body, "closedAt").isBefore(cutoff)) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
     }
 
     private static Instant timestamp(JsonNode value, String field) {
@@ -119,11 +141,15 @@ public final class EnrollmentTermClient {
                 case "TERM_NOT_READY" -> CatalogFailure.TERM_NOT_READY.rejection();
                 case "REGISTRATION_NOT_OPEN" -> CatalogFailure.REGISTRATION_NOT_OPEN.rejection();
                 case "REGISTRATION_CLOSED" -> CatalogFailure.REGISTRATION_CLOSED.rejection();
+                case "CLOSING_NOT_ALLOWED_YET" -> CatalogFailure.CLOSING_NOT_ALLOWED_YET.rejection();
                 default -> CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
             };
         }
         if (result.status() == 503 && "RESOURCE_INTEGRITY_BLOCKED".equals(code)) {
             return CatalogFailure.RESOURCE_INTEGRITY_BLOCKED.rejection();
+        }
+        if (result.status() == 503 && "CONCURRENT_UPDATE_RETRY".equals(code)) {
+            return CatalogFailure.CONCURRENT_UPDATE_RETRY.rejection();
         }
         return CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
     }

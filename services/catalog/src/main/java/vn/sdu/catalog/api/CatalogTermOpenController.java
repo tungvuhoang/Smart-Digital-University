@@ -38,6 +38,14 @@ final class CatalogTermOpenController {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    @PostMapping(path = "/api/v1/admin/terms/{id}/close", consumes = MediaType.APPLICATION_JSON_VALUE)
+    Mono<JsonNode> close(@PathVariable("id") String id, @RequestBody(required = false) byte[] body,
+                         @AuthenticationPrincipal Jwt jwt, ServerWebExchange exchange) {
+        return Mono.fromSupplier(() -> command.close(CatalogHttp.uuid(id), body,
+                new Actor(jwt.getClaimAsString("iss"), jwt.getSubject(), CatalogHttp.correlationId(exchange))))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
     @ExceptionHandler(CatalogFailure.Rejected.class)
     ResponseEntity<CatalogHttp.Error> rejected(CatalogFailure.Rejected failure, ServerWebExchange exchange) {
         var status = HttpStatus.valueOf(failure.status());

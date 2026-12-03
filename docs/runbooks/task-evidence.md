@@ -1,5 +1,41 @@
 # Bằng chứng thực thi S0/S1
 
+## Fast-track Batch 2 — root verification PASS · 2026-12-03
+
+`.\mvnw.cmd -B -ntp clean verify` tại root trả exit 0, reactor 10/10 thành công trong 17 phút 22 giây. Đối chiếu 48 báo cáo Surefire/Failsafe xác nhận **236/236 PASS** gồm 42 unit và 194 IT, 0 failure, 0 error, 0 skip. Gate báo cáo hạ tầng, kiểm tra hợp đồng, Constitution mirror, Compose config/smoke và Foundation smoke trên PostgreSQL/RabbitMQ thật đều đạt.
+
+Root xác minh đồng thời T-034 và T-035. `CancellationIT` 7/7 và `StudentApiIT.RegistrationEndpointIT` 1/1. `TermCloseIT` 9/9 và `TermOpenIT.TermCloseEndpointIT` 3/3. Fixture của nhóm mở kỳ giữ clock/lock test độc lập với scheduler, còn ca recovery dừng và khởi động lại tiến trình Enrollment có scheduler trên cùng DB. Hai task chuyển từ `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING` sang PASS sau lượt root này. AT-08 phần Billing thuộc S2.
+
+## T-035 — PASS · 2026-12-03
+
+Enrollment cập nhật `TermCloseService`, `TermClosingScheduler`, `TermOpenService`, `TermOpenRepository`, `TermOpenedOutbox`, `TermOpenController` và `EnrollmentSecurity`. Catalog cập nhật `EnrollmentTermClient`, `CatalogOpenTerm`, `CatalogFailure`, `CatalogTermOpenController` và `CatalogSecurity`. Test nằm trong `EnrollmentInboxIT.TermCloseIT`, `TermOpenWindowTest` và `TermOpenIT.TermCloseEndpointIT`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl services/enrollment clean test-compile` trước implementation | 1 | Ca đỏ thiếu `TermCloseService`. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment,services/catalog clean verify` | 0 | Enrollment 80/80 PASS, gồm 15 unit và 65 IT, `TermCloseIT` 9/9. Catalog 25/25 IT PASS. |
+| `.\mvnw.cmd -B -ntp -o -pl tests/infrastructure clean test-compile` | 0 | Fixture endpoint và restart biên dịch. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=TermOpenIT integration-test failsafe:verify` | 0 | 26/26 unit và 13/13 IT PASS. `TermCloseEndpointIT` 3/3, gồm proxy/audit/correlation, audit fault rollback và restart scheduler thật. Gate báo cáo hạ tầng toàn phần thuộc root verification. |
+
+AT-09, AT-34–37, AT-40 và AT-121–123 đạt targeted gate. Close khóa term độc quyền, đọc DB clock sau khóa, chờ các giao dịch đã admitted, lọc ACTIVE và tính hash canonical theo registrationId. Closure ID, version, count, hash, event và mandatory audit commit cùng transaction. Concurrent close trả lại cùng closure. Catalog và Enrollment dùng hai actor đã xác minh với cùng correlationId, scheduler dùng cấu hình tin cậy và quét lại kỳ đến hạn khi restart.
+
+Windows, Java 21.0.9, Maven Wrapper 3.9.11, Docker Desktop Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Lượt build đầu bắt lỗi tham chiếu thư viện JCS vốn chỉ có trong module test hạ tầng. Lượt xanh dùng Jackson hiện có để ghi các trường snapshot theo thứ tự RFC 8785 và băm UTF-8 tuần tự, giữ nguyên dependency. Không có lỗi hoặc skip trong các lượt xanh.
+
+## T-034 — PASS · 2026-12-03
+
+Baseline `78c5c96`, working tree sạch. Enrollment cập nhật `RegistrationController`, `EnrollmentSecurity`, `StudentClient`, `RegistrationCancellation`, `RegistrationCommand`, `RegistrationRepository` và `EnrollmentCreatedOutbox`. Test nằm trong `EnrollmentInboxIT.CancellationIT` và `StudentApiIT.RegistrationEndpointIT`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl services/enrollment clean test-compile` trước implementation | 1 | Ca đỏ thiếu `RegistrationCancellation`. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment clean verify` | 0 | 70/70 PASS, gồm 14 unit và 56 IT. `CancellationIT` 7/7, 0 fail, error hoặc skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure clean verify` | 0 | 115/115 PASS, gồm 26 unit và 89 IT. Gate báo cáo bắt buộc đạt. DELETE qua HTTP xác minh Student và Keycloak thật. |
+| `fc.exe /b .specify\memory\constitution.md specs\constitution.md` và `git -c core.safecrlf=false diff --check` | 0 | Hai Constitution giống từng byte, diff đạt. |
+
+AT-08 phần core, AT-31/32, AT-44 và AT-125/126 đạt targeted gate. AT-08 phần Billing thuộc S2. Test xác minh ownership trước khóa, thứ tự khóa và đọc lại state, CANCELLED version 2, giảm counters một lần, pair tombstone UNENROLLED, re-enrollment mới version 1 và pairVersion 3, audit success/rejection và rollback registration/counters/pair/outbox khi audit lỗi. DELETE lặp 204 giữ một audit mutation và một event, kể cả khi term đã CLOSED.
+
+Windows, Java 21.0.9, Maven Wrapper 3.9.11, Docker Desktop Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Lượt đầu gặp lỗi suy luận kiểu trả về HTTP và so sánh kiểu node số của JSON đọc từ `jsonb`. Lượt xanh kiểm tra ID, status, headers và hash toàn bộ body canonical, không còn lỗi tại targeted gate.
+
 ## Fast-track Batch 1 — root verification PASS · 2026-12-03
 
 `.\mvnw.cmd -B -ntp clean verify` tại root trả exit 0. Đối chiếu 45 báo cáo Surefire/Failsafe xác nhận **216/216 PASS**, 0 failure, 0 error, 0 skip. Gate báo cáo hạ tầng, Foundation smoke trên PostgreSQL/RabbitMQ thật và Constitution mirror đều đạt. `StudentApiIT.RegistrationEndpointIT` đạt 1/1 với Student và Keycloak thật, gồm commit thành công trả 201, audit success và rejection, rollback tại commit trả 503, replay sau khi dữ liệu hiện hành đổi trạng thái và Student không khả dụng, cùng metrics accepted/rejected từ endpoint. `git diff --check` đạt. Root run này xác minh T-032 và T-033. T-034 giữ ô mở.

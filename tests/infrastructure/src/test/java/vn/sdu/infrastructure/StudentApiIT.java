@@ -488,6 +488,11 @@ class StudentApiIT {
                     assertEquals(1, metric(enrollmentAddress, "accepted", ""));
                     assertEquals(1, number(db, "SELECT count(*) FROM registrations WHERE section_id=?", section));
                     assertEquals(1, number(db, "SELECT count(*) FROM idempotency_requests WHERE resource_id=?", registration));
+                    try (var statement = owner.createStatement()) {
+                        statement.execute("DROP TRIGGER fail_registration_commit ON outbox_events");
+                    }
+                    offline.set(false);
+                    inactiveOwner(enrollmentAddress, db, seedOpenSection(db));
                 } finally {
                     proxy.stop(0);
                     if (app != null) {
@@ -496,6 +501,57 @@ class StudentApiIT {
                     }
                 }
             }
+        }
+
+        private void inactiveOwner(URI address, Connection db, UUID section) throws Exception {
+            var id = UUID.randomUUID();
+            var inactive = UUID.fromString(INACTIVE_ID);
+            // Retain a valid historical registration made while the currently INACTIVE student was ACTIVE.
+            db.setAutoCommit(false);
+            sql(db, """
+                    INSERT INTO student_term_state(student_id,term_id,credits)
+                    SELECT ?,term_id,credits FROM catalog_projection WHERE section_id=?
+                    """, inactive, section);
+            sql(db, """
+                    INSERT INTO enrollment_pair_state(student_id,section_id,pair_version,desired_status,latest_registration_id)
+                    VALUES (?,?,1,'ENROLLED',?)
+                    """, inactive, section, id);
+            sql(db, """
+                    INSERT INTO registrations(registration_id,student_id,term_id,section_id,course_id,course_code,credits,
+                        status,version,enrollment_pair_version,student_status_version,eligibility_checked_at,registered_at)
+                    SELECT ?,?,p.term_id,p.section_id,p.course_id,p.course_code,p.credits,
+                        'ACTIVE',1,1,1,t.opened_at,t.opened_at
+                    FROM catalog_projection p JOIN enrollment_terms t ON p.term_id=t.term_id WHERE p.section_id=?
+                    """, id, inactive, section);
+            sql(db, "UPDATE seat_ledger SET used_seats=1 WHERE section_id=?", section);
+            db.commit();
+            db.setAutoCommit(true);
+
+            var wrongOwner = cancel(address, id, userToken, UUID.randomUUID());
+            assertEquals("RESOURCE_NOT_FOUND", okStatus(wrongOwner, 404).required("code").asString());
+            var token = foundation.studentToken("sdu-test-student-inactive");
+            assertEquals("INACTIVE", ok(get("/internal/v1/students/" + INACTIVE_ID + "/eligibility",
+                    eligibilityToken)).required("status").asString());
+            var trace = UUID.randomUUID();
+            var cancelled = cancel(address, id, token, trace);
+            assertEquals(204, cancelled.statusCode(), cancelled.body());
+            assertEquals("", cancelled.body());
+            assertEquals(trace.toString(), cancelled.headers().firstValue("X-Correlation-Id").orElseThrow());
+            assertEquals(204, cancel(address, id, token, UUID.randomUUID()).statusCode());
+            assertEquals(1, number(db, "SELECT count(*) FROM registrations WHERE registration_id=? AND status='CANCELLED'", id));
+            assertEquals(0, number(db, "SELECT used_seats FROM seat_ledger WHERE section_id=?", section));
+            assertEquals(1, number(db, """
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND action='REGISTRATION_CANCEL'
+                        AND outcome='SUCCESS' AND actor_subject='11000000-0000-4000-8000-000000001101'
+                    """, id));
+        }
+
+        private HttpResponse<String> cancel(URI address, UUID id, String token, UUID correlation) throws Exception {
+            var request = HttpRequest.newBuilder(address.resolve("/api/v1/registrations/" + id))
+                    .timeout(Duration.ofSeconds(8)).header("Authorization", "Bearer " + token)
+                    .header("X-Correlation-Id", correlation.toString()).header("X-Student-Id", INACTIVE_ID)
+                    .DELETE().build();
+            return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         }
 
         private HttpServer studentProxy(AtomicBoolean offline, AtomicInteger calls) throws Exception {

@@ -82,11 +82,15 @@ public final class TermOpenService {
     }
 
     private static Rejected unavailable(Actor actor, RuntimeException failure) {
+        logPersistenceFailure("open", actor, failure);
+        return new Rejected(503, "DEPENDENCY_UNAVAILABLE");
+    }
+
+    static void logPersistenceFailure(String action, Actor actor, RuntimeException failure) {
         var cause = NestedExceptionUtils.getMostSpecificCause(failure);
         String state = cause instanceof SQLException sql ? sql.getSQLState() : null;
-        LOG.warn("Enrollment term open unavailable correlationId={} failureType={} sqlState={}",
-                actor.correlation(), cause.getClass().getSimpleName(), state);
-        return new Rejected(503, "DEPENDENCY_UNAVAILABLE");
+        LOG.warn("Enrollment term {} unavailable correlationId={} failureType={} sqlState={}",
+                action, actor.correlation(), cause.getClass().getSimpleName(), state);
     }
 
     public record Actor(String issuer, String subject, UUID correlation) {}

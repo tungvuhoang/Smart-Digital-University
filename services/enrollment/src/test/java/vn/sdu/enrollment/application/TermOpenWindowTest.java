@@ -22,4 +22,14 @@ class TermOpenWindowTest {
         assertEquals("REGISTRATION_CLOSED", assertThrows(TermOpenService.Rejected.class,
                 () -> TermOpenService.verifyWindow(close, open, close)).code());
     }
+
+    @Test
+    void closingAtClosingMicrosecondIsAllowed() {
+        assertEquals("CLOSING_NOT_ALLOWED_YET", assertThrows(TermOpenService.Rejected.class,
+                () -> TermCloseService.requireDue(close.minusNanos(1000), close)).code());
+        assertDoesNotThrow(() -> TermCloseService.requireDue(close, close));
+        assertEquals(RegistrationValidation.Failure.REGISTRATION_CLOSED,
+                assertThrows(RegistrationValidation.Rejected.class, () ->
+                        RegistrationValidation.requireOpen("OPEN", close.toInstant(), open.toInstant(), close.toInstant())).failure());
+    }
 }

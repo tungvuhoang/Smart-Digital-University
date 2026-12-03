@@ -60,17 +60,27 @@ public final class StudentClient {
     // The resource server verifies the JWT. Invoke after syntax and the committed-result
     // lookup, on a blocking worker, before entering Enrollment's write transaction.
     public Evidence prepare(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
+        return lookup(caller, deadline, subject ->
+                serviceToken(correlation, deadline, "student.identity.read student.eligibility.read").flatMap(token ->
+                    identity(subject, correlation, deadline, token).flatMap(id ->
+                            eligibility(id, correlation, deadline, token))));
+    }
+
+    public UUID resolveIdentity(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
+        return lookup(caller, deadline, subject -> serviceToken(correlation, deadline, "student.identity.read")
+                .flatMap(token -> identity(subject, correlation, deadline, token)));
+    }
+
+    private <T> T lookup(Jwt caller, RegistrationDeadline deadline,
+                         java.util.function.Function<String, Mono<T>> request) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Student lookup requires a call outside the transaction");
         }
         String subject = requireStudent(caller);
         try {
-            var evidence = serviceToken(correlation, deadline).flatMap(token ->
-                    identity(subject, correlation, deadline, token).flatMap(id ->
-                            eligibility(id, correlation, deadline, token)))
-                    .timeout(deadline.remaining()).block();
-            if (evidence == null || deadline.remaining().isZero()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
-            return evidence;
+            T result = request.apply(subject).timeout(deadline.remaining()).block();
+            if (result == null || deadline.remaining().isZero()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+            return result;
         } catch (Rejected rejection) {
             throw rejection;
         } catch (RuntimeException failure) {
@@ -90,12 +100,12 @@ public final class StudentClient {
         return subject;
     }
 
-    private Mono<String> serviceToken(UUID correlation, RegistrationDeadline deadline) {
+    private Mono<String> serviceToken(UUID correlation, RegistrationDeadline deadline, String scope) {
         return identityProvider.post().uri(tokenEndpoint)
                 .header("X-Correlation-Id", correlation.toString())
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(BodyInserters.fromFormData("grant_type", "client_credentials").with("client_id", "enrollment")
-                        .with("client_secret", secret).with("scope", "student.identity.read student.eligibility.read"))
+                        .with("client_secret", secret).with("scope", scope))
                 .exchangeToMono(response -> response.statusCode().value() == 200 ? response.bodyToMono(byte[].class)
                         : response.releaseBody().then(Mono.error(STUDENT_SERVICE_UNAVAILABLE.reject())))
                 .map(JSON::readTree)
