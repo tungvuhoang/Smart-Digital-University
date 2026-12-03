@@ -1,5 +1,21 @@
 # Bằng chứng thực thi S0/S1
 
+## Fast-track Development — governance amendment · 2026-12-03
+
+Project Owner phê duyệt ngày 2026-12-03 trên baseline `18f633d` với working tree sạch và T-001–T-031 đã PASS. Constitution tăng từ 2.0.0 lên 2.1.0. Amendment cập nhật `AGENTS.md` §1 và §5, hai bản Constitution, `specs/s0-s1/plan.md`, `specs/s0-s1/tasks.md` và thêm [ADR Fast-track Development](../adr/adr-fast-track-development.md).
+
+Re-review xác nhận bốn batch đúng phạm vi đã duyệt và mỗi batch cần chỉ thị riêng. Targeted gate cho phép chuyển tiếp trong cùng batch với evidence `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Root gate và các gate riêng vẫn bắt buộc trước khi đánh dấu hoàn tất. Điều kiện verified completion của T-043 yêu cầu root kiểm chứng T-040–T-042 trước khi bắt đầu T-043. Root riêng của T-043 kết thúc Batch 4. SDD §33 và runbook CI phù hợp với quy trình mới. Cả 43 dòng task, gồm acceptance criteria và 31 ô đã hoàn thành, giống baseline. T-032 vẫn mở. ADR-01–10, NV-01–24, AT-01–160, production code, business contracts và test oracle giữ nguyên.
+
+| Kiểm tra | Exit | Kết quả |
+|---|---:|---|
+| `resolve-template.ps1 constitution-template -Json` qua PowerShell | 0 | Resolve được scaffold Constitution. Không thay đổi template. |
+| Đối chiếu PowerShell với HEAD | 0 | Xác nhận 43 dòng task, 4 batch, trạng thái evidence, Constitution I–V và phạm vi chỉ gồm governance. |
+| `fc.exe /b .specify\memory\constitution.md specs\constitution.md` | 0 | Hai bản Constitution giống từng byte. `ConstitutionMirrorTest` cũng PASS trong root. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 193/193 PASS từ 42 báo cáo Surefire/Failsafe, 0 failure, 0 error, 0 skip. Foundation smoke chạy 2/2 trên PostgreSQL/RabbitMQ thật. Gate báo cáo hạ tầng đạt. |
+| `git -c core.safecrlf=false diff --check` | 0 | Diff đạt kiểm tra khoảng trắng. |
+
+Môi trường Windows, Java 21, Maven Wrapper, Docker Desktop, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Root gate này xác minh amendment. Mỗi batch S1 chờ chỉ thị thực thi riêng.
+
 ## T-031 — PASS · 2026-12-03
 
 Baseline `cc117fd`. Chủ dự án duyệt mã lỗi và thời điểm đọc DB clock khi thiếu hàng. Quyết định được đồng bộ vào [SDD §13.4–13.5](../sdd/SDD-v2.0.md#134-registration-algorithm), [Spec](../../specs/s0-s1/spec.md#4-business-policies--edge-case-oracle), [Plan](../../specs/s0-s1/plan.md#1-constitution-check-and-correction-gate) và [ADR](../adr/sdd-v2.0-corrections.md#registration-error-precedence-t-031). Hai bản OpenAPI Enrollment hiện hành đã chứa tất cả mã lỗi được duyệt.

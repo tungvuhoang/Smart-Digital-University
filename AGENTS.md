@@ -1,13 +1,15 @@
 # AGENTS.md — SDU Codex Execution Contract
 
-Version: 2.0 | Scope: toàn bộ repository | Normative: MUST / MUST NOT
+Version: 2.1 | Scope: toàn bộ repository | Normative: MUST / MUST NOT
 
 ## 1. Authority and stop rules
-- Đọc `docs/sdd/SDD-v2.0.md`, `.specify/memory/constitution.md`, `specs/s0-s1/spec.md`, `plan.md`, `tasks.md`, ADR và contracts liên quan trước mọi thay đổi. `specs/constitution.md` phải byte-identical với bản `.specify/memory/constitution.md`.
+- Trước khi sửa, đọc các phần liên quan trong `docs/sdd/SDD-v2.0.md`, `.specify/memory/constitution.md`, `specs/s0-s1/spec.md`, `plan.md`, `tasks.md`, ADR và contracts. Với batch đã được chỉ thị thực thi, đọc nguồn chung một lần trước task đầu và đọc bổ sung khi phạm vi task, nguồn quy phạm hoặc phát hiện mới đòi hỏi. `specs/constitution.md` phải byte-identical với bản `.specify/memory/constitution.md`.
 - SDD/constitution/contract là quy phạm; không có quyền tự giải quyết xung đột. Nếu thiếu file, chưa được duyệt một correction trong plan §1, hoặc contract/requirement bất nhất: DỪNG task bị ảnh hưởng, ghi ID, đường dẫn, điều khoản, bằng chứng và quyết định cần chủ dự án duyệt. Không sửa baseline để làm test pass.
 - Không tự bổ sung API, domain event, service, rule, trạng thái hoặc dependency; không thay đổi nghiệp vụ, transaction boundary, schema hay test oracle ngoài task. Không dùng stub cho chức năng được tuyên bố hoàn tất; không TODO, fake success, nuốt exception hoặc bỏ qua failing test.
 
 Phê duyệt C-01–C-15 và các quyết định đi kèm ngày 2026-11-26 được truy vết tại `docs/adr/sdd-v2.0-corrections.md`.
+
+Fast-track Development được Project Owner phê duyệt ngày 2026-12-03 tại [ADR Fast-track Development](docs/adr/adr-fast-track-development.md). Amendment chỉ điều chỉnh quy trình thực thi và thời điểm root verification. Mỗi batch cần chỉ thị thực thi riêng.
 
 ## 2. Repository and boundaries
 - Đúng 5 domain services `services/student`, `services/catalog`, `services/enrollment`, `services/billing`, `services/analytics`; đúng 1 integration layer `integrations/camel-esb`. `apps/web`, `apps/gateway`, `external/legacy-accounting-soap` là supporting apps, không domain mới.
@@ -32,12 +34,13 @@ Phê duyệt C-01–C-15 và các quyết định đi kèm ngày 2026-11-26 đư
 - Tách API/application/domain/adapters/security; không shared JPA entity. Shared contract-generated DTO được phép. Test fixtures không bypass business constraints. Gateway không tự retry mutations; services tự verify JWT, ownership, scope.
 
 ## 5. Sequential execution protocol
-1. Chỉ chạy S0 trước S1. Trong `specs/s0-s1/tasks.md`, chọn đúng task chưa hoàn thành đầu tiên có dependencies đã verified; không parallelize, không tự nhảy task. Nếu task tiếp theo bị blocked, dừng, không làm task sau để lách gate.
+1. Hoàn thành S0 gate trước S1. Trong `specs/s0-s1/tasks.md`, thực hiện task theo thứ tự, không parallelize hoặc nhảy task. Dependencies phải verified, trừ predecessor đạt targeted gate trong cùng batch đã được Project Owner chỉ thị thực thi theo bước 5. Dependencies ngoài batch và prerequisite yêu cầu verified completion vẫn cần root gate. Khi một task bị blocked, dừng tiến độ tại task đó.
 2. Trước edit: `git status --short`, đọc task, contract, invariant, test IDs; lập danh sách file dự định sửa. Không reset/stash/xóa thay đổi của người dùng. Không dùng destructive commands (`docker compose down -v`, `git reset --hard`, force push, drop database) nếu không có phê duyệt riêng.
 3. Viết test oracle trước implementation; chạy red khi applicable, implement nhỏ nhất, chạy green. Với mỗi task chạy JUnit 5 + Testcontainers trên PostgreSQL/RabbitMQ thật (kể cả task docs/config: chạy smoke test suite đã bootstrap). T-001 là ngoại lệ bootstrap vật lý: tạo harness và chạy nó ngay trong T-001 trước khi tick; nếu Docker không chạy, T-001 BLOCKED. Không thay Testcontainers bằng H2/mock.
-4. Windows PowerShell: từ root ` .\mvnw.cmd -B -ntp clean verify ` (bỏ khoảng trắng ngoài command). Maven Surefire chạy `*Test`, Failsafe chạy `*IT` ở integration-test/verify; fail nếu zero tests trong harness hoặc test bị skip. Chạy cả module suite liên quan và root verification; `npm ci`, `npm run build` cho thay đổi web. `docker compose -f infra/compose/compose.yaml config --quiet` cho thay đổi Compose; chạy actual smoke khi task yêu cầu. Không tick khi command fail/timeout/skip hoặc dependency chưa ready.
-5. Ghi `docs/runbooks/task-evidence.md`: task ID, git diff summary, test commands, exit codes, counts, AT IDs, môi trường, lỗi còn lại. Không dựng số liệu. Chỉ đánh dấu `[x]` khi mọi AC và checks pass. Không commit/push nếu user chưa yêu cầu. Không tuyên bố S1 pass AT-08 billing assertion (S2) hoặc AT remote (S3).
-6. Sau mỗi task trả báo cáo: task, changed files, commands, results, invariants verified, next task hoặc blocker. Không tự chạy sprint tiếp theo nếu chưa có gate và chỉ thị thực thi. Không sửa acceptance expected result để che lỗi.
+4. Mỗi task phải qua targeted tests, module suite liên quan và kiểm thử infrastructure thật ở bước 3. Maven Surefire chạy `*Test` và Failsafe chạy `*IT` ở integration-test/verify. Nếu quality gate hiện hành không hỗ trợ lượt targeted hợp lệ, chạy full verification cho task. Giữ guard chống zero tests, tests bị skip và mọi gate riêng, gồm `npm ci` và `npm run build` cho web, `docker compose -f infra/compose/compose.yaml config --quiet` cho Compose và actual smoke khi task yêu cầu.
+5. Ghi evidence riêng theo task trong `docs/runbooks/task-evidence.md` gồm ID, diff, lệnh, exit codes, test counts, AT IDs, môi trường và lỗi còn lại. Sau khi targeted gate đạt và còn chờ root, ghi đúng `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Trạng thái này chỉ cho phép bắt đầu task phụ thuộc kế tiếp trong cùng batch đã được chỉ thị, sau khi các prerequisite còn lại đã đạt. Chỉ đánh dấu `[x]` và tuyên bố PASS hoàn toàn sau khi mọi AC, gate riêng và root verification áp dụng cho task đều đạt.
+6. Chạy `.\mvnw.cmd -B -ntp clean verify` từ root cho task độc lập và cuối mỗi batch. Giữ nguyên sprint gates và chạy root sớm hơn nếu prerequisite hoặc gate riêng yêu cầu. Evidence từng task có thể tham chiếu kết quả root chung của batch đã bao phủ thay đổi đó. Nếu targeted gate hoặc root gate fail, timeout hoặc có test bị skip, dừng tiến độ, sửa lỗi rồi kiểm chứng lại trước khi tiếp tục. Không bypass quality gate, giảm assertion hoặc sửa acceptance expected result để che lỗi.
+7. Báo cáo sau mỗi task gồm file đã sửa, lệnh, kết quả, invariants đã xác minh và task kế tiếp hoặc blocker. Dừng cuối batch và chờ chỉ thị riêng cho batch tiếp theo. Sprint sau chỉ được bắt đầu khi sprint gate đạt và có chỉ thị thực thi. Giữ AT-08 billing assertion (S2) và AT remote (S3) ở đúng phạm vi. Không commit/push nếu user chưa yêu cầu.
 
 ## 6. Security and verification
 - S0 xác minh chính xác 12 tên JSON Schema theo SDD §32, event identity, AsyncAPI references và semantics. S1 ghi evidence audit/metrics theo T-016–T-043 từ hành vi ứng dụng thực tế.

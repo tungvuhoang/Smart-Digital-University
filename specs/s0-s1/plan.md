@@ -1,6 +1,6 @@
 # Technical Implementation Plan — S0–S1
 
-Baseline: SDD v2.0 | Feature: specs/s0-s1 | Status: reference design, runtime verification pending | Sequential execution only.
+Baseline: SDD v2.0, Constitution 2.1.0 | Feature: specs/s0-s1 | Status: reference design, runtime verification pending | Sequential execution.
 
 ## 1. Constitution check and correction gate
 ADR-01–10 and NV-01–24 remain binding. The Project Owner approved C-01–C-15 and the resolution of analysis findings C1, C2, C3, A1 and E1 on 2026-11-26. See the [approval and traceability record](../../docs/adr/sdd-v2.0-corrections.md).
@@ -31,12 +31,16 @@ The [ADR-02 supplement](../../docs/adr/adr-02-invoice-sync-and-alert-evidence.md
 
 The [T-031 approval](../../docs/adr/sdd-v2.0-corrections.md#registration-error-precedence-t-031) clarifies C-07/C-08 for POST registration. A valid matching projection received before its term row and manifest is 409 SECTION_NOT_READY. Unknown or mismatched resources are 404 RESOURCE_NOT_FOUND.
 
+The [Fast-track Development ADR](../../docs/adr/adr-fast-track-development.md) records the Project Owner's 2026-12-03 governance amendment and approved S1 batches. The execution contract in AGENTS.md and the gates and batch boundaries in tasks.md govern their use. Each batch requires its own execution instruction.
+
 ## 2. Project and technology
 Root Maven reactor: apps/gateway, services/student, services/catalog, services/enrollment, services/billing, services/analytics, integrations/camel-esb, external/legacy-accounting-soap, tests/infrastructure. Later modules may be source-free Maven modules until their sprint; no fake business APIs. Each active module packages api/application/domain/adapters.persistence/adapters.messaging/security/config. Shared contract DTO allowed; shared domain persistence forbidden.
 
 Java21 LTS, Maven Wrapper, Spring Boot BOM, compatible Spring Cloud BOM, Camel Spring Boot/CXF BOM, Spring AMQP, PostgreSQL, Flyway, React/TypeScript/Vite, npm lock, Keycloak, RabbitMQ quorum. T-003 verifies exact version/digest matrix, effective POM, startup compatibility, JDK/Node/Maven/npm/Docker; no latest/version ranges. Moodle 4.5 compatibility target from SDD. No exact dependency set asserted compatible before verification. Official references: https://spring.io/projects/spring-cloud/ ; https://camel.apache.org/download/ ; https://www.rabbitmq.com/docs/quorum-queues ; https://www.postgresql.org/docs/current/explicit-locking.html .
 
-Surefire JUnit5 `*Test`, Failsafe JUnit5 `*IT` integration-test/verify. Root ` .\mvnw.cmd -B -ntp clean verify ` (without outer spaces). Actual PostgreSQL/RabbitMQ Testcontainers on every task, even docs/config; no H2, no skip; T-001 first bootstraps actual harness. Web changes `npm ci` + `npm run build`.
+Write the test oracle first and run red where applicable. Each task runs targeted tests, relevant module verification and actual PostgreSQL/RabbitMQ Testcontainers, including smoke tests for docs/config. Surefire runs JUnit 5 `*Test` and Failsafe runs `*IT` at integration-test/verify. T-001 bootstraps the actual harness. Web changes require `npm ci` and `npm run build`. Use full verification for a task if the existing quality gate cannot validate a targeted run.
+
+For an authorized batch, read the shared normative sources once and supplement them as needed. Execute tasks sequentially. Per-task evidence may record `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING` after the targeted gate. That status can unblock only the next dependent task in the same authorized batch, with all other prerequisites satisfied. Full PASS and `[x]` require root `.\mvnw.cmd -B -ntp clean verify` and all applicable gates. Run root verification for standalone tasks, at the batch end and earlier where required by a prerequisite or gate. In Batch 4, verify T-040–T-042 at root before T-043 starts. T-043's own root verification closes Batch 4 and remains part of the S1 gate. A failing targeted or root gate halts progress until corrected and reverified. Keep separate evidence per task with references to a shared root result when it covers the task. No H2 substitution, skipped tests, weakened assertions or gate bypass.
 
 ## 3. Infrastructure
 Compose profile foundation: PostgreSQL, RabbitMQ, Keycloak, gateway smoke. Profile s1 adds active Student, Catalog, Enrollment, Billing fee-policy. One internal network, durable volumes; expose web/gateway/Keycloak HTTPS only. No public DB/broker ports. Later domain queues exist before any publisher and accumulate events until consumers implemented. No `down -v` in ordinary operation. S0 records actual machine memory/CPU, connection pool, JVM limits, exact image digests.

@@ -1,11 +1,24 @@
 # Tasks — SDU S0–S1
 
-Baseline: SDD v2.0, constitution 2.0.0, spec.md, plan.md. The approved SDD is at docs/sdd/SDD-v2.0.md. Task checkboxes record verified completion. T-002 synchronizes the approved decisions. No `[P]` tasks: strict sequential execution. Dependency chain is explicit; each task depends on the immediately preceding verified task plus the listed semantic dependencies. Task size is one independently verifiable change. Do not start S1 before S0 gate; do not start S2 after S1 gate without owner instruction.
+Baseline: SDD v2.0, Constitution 2.1.0, spec.md, plan.md. The approved SDD is at docs/sdd/SDD-v2.0.md. Task checkboxes record verified completion. T-002 synchronizes the approved design decisions. Every task follows the immediately preceding task and its listed semantic dependencies. Execute tasks one at a time and in order. S1 starts after the S0 gate. S2 requires the S1 gate and a separate owner instruction.
 
 ## Universal completion gate (applies to every task)
-- Read AGENTS, constitution, spec, plan and exact contracts. Run `git status --short`; preserve user changes. Read the approved correction and decision record at docs/adr/sdd-v2.0-corrections.md. If normative sources conflict or required approval or source is missing, stop the affected task.
-- Write named tests first where applicable; run red, implement, green. Every task runs root ` .\mvnw.cmd -B -ntp clean verify ` (without outer spaces), Surefire + Failsafe and actual PostgreSQL/RabbitMQ Testcontainers smoke; no skipped tests. For configuration-only task, smoke still mandatory. T-001 creates harness and runs it before completion; no exception allowing an untested completed task. Tests listed below are required names or equivalent clearly traceable methods. For Compose changes run `docker compose -f infra/compose/compose.yaml config --quiet` and actual smoke as required. For frontend changes run `npm ci` and `npm run build`. Fail/timeout/no Docker = blocked.
-- Record task ID, exact changed files, command, exit code, tests count, AT mapping, environment and unresolved issues in `docs/runbooks/task-evidence.md`. Only mark `[x]` after all AC pass. No test suppression, weakening assertions or fabricated results. Partial S1 assertions for AT-08/13 marked partial; S2/S3/S4 deferred, not pass.
+- Read AGENTS, Constitution, applicable SDD, spec, plan, ADRs and exact contracts before edits. For an authorized batch, read shared sources once and supplement them as needed. Run `git status --short` and preserve user changes. If normative sources conflict or required approval or source is missing, stop the affected task.
+- Write named tests first where applicable, run red, implement and run green. Each task requires targeted tests, relevant module verification and real PostgreSQL/RabbitMQ Testcontainers, including smoke for docs/config. T-001 creates and runs the harness before completion. Keep required tests listed below or clearly traceable equivalents, and keep all individual gates. For Compose changes run `docker compose -f infra/compose/compose.yaml config --quiet` and actual smoke as required. For frontend changes run `npm ci` and `npm run build`. If the current quality gate cannot validate a targeted run, run full verification. Failures, timeouts and skipped tests block progression until corrected and reverified. Keep the existing quality gates and assertions.
+- Record separate evidence per task in `docs/runbooks/task-evidence.md` with task ID, exact changes, commands, exit codes, counts, AT mappings, environment and unresolved issues. When the targeted gate passes and root is outstanding, record `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Only mark `[x]` or declare full PASS after all AC and applicable gates pass, including root `.\mvnw.cmd -B -ntp clean verify`. Run root verification for standalone tasks, at the end of each authorized batch and earlier where required by a separate gate or prerequisite. Batch members may reference the same root evidence where it covers each task. S1 AT-08/13 claims remain partial, with S2/S3/S4 effects deferred.
+
+## Approved S1 batches
+
+The [Fast-track Development ADR](../../docs/adr/adr-fast-track-development.md) records the 2026-12-03 approval. Each batch requires a separate Project Owner execution instruction. Within that batch, the next dependent task can start while the predecessor awaits root verification if its targeted gate passed and all other prerequisites are satisfied. Dependencies outside the batch and prerequisites that explicitly require verified completion still need full PASS.
+
+| Batch | Tasks |
+|---|---|
+| 1 | T-032–T-033 |
+| 2 | T-034–T-035 |
+| 3 | T-036–T-039 |
+| 4 | T-040–T-043 |
+
+T-043 requires all preceding S0/S1 tasks to be verified. In Batch 4, run a root gate for T-040–T-042 before starting T-043. T-043 retains its own root and S1 handoff gates.
 
 **Durable audit test criteria.** For designated administrative and sensitive commands, verify issuer/subject, action, resourceId when known, correlationId, timestamp, outcome and reason when required. Exercise success, business rejection after rollback when DB is available and mandatory insert failure. Check the operational error when DB is unavailable and verify secret redaction. Cross-service lifecycle tests assert distinct verified actor identities and one propagated correlationId.
 

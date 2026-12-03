@@ -1,6 +1,6 @@
 # SDU Constitution
 
-Version: 2.0.0 | Ratified: 2026-11-26 (SDD v2.0 design approval) | Implementation: pending
+Version: 2.1.0 | Ratified: 2026-11-26 (SDD v2.0 design approval) | Last amended: 2026-12-03
 
 ## Principles — Non-negotiable
 
@@ -68,9 +68,15 @@ REST OpenAPI 3.1, events AsyncAPI 3 + JSON Schema 2020-12, SOAP WSDL 1.1/XSD 1.0
 ### VI. Verification and delivery
 JUnit 5 + Testcontainers PostgreSQL/RabbitMQ; real Keycloak security checks; real Moodle/independent SOAP for their acceptance gates; deterministic latch/barrier race tests, fault injection and data assertions. No H2 substitution; no disabled/skipped/fabricated test results. 50 concurrent healthy p95 < 2s; 100 last-seat exact one; >=95% healthy integration SUCCESS <60s; report hardware and failures. Sequential tasks per AGENTS; no S1 until S0 gate; S2/S3 effects deferred explicitly, not claimed tested. Release requires applicable AT-01–160, contracts, migrations, security, performance, recovery, docs, no open P0/P1.
 
+Every task must retain test-first execution, targeted tests, relevant module verification and real infrastructure checks. Use full verification when the existing quality gate cannot validate a targeted run. Test assertions and quality gates remain mandatory.
+
+The Project Owner approved Fast-track Development on 2026-12-03 as a governance amendment, recorded in `docs/adr/adr-fast-track-development.md`. Each owner-designated batch requires a separate execution instruction. Execute tasks in dependency order, one at a time. Read relevant normative sources once for the batch and supplement that reading as needed. A task with a successful targeted gate may record `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING` and satisfy a dependency for the next task in the same authorized batch, subject to any explicit verified-completion prerequisite. Full PASS and completion checkboxes require all acceptance criteria and applicable gates, including root verification.
+
+Run root clean verification at the end of each authorized batch and for tasks executed individually. Preserve earlier verification required by an explicit prerequisite, a task-specific gate or a sprint gate. Record evidence for each task and reference the applicable shared root run where appropriate. A failed targeted or root gate halts progress until corrected and reverified. Specification conflict stop rules, scope boundaries and sprint authorization remain mandatory.
+
 ## Governance
 The Project Owner ratified C-01–C-15 and the companion S0/S1 contract, audit and observability decisions on 2026-11-26. The approval record at `docs/adr/sdd-v2.0-corrections.md` maps these decisions to the frozen architecture and business invariants. SDD §32 defines the exact twelve event schema filenames, identities and reference matching required at the S0 gate.
 
 Successful idempotent commands persist resource ID, canonical request hash, original status, body and stable headers atomically with the local effect. A deferred constraint prevents committing incomplete claims. Successful mandatory audits commit with the local effect. Audit insertion failure rolls back that local effect. Durable rejection audit follows rollback when the database is available. Actor identity comes from verified authentication or trusted scheduler configuration with correlation across service boundaries. S1 gate evidence includes the application-derived metrics and alert specified in T-026–T-043.
 
-SDD v2.0, this constitution and approved contracts are normative together. Conflicts block the affected task. Amendment requires explicit project-owner approval, ADR/FD revision, impacted SRS/SDD/contract/migration/test updates and re-review before code. No silent amendment. `specs/constitution.md` is a byte-identical mirror of `.specify/memory/constitution.md`; CI checks equality. A feature spec/plan/tasks cannot override this constitution. Every PR/task evidence maps requirements, invariants, tests and changes. Design approval does not imply runtime verification.
+SDD v2.0, this constitution and approved contracts are normative together. Conflicts block the affected task. Amendment requires explicit Project Owner approval, a recorded ADR/FD decision, updates to impacted sources and re-review before implementation. Architecture and business changes require corresponding SRS/SDD, contract, migration and test updates where impacted. The 2026-12-03 amendment affects execution governance. ADR-01–10, NV-01–24, AT-01–160, acceptance criteria, security, transaction boundaries, database ownership and business contracts remain binding. No silent amendment. Version amendments using semantic versioning. `specs/constitution.md` is a byte-identical mirror of `.specify/memory/constitution.md`; CI checks equality. A feature spec/plan/tasks cannot override this constitution. Every PR/task evidence maps requirements, invariants, tests and changes. Design approval does not imply runtime verification.
