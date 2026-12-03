@@ -2809,6 +2809,8 @@ Transaction:
 
 The total command deadline is five seconds including identity and token calls, measured using a monotonic clock. The eligibility call has a two-second timeout. At the authoritative decision, checkedAt must be at or before decisionTime and decisionTime must be at or before checkedAt plus five seconds. Monotonic evidence age must also be at most five seconds. Future or expired evidence returns 503 ELIGIBILITY_EXPIRED.
 
+If a mandatory row is absent and the full lock sequence cannot be completed, read PostgreSQL `clock_timestamp()` immediately after detecting the absence and apply both eligibility freshness checks before returning the resource error. This terminal rejection does not create replacement rows or make business mutations. A lock timeout, deadlock or infrastructure failure is handled under §13.8. Any request that can succeed still checks freshness after acquiring all required locks in the specified order.
+
 If any step fails before commit:
 
 - Roll back registration.
@@ -2835,6 +2837,8 @@ For valid authenticated requests, business checks use this priority:
 10. Section capacity exhausted.
 
 Transport validation and authentication take precedence over business checks.
+
+For registration, an otherwise valid section projection for the expected term with both the manifest and term row pending returns 409 SECTION_NOT_READY after eligibility validation. A genuinely unknown term or section, or a section outside the expected term, returns 404 RESOURCE_NOT_FOUND. The expected term is resolved by Enrollment. The request body continues to contain only sectionId.
 
 ## 13.6. Cancellation Algorithm
 

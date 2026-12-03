@@ -25,6 +25,14 @@ Approved by the SDU Project Owner on 2026-11-26 following the S0/S1 consistency 
 
 S0 acceptance continues to require the remaining REST and SOAP contracts, version locks, infrastructure and offline Moodle REST contract verification. The [ADR-08 supplement](adr-08-moodle-verification-gates.md) records the 2026-11-27 decision to verify actual Moodle capabilities in S3 before adapter implementation.
 
+## Registration error precedence (T-031)
+
+On 2026-12-03 the Project Owner approved the following clarification of C-07 and C-08 for POST registration.
+
+- A valid local section projection for the expected term with both its manifest and term row pending returns 409 SECTION_NOT_READY. An unknown resource or a section outside the expected term returns 404 RESOURCE_NOT_FOUND. Enrollment derives the expected term internally.
+- Keep eligibility ahead of resource rejection. If a required row is absent and prevents taking all locks, sample PostgreSQL `clock_timestamp()` immediately after detecting the absence. Reject future or expired evidence with 503 ELIGIBILITY_EXPIRED before the resource error. This branch performs no business mutation or replacement row insertion.
+- For a potentially successful registration, check eligibility freshness after all required locks. Lock timeout, deadlock and infrastructure failure do not count as absence. Existing error mappings, TTL, and lock order apply.
+
 ## Student subject path parameter (T-017)
 
 On 2026-11-27 the Project Owner approved an exception to SDD §16.1 under ADR-02 for `GET /internal/v1/students/by-sub/{sub}`. The subject is opaque, case-sensitive ASCII of length 1–255. Treat it as one percent-encoded path segment, decode once, and preserve its exact value. Resolve it only under the configured issuer after verifying the caller's service token, audience, scope and service identity. Business UUIDs, Gateway authorization and NV-01–NV-24 retain their approved rules. Both Student OpenAPI files carry the same exception.

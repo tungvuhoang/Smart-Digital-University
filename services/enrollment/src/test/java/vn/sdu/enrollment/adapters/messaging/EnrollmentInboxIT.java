@@ -8,11 +8,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -38,6 +40,12 @@ import org.testcontainers.utility.MountableFile;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
+import vn.sdu.enrollment.adapters.persistence.TermOpenRepository;
+import vn.sdu.enrollment.application.RegistrationDecision;
+import vn.sdu.enrollment.application.RegistrationValidation;
+import vn.sdu.enrollment.application.RegistrationValidation.Evidence;
+import vn.sdu.enrollment.application.RegistrationValidation.Failure;
+import vn.sdu.enrollment.application.RegistrationValidation.Rejected;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -307,6 +315,112 @@ class EnrollmentInboxIT {
                 assertTrue(delivery.getMessageProperties().isRedelivered());
                 channel.basicNack(delivery.getMessageProperties().getDeliveryTag(), false, false);
             }
+        }
+    }
+
+    @Nested
+    class RegistrationValidationIT {
+        @Test
+        void missingRowsUseDatabaseClockBeforeResourceMapping() throws Exception {
+            var term = UUID.randomUUID();
+            var section = UUID.randomUUID();
+            deliver(sectionEvent(section, term, 2, 40));
+            var repository = new TermOpenRepository(jdbc);
+            var decision = new RegistrationDecision(repository);
+            var transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
+
+            transaction.executeWithoutResult(status -> {
+                UUID projected = jdbc.queryForObject("SELECT term_id FROM catalog_projection WHERE section_id=?",
+                        UUID.class, section);
+                boolean termPresent = Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS (SELECT FROM enrollment_terms WHERE term_id=?)", Boolean.class, term));
+                assertFalse(termPresent);
+                var active = new Evidence(UUID.randomUUID(), 1, repository.clock().toInstant(), System.nanoTime());
+                var expired = new Evidence(active.studentId(), 1, active.checkedAt().minusSeconds(6), System.nanoTime());
+                assertEquals(Failure.SECTION_NOT_READY, assertThrows(Rejected.class,
+                        () -> decision.requireResources(term, projected, termPresent, active)).failure());
+                assertEquals(Failure.RESOURCE_NOT_FOUND, assertThrows(Rejected.class,
+                        () -> decision.requireResources(UUID.randomUUID(), projected, false, active)).failure());
+                assertEquals(Failure.RESOURCE_NOT_FOUND, assertThrows(Rejected.class,
+                        () -> decision.requireResources(UUID.randomUUID(), null, false, active)).failure());
+                assertEquals(Failure.ELIGIBILITY_EXPIRED, assertThrows(Rejected.class,
+                        () -> decision.requireResources(term, projected, termPresent, expired)).failure());
+                assertEquals(Failure.ELIGIBILITY_EXPIRED, assertThrows(Rejected.class,
+                        () -> decision.requireResources(UUID.randomUUID(), null, false, expired)).failure());
+            });
+            assertNull(termStatus(term));
+            assertEquals(0, count("SELECT count(*) FROM registrations WHERE section_id=?", section));
+            assertEquals(0, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", section));
+        }
+
+        @Test
+        void evidenceExpiresAfterWaitingOnRealTermLock() throws Exception {
+            validateAfterTermLockWait(true);
+        }
+
+        @Test
+        void freshEvidenceReachesWindowValidationAfterTermLockWait() throws Exception {
+            validateAfterTermLockWait(false);
+        }
+
+        private void validateAfterTermLockWait(boolean expire) throws Exception {
+            UUID term = UUID.randomUUID();
+            var published = sectionEvent(UUID.randomUUID(), term, 2, 40);
+            var prepared = preparedEvent(term, published);
+            deliverReadiness(prepared);
+            deliverReadiness(published);
+            assertEquals("READY", termStatus(term));
+            var repository = new TermOpenRepository(jdbc);
+            var decision = new RegistrationDecision(repository);
+            var transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
+            var backend = new ArrayBlockingQueue<Integer>(1);
+            var bounds = new ArrayBlockingQueue<Instant>(1);
+
+            try (var worker = Executors.newSingleThreadExecutor();
+                 var blocker = dataSource.getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var lock = blocker.prepareStatement("SELECT term_id FROM enrollment_terms WHERE term_id=? FOR UPDATE")) {
+                    lock.setObject(1, term);
+                    assertTrue(lock.executeQuery().next());
+                }
+                var checked = repository.clock().toInstant().minusMillis(expire ? 4500 : 0);
+                var evidence = new Evidence(UUID.randomUUID(), 1, checked, System.nanoTime());
+                var outcome = worker.submit(() -> assertThrows(Rejected.class, () -> transaction.executeWithoutResult(status -> {
+                    repository.boundWaits();
+                    bounds.add(repository.clock().toInstant());
+                    backend.add(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    jdbc.queryForObject("SELECT term_id FROM enrollment_terms WHERE term_id=? FOR SHARE", UUID.class, term);
+                    var state = jdbc.queryForObject("""
+                            SELECT lifecycle_status, registration_open_at, registration_close_at
+                            FROM enrollment_terms WHERE term_id=?
+                            """, (row, index) -> new RegistrationValidation.TermState(row.getString(1),
+                            row.getObject(2, java.time.OffsetDateTime.class).toInstant(),
+                            row.getObject(3, java.time.OffsetDateTime.class).toInstant()), term);
+                    decision.validateLocked(evidence, state,
+                            new RegistrationValidation.LockedSection(true, false, false, List.of(), List.of(), 0, 3, true));
+                })).failure());
+                try {
+                    var pid = backend.poll(2, TimeUnit.SECONDS);
+                    assertNotNull(pid);
+                    var beforeLock = bounds.remove();
+                    RegistrationValidation.requireFresh(evidence, beforeLock, System.nanoTime());
+                    var observeUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+                    while (count("SELECT cardinality(pg_blocking_pids(?))", pid) == 0) {
+                        assertTrue(System.nanoTime() < observeUntil, "Expected enrollment term row lock wait");
+                        Thread.sleep(5);
+                    }
+                    if (expire) {
+                        while (!repository.clock().toInstant().isAfter(checked.plusSeconds(5))) Thread.sleep(5);
+                    }
+                } finally {
+                    blocker.rollback();
+                }
+                var close = Instant.parse(prepared.required("data").required("registrationCloseAt").asString());
+                Failure lifecycleError = repository.clock().toInstant().isBefore(close)
+                        ? Failure.REGISTRATION_NOT_OPEN : Failure.REGISTRATION_CLOSED;
+                assertEquals(expire ? Failure.ELIGIBILITY_EXPIRED : lifecycleError, outcome.get(3, TimeUnit.SECONDS));
+            }
+            assertEquals(0, count("SELECT count(*) FROM registrations WHERE term_id=?", term));
         }
     }
 
@@ -638,16 +752,20 @@ class EnrollmentInboxIT {
         }
 
         private void deliver(ObjectNode event) throws Exception {
-            String route = PREPARED.equals(event.required("eventType").asString()) ? PREPARED_ROUTE : SECTION_ROUTE;
-            var metrics = new SimpleMeterRegistry();
-            try (var connection = broker.newConnection()) {
-                try (var channel = connection.createChannel()) {
-                    new InboxListener(readinessProcessor(metrics), metrics)
-                            .onMessage(publishAndGet(channel, event, route), channel);
-                }
-                try (var probe = connection.createChannel()) {
-                    assertNull(probe.basicGet(InboxEventValidator.QUEUE, false));
-                }
+            deliverReadiness(event);
+        }
+    }
+
+    private static void deliverReadiness(ObjectNode event) throws Exception {
+        String route = PREPARED.equals(event.required("eventType").asString()) ? PREPARED_ROUTE : SECTION_ROUTE;
+        var metrics = new SimpleMeterRegistry();
+        try (var connection = broker.newConnection()) {
+            try (var channel = connection.createChannel()) {
+                new InboxListener(readinessProcessor(metrics), metrics)
+                        .onMessage(publishAndGet(channel, event, route), channel);
+            }
+            try (var probe = connection.createChannel()) {
+                assertNull(probe.basicGet(InboxEventValidator.QUEUE, false));
             }
         }
     }

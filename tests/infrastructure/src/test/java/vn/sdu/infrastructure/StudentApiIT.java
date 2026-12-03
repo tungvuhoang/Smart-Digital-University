@@ -1,5 +1,7 @@
 package vn.sdu.infrastructure;
 
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -9,14 +11,17 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -265,6 +270,120 @@ class StudentApiIT {
     private static JsonNode ok(HttpResponse<String> reply) {
         assertEquals(200, reply.statusCode(), reply.body());
         return JSON.readTree(reply.body());
+    }
+
+    @Nested
+    class StudentClientIT {
+        @Test
+        void activeUsesVerifiedStudentIdentity() throws Exception {
+            assertEquals("200 " + STUDENT_ID + " 1", probe(origin, userToken, validBody()));
+        }
+
+        @Test
+        void inactive422() throws Exception {
+            var token = foundation.studentToken("sdu-test-student-inactive");
+            assertTrue(probe(origin, token, validBody()).startsWith("422 STUDENT_INACTIVE "));
+        }
+
+        @Test
+        void unknownIdentity404() throws Exception {
+            var token = foundation.studentToken("sdu-test-student-002");
+            assertTrue(probe(origin, token, validBody()).startsWith("404 RESOURCE_NOT_FOUND "));
+        }
+
+        @Test
+        void rejectsWrongRoleAndClientProvidedIdentity() throws Exception {
+            assertTrue(probe(origin, foundation.academicAdminToken(), validBody()).startsWith("403 FORBIDDEN "));
+            String body = """
+                    {"sectionId":"%s","studentId":"%s"}
+                    """.formatted(UUID.randomUUID(), INACTIVE_ID).strip();
+            assertTrue(probe(origin, userToken, body).startsWith("400 INVALID_REQUEST "));
+        }
+
+        @Test
+        void timeout503NoWrite() throws Exception {
+            String database = "jdbc:postgresql://%s:%d/enrollment_db".formatted(postgres.getHost(), postgres.getMappedPort(5432));
+            var secrets = directory.resolve("db");
+            Flyway.configure().dataSource(database, "enrollment_migration", Files.readString(secrets.resolve("enrollment_migration")))
+                    .locations("filesystem:" + ROOT.resolve("services/enrollment/src/main/resources/db/migration")).load().migrate();
+
+            var reachedEligibility = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var proxy = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            proxy.createContext("/internal/v1/students/", exchange -> {
+                try (exchange) {
+                    if (exchange.getRequestURI().getPath().equals("/internal/v1/students/" + STUDENT_ID + "/eligibility")) {
+                        reachedEligibility.countDown();
+                        release.await(10, TimeUnit.SECONDS);
+                        return;
+                    }
+                    var request = HttpRequest.newBuilder(origin.resolve(exchange.getRequestURI()))
+                            .header("Authorization", exchange.getRequestHeaders().getFirst("Authorization"))
+                            .header("X-Correlation-Id", exchange.getRequestHeaders().getFirst("X-Correlation-Id"))
+                            .timeout(Duration.ofSeconds(3)).GET().build();
+                    var response = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    exchange.sendResponseHeaders(response.statusCode(), response.body().length);
+                    exchange.getResponseBody().write(response.body());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            proxy.start();
+            try {
+                var response = probe(URI.create("http://localhost:" + proxy.getAddress().getPort()), userToken, validBody());
+                assertEquals(0, reachedEligibility.getCount(), "The eligibility request must reach the fault injector");
+                assertTrue(response.startsWith("503 STUDENT_SERVICE_UNAVAILABLE "), response);
+                long elapsed = Long.parseLong(response.split(" ")[2]);
+                assertTrue(elapsed >= 2_000 && elapsed < 5_000, response);
+            } finally {
+                release.countDown();
+                proxy.stop(0);
+            }
+            try (var connection = DriverManager.getConnection(database, "enrollment_runtime",
+                    Files.readString(secrets.resolve("enrollment_runtime")))) {
+                try (var statement = connection.createStatement();
+                     var result = statement.executeQuery("""
+                             SELECT (SELECT count(*) FROM registrations) + (SELECT count(*) FROM student_term_state)
+                                    + (SELECT count(*) FROM seat_ledger) + (SELECT count(*) FROM enrollment_pair_state)
+                                    + (SELECT count(*) FROM idempotency_requests) + (SELECT count(*) FROM outbox_events)
+                             """)) {
+                    assertTrue(result.next());
+                    assertEquals(0, result.getLong(1));
+                }
+            }
+        }
+
+        private String validBody() {
+            return """
+                    {"sectionId":"%s"}
+                    """.formatted(UUID.randomUUID()).strip();
+        }
+
+        private String probe(URI studentAddress, String token, String body) throws Exception {
+            var module = ROOT.resolve("services/enrollment/target");
+            var output = Files.createTempFile(directory, "registration-probe-", ".log");
+            var launcher = new ProcessBuilder(
+                    Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Dloader.path=" + module.resolve("test-classes"),
+                    "-Dloader.main=vn.sdu.enrollment.security.StudentClientProbe", "-cp",
+                    module.resolve("enrollment-service-0.1.0-SNAPSHOT.jar").toString(),
+                    "org.springframework.boot.loader.launch.PropertiesLauncher", issuer,
+                    directory.resolve("foundation/tls/issuer-ca.pem").toString(), studentAddress.toString(),
+                    directory.resolve("foundation/migration/SDU_ENROLLMENT_CLIENT_SECRET").toString(),
+                    UUID.randomUUID().toString()).redirectErrorStream(true).redirectOutput(output.toFile());
+            launcher.environment().put("SDU_PROBE_USER_TOKEN", token);
+            launcher.environment().put("SDU_PROBE_BODY", body);
+            var process = launcher.start();
+            try {
+                assertTrue(process.waitFor(25, TimeUnit.SECONDS), "Enrollment validation probe did not finish");
+                assertEquals(0, process.exitValue(), () -> read(output));
+                return Files.readAllLines(output).stream().filter(line -> line.startsWith("PROBE_RESULT "))
+                        .map(line -> line.substring("PROBE_RESULT ".length())).findFirst()
+                        .orElseThrow(() -> new AssertionError(read(output)));
+            } finally {
+                if (process.isAlive()) process.destroyForcibly();
+            }
+        }
     }
 
     private static String read(Path file) {

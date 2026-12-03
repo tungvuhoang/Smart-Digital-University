@@ -1,5 +1,33 @@
 # Bằng chứng thực thi S0/S1
 
+## T-031 — PASS · 2026-12-03
+
+Baseline `cc117fd`. Chủ dự án duyệt mã lỗi và thời điểm đọc DB clock khi thiếu hàng. Quyết định được đồng bộ vào [SDD §13.4–13.5](../sdd/SDD-v2.0.md#134-registration-algorithm), [Spec](../../specs/s0-s1/spec.md#4-business-policies--edge-case-oracle), [Plan](../../specs/s0-s1/plan.md#1-constitution-check-and-correction-gate) và [ADR](../adr/sdd-v2.0-corrections.md#registration-error-precedence-t-031). Hai bản OpenAPI Enrollment hiện hành đã chứa tất cả mã lỗi được duyệt.
+
+- DTO `RegistrationCreate.java` dùng bộ đọc JSON nghiêm ngặt của `EnrollmentHttp.java`. Payload chỉ nhận `sectionId` và key được kiểm tra cú pháp. `StudentClient.java`, `StudentClientConfiguration.java` và `RegistrationDeadline.java` lấy issuer/subject từ JWT đã xác minh, xác thực role STUDENT và dùng credential Enrollment yêu cầu hai scope Student. Các call dùng chung hạn 5 giây và eligibility tối đa 2 giây trước write transaction. Client dùng `SDU_ENROLLMENT_STUDENT_BASE_URL` và `SDU_ENROLLMENT_CLIENT_SECRET_FILE`.
+- `RegistrationValidation.java` và `RegistrationDecision.java` kiểm tra TTL 5 giây bằng `clock_timestamp()` và đồng hồ đơn điệu. Nhánh thiếu hàng kiểm tra TTL trước `409 SECTION_NOT_READY` cho projection đến trước manifest hoặc `404 RESOURCE_NOT_FOUND` cho tài nguyên không xác định hay sai kỳ. Lỗi truy cập DB được truyền lên. Luồng đủ hàng sử dụng giá trị đọc sau khóa để kiểm tra TTL, OPEN, `[openAt, closeAt)`, snapshot, trùng section/course, lịch, tối đa 24 tín chỉ và sức chứa.
+- `EnrollmentValidationTest.java` bao phủ AT-04, AT-41–43 và AT-100 ở cấp validator. `EnrollmentInboxIT.RegistrationValidationIT` chạy trên PostgreSQL/RabbitMQ thật, bao phủ projection đến trước manifest, kỳ không xác định, sai kỳ và TTL còn hạn hoặc hết hạn khi thiếu hàng và khi chờ khóa kỳ. `StudentApiIT.StudentClientIT` gọi Student thật với token Keycloak qua `StudentClientProbe.java`, xác minh ACTIVE, INACTIVE, role, identity không ánh xạ, body có studentId và AT-07 với bảng nghiệp vụ Enrollment không phát sinh hàng. `OpenApiContractTest.java` xác minh mã lỗi ở cả hai OpenAPI Enrollment. Kiểm thử ở cấp thành phần T-031. Khẳng định acceptance qua endpoint ghi danh và đầy đủ chuỗi khóa thuộc T-033.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl services/enrollment -Dtest=EnrollmentValidationTest test` | 1 → 0 | Red thiếu lớp triển khai; lượt green đầu đạt 10/10. |
+| `mvnw.cmd -B -ntp -pl services/enrollment -Dtest=EnrollmentValidationTest '-Dit.test=EnrollmentInboxIT$RegistrationValidationIT' verify` | 1 | 10 unit đạt, một trong hai ca tích hợp thất bại do fixture gửi manifest qua handler section. Đã sửa fixture dùng route/handler readiness. |
+| `mvnw.cmd -B -ntp -pl services/enrollment clean verify` | 0 | 41/41 PASS, gồm 14 unit và 27 IT. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dtest=OpenApiContractTest -Dit.test=StudentApiIT clean verify` | 1 | Lượt sau khi sửa truyền JSON cho probe trên Windows đạt 9 unit và 12 IT. Gate báo cáo dừng vì bộ lọc không chạy `ConstitutionMirrorTest`. Root chạy đầy đủ gate. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 193/193 PASS, 0 failure, 0 error, 0 skip từ 42 báo cáo XML. Gate báo cáo hạ tầng đạt. |
+| `fc.exe /b .specify\memory\constitution.md specs\constitution.md` và `git -c core.safecrlf=false diff --check` | 0 | Hai bản Constitution giống từng byte. Diff đạt kiểm tra khoảng trắng. |
+
+Môi trường Windows, Microsoft OpenJDK 21.0.9+10, Maven Wrapper với Maven 3.9.11, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. T-032 và T-033 vẫn chờ thực thi. Không còn blocker T-031.
+
+## T-031 — BLOCKED · 2026-12-03
+
+Baseline `cc117fd`, working tree clean trước khi ghi evidence. Prerequisite script xác định `specs/s0-s1`, exit 0. Hai bản Constitution cùng SHA-256. T-017 và T-030 đã được đánh dấu PASS trong baseline.
+
+- **Mã lỗi khi snapshot đến trước manifest.** [Spec §4](../../specs/s0-s1/spec.md#4-business-policies--edge-case-oracle) quy định kỳ không xác định trả `404 RESOURCE_NOT_FOUND`, đồng thời quy định section đã biết đang chờ manifest trả `409 SECTION_NOT_READY` cho registration. [SDD §13.5](../sdd/SDD-v2.0.md#135-error-priority) xếp missing resource trước lỗi snapshot. Trong [`EnrollmentInboxIT.ReadinessIT.snapshotFirst`](../../services/enrollment/src/test/java/vn/sdu/enrollment/adapters/messaging/EnrollmentInboxIT.java#L330), section được áp dụng trước manifest và `termStatus(term)` vẫn null. `TermPreparedHandler.insertManifest` chỉ tạo `enrollment_terms` khi nhận manifest. C-08 trong ADR phê duyệt mã 409 cho availability, chưa chỉ rõ ưu tiên của POST registration khi section đã biết và chưa có hàng term.
+- **TTL khi thiếu hàng để khóa.** SDD §13.5 đặt eligibility failure trước missing resource. SDD §13.4 bước 3–10 và C-07 yêu cầu kiểm tra `checkedAt` với `clock_timestamp()` sau các khóa nghiệp vụ. Khi section hoặc term chưa có, không thể lấy đủ các khóa đó. Với Student trả ACTIVE nhưng `checkedAt` đã cũ, baseline chưa quy định cách lấy thời điểm quyết định để chọn giữa `503 ELIGIBILITY_EXPIRED` và lỗi resource/manifest.
+
+Quyết định cần chủ dự án phê duyệt cho POST registration: xác định mã lỗi khi có section projection nhưng chưa có hàng term, và xác định thứ tự cùng nguồn timestamp kiểm tra TTL khi hàng bắt buộc để khóa chưa tồn tại. Giữ T-031 mở theo AGENTS.md §1. Diff chỉ thêm evidence. Chưa triển khai và chưa chạy targeted tests hoặc root `clean verify`. Chưa xác nhận AT-04, AT-07, AT-41–43 và AT-100 cho T-031.
+
 ## T-030 — PASS · 2026-12-03
 
 Baseline `7f67af7`, giữ thay đổi T-028/T-029 trong working tree và xác minh hai bản Constitution cùng SHA-256. Enrollment thêm `EnrollmentApplication.java`, `application.yaml` và cấu hình đóng gói trong POM. `EnrollmentHttp.java`, `EnrollmentSecurity.java` và `TermOpenController.java` thực thi contract nội bộ. `TermOpenService.java`, `TermOpenRepository.java` và `TermOpenedOutbox.java` khóa term, cập nhật lifecycle, ghi audit và outbox. `ReadinessConditions.java` dùng chung điều kiện với `TermReadiness.java`.

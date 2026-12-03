@@ -86,6 +86,21 @@ class OpenApiContractTest {
     }
 
     @Test
+    void registrationValidationUsesExistingErrorContract() {
+        JsonNode active = YAML.readTree(OPENAPI.resolve("enrollment-s0-s1-v1.yaml").toFile());
+        for (var doc : List.of(document("enrollment"), active)) {
+            var responses = doc.required("paths").required("/api/v1/registrations").required("post").required("responses");
+            for (var error : List.of("404 RESOURCE_NOT_FOUND", "409 SECTION_NOT_READY", "422 STUDENT_INACTIVE",
+                    "503 ELIGIBILITY_EXPIRED", "503 STUDENT_SERVICE_UNAVAILABLE")) {
+                var response = responses.required(error.substring(0, 3));
+                assertTrue(response.required("description").asString().contains(error.substring(4)), error);
+                assertEquals("#/components/schemas/Error",
+                        response.required("content").required("application/json").required("schema").required("$ref").asString());
+            }
+        }
+    }
+
+    @Test
     void studentSubjectsAreOpaqueAsciiInBothContracts() {
         JsonNode canonical = document("student");
         JsonNode active = YAML.readTree(OPENAPI.resolve("student-s0-s1-v1.yaml").toFile());

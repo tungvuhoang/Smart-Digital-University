@@ -17,6 +17,7 @@ import reactor.core.publisher.Mono;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.sdu.enrollment.application.TermOpenService.Rejected;
 
@@ -55,11 +56,16 @@ public final class EnrollmentHttp implements WebFilter {
     }
 
     static void requireEmptyObject(byte[] content) {
+        if (!readObject(content).isEmpty()) throw invalid();
+    }
+
+    static JsonNode readObject(byte[] content) {
         if (content == null) throw invalid();
         try {
             var text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(content));
             var body = JSON.readTree(text.toString());
-            if (body == null || !body.isObject() || !body.isEmpty()) throw invalid();
+            if (body == null || !body.isObject()) throw invalid();
+            return body;
         } catch (JacksonException | CharacterCodingException malformed) {
             throw invalid();
         }

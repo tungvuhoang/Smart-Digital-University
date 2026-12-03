@@ -1,0 +1,186 @@
+package vn.sdu.enrollment.adapters.http;
+
+import io.netty.channel.ChannelOption;
+import io.netty.handler.ssl.SslContext;
+import io.netty.handler.ssl.SslContextBuilder;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.util.UriUtils;
+import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import vn.sdu.enrollment.application.RegistrationDeadline;
+import vn.sdu.enrollment.application.RegistrationValidation.Evidence;
+import vn.sdu.enrollment.application.RegistrationValidation.Rejected;
+
+import static vn.sdu.enrollment.application.RegistrationValidation.Failure.*;
+
+public final class StudentClient {
+    private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final Set<String> IDENTITY_FIELDS = Set.of("studentId", "issuer", "subject");
+    private static final Set<String> ELIGIBILITY_FIELDS = Set.of("studentId", "status", "eligible", "statusVersion", "checkedAt");
+
+    private final URI studentAddress;
+    private final URI tokenEndpoint;
+    private final String issuer;
+    private final String secret;
+    private final WebClient student;
+    private final WebClient identityProvider;
+
+    public StudentClient(String studentAddress, String issuer, Resource issuerCa, String secret) throws Exception {
+        this.studentAddress = address(studentAddress, false);
+        var issuerAddress = address(issuer, true);
+        this.issuer = issuer;
+        tokenEndpoint = URI.create(issuerAddress.toString().replaceFirst("/$", "") + "/protocol/openid-connect/token");
+        if (secret.isBlank()) throw new IllegalArgumentException("Enrollment service credential is empty");
+        this.secret = secret;
+        try (var certificate = issuerCa.getInputStream()) {
+            var tls = SslContextBuilder.forClient().trustManager(certificate).build();
+            identityProvider = client(tls);
+            student = client("https".equals(this.studentAddress.getScheme()) ? tls : null);
+        }
+    }
+
+    // The resource server verifies the JWT. Invoke after syntax and the committed-result
+    // lookup, on a blocking worker, before entering Enrollment's write transaction.
+    public Evidence prepare(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Student lookup requires a call outside the transaction");
+        }
+        String subject = requireStudent(caller);
+        try {
+            var evidence = serviceToken(correlation, deadline).flatMap(token ->
+                    identity(subject, correlation, deadline, token).flatMap(id ->
+                            eligibility(id, correlation, deadline, token)))
+                    .timeout(deadline.remaining()).block();
+            if (evidence == null || deadline.remaining().isZero()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+            return evidence;
+        } catch (Rejected rejection) {
+            throw rejection;
+        } catch (RuntimeException failure) {
+            throw STUDENT_SERVICE_UNAVAILABLE.reject();
+        }
+    }
+
+    private String requireStudent(Jwt caller) {
+        Object realm = caller.getClaims().get("realm_access");
+        String subject = caller.getSubject();
+        if (!"sdu-web".equals(caller.getClaimAsString("azp")) || !issuer.equals(caller.getClaimAsString("iss"))
+                || !(realm instanceof Map<?, ?> claims) || !(claims.get("roles") instanceof List<?> roles)
+                || !roles.contains("STUDENT")
+                || subject == null || !subject.matches("[\\x00-\\x7F]{1,255}")) {
+            throw FORBIDDEN.reject();
+        }
+        return subject;
+    }
+
+    private Mono<String> serviceToken(UUID correlation, RegistrationDeadline deadline) {
+        return identityProvider.post().uri(tokenEndpoint)
+                .header("X-Correlation-Id", correlation.toString())
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(BodyInserters.fromFormData("grant_type", "client_credentials").with("client_id", "enrollment")
+                        .with("client_secret", secret).with("scope", "student.identity.read student.eligibility.read"))
+                .exchangeToMono(response -> response.statusCode().value() == 200 ? response.bodyToMono(byte[].class)
+                        : response.releaseBody().then(Mono.error(STUDENT_SERVICE_UNAVAILABLE.reject())))
+                .map(JSON::readTree)
+                .map(body -> {
+                    var token = text(body, "access_token");
+                    if (token.isBlank() || !"Bearer".equalsIgnoreCase(text(body, "token_type"))) {
+                        throw STUDENT_SERVICE_UNAVAILABLE.reject();
+                    }
+                    return token;
+                }).timeout(deadline.studentTimeout());
+    }
+
+    private Mono<UUID> identity(String subject, UUID correlation, RegistrationDeadline deadline, String token) {
+        String segment = UriUtils.encode(subject, StandardCharsets.UTF_8).replace(".", "%2E");
+        String query = UriUtils.encode(issuer, StandardCharsets.UTF_8);
+        var uri = studentAddress.resolve("/internal/v1/students/by-sub/" + segment + "?issuer=" + query);
+        return get(uri, correlation, token).map(body -> {
+            requireFields(body, IDENTITY_FIELDS);
+            if (!issuer.equals(text(body, "issuer")) || !subject.equals(text(body, "subject"))) {
+                throw STUDENT_SERVICE_UNAVAILABLE.reject();
+            }
+            var rawId = text(body, "studentId");
+            var id = UUID.fromString(rawId);
+            if (!id.toString().equals(rawId)) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+            return id;
+        }).timeout(deadline.studentTimeout());
+    }
+
+    private Mono<Evidence> eligibility(UUID id, UUID correlation, RegistrationDeadline deadline, String token) {
+        long requestStarted = System.nanoTime();
+        return get(studentAddress.resolve("/internal/v1/students/" + id + "/eligibility"), correlation, token)
+                .map(body -> {
+                    requireFields(body, ELIGIBILITY_FIELDS);
+                    String status = text(body, "status");
+                    JsonNode eligible = body.path("eligible");
+                    JsonNode version = body.path("statusVersion");
+                    String checkedAt = text(body, "checkedAt");
+                    if (!id.toString().equals(text(body, "studentId")) || !eligible.isBoolean()
+                            || !version.isIntegralNumber() || !version.canConvertToLong()
+                            || version.asLong() < 1 || version.asLong() > 9_007_199_254_740_991L
+                            || !checkedAt.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z")) {
+                        throw STUDENT_SERVICE_UNAVAILABLE.reject();
+                    }
+                    Instant checked = Instant.parse(checkedAt);
+                    if ("INACTIVE".equals(status) && !eligible.asBoolean()) throw STUDENT_INACTIVE.reject();
+                    if (!"ACTIVE".equals(status) || !eligible.asBoolean()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+                    return new Evidence(id, version.asLong(), checked, requestStarted);
+                }).timeout(deadline.studentTimeout());
+    }
+
+    private Mono<JsonNode> get(URI uri, UUID correlation, String token) {
+        return student.get().uri(uri).headers(headers -> headers.setBearerAuth(token))
+                .header("X-Correlation-Id", correlation.toString()).accept(MediaType.APPLICATION_JSON)
+                .exchangeToMono(response -> response.bodyToMono(byte[].class).map(JSON::readTree).map(body -> {
+                    if (response.statusCode().value() == 200) return body;
+                    if (response.statusCode().value() == 404 && "RESOURCE_NOT_FOUND".equals(body.path("code").asString(""))) {
+                        throw RESOURCE_NOT_FOUND.reject();
+                    }
+                    throw STUDENT_SERVICE_UNAVAILABLE.reject();
+                }).switchIfEmpty(Mono.error(STUDENT_SERVICE_UNAVAILABLE.reject())));
+    }
+
+    private static String text(JsonNode body, String key) {
+        var value = body.path(key);
+        if (!value.isString()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+        return value.asString();
+    }
+
+    private static void requireFields(JsonNode body, Set<String> fields) {
+        if (!body.isObject() || !fields.equals(Set.copyOf(body.propertyNames()))) throw STUDENT_SERVICE_UNAVAILABLE.reject();
+    }
+
+    private static WebClient client(SslContext tls) {
+        var transport = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000);
+        if (tls != null) transport = transport.secure(ssl -> ssl.sslContext(tls));
+        return WebClient.builder().clientConnector(new ReactorClientHttpConnector(transport))
+                .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(65_536)).build();
+    }
+
+    private static URI address(String value, boolean httpsRequired) {
+        var uri = URI.create(value);
+        if (!("https".equals(uri.getScheme()) || (!httpsRequired && "http".equals(uri.getScheme())))
+                || uri.getHost() == null || uri.getUserInfo() != null || uri.getFragment() != null || uri.getQuery() != null) {
+            throw new IllegalArgumentException("Invalid configured Student or issuer address");
+        }
+        return uri;
+    }
+}
