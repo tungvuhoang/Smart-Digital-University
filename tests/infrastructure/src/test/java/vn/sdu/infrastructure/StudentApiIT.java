@@ -450,6 +450,7 @@ class StudentApiIT {
                             rejectedTrace));
                     assertEquals(1, metric(enrollmentAddress, "accepted", ""));
                     assertEquals(1, metric(enrollmentAddress, "rejected", "?tag=code:ALREADY_ENROLLED"));
+                    verifyRegistrationReads(enrollmentAddress, section, registration, original.required("termId").asString());
 
                     db.setAutoCommit(false);
                     sql(db, """
@@ -618,6 +619,49 @@ class StudentApiIT {
                     .header("Idempotency-Key", key).header("X-Correlation-Id", correlation.toString())
                     .POST(HttpRequest.BodyPublishers.ofString(JSON.createObjectNode().put("sectionId", section.toString()).toString()));
             return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        private void verifyRegistrationReads(URI address, UUID section, UUID registration, String term) throws Exception {
+            var availability = "/api/v1/sections/" + section + "/availability";
+            for (var token : List.of(userToken, foundation.academicAdminToken())) {
+                var result = okStatus(enrollmentRead(address, availability, token), 200);
+                assertEquals(1, result.required("usedSeats").asInt());
+                assertEquals(1, result.required("availableSeats").asInt());
+                assertEquals("OPEN", result.required("registrationStatus").asString());
+                Instant.parse(result.required("asOf").asString());
+            }
+            assertEquals(403, enrollmentRead(address, availability, foundation.financeAdminToken()).statusCode());
+
+            String list = "/api/v1/registrations/me?termId=" + term + "&status=ACTIVE&size=1";
+            var owned = okStatus(enrollmentRead(address, list, userToken), 200);
+            assertEquals(1, owned.required("totalElements").asInt());
+            var item = owned.required("items").required(0);
+            assertEquals(registration.toString(), item.required("registrationId").asString());
+            assertFalse(item.has("studentId"));
+            assertTrue(item.required("cancelledAt").isNull());
+            var other = foundation.studentToken("sdu-test-student-003");
+            var foreign = okStatus(enrollmentRead(address, list, other), 200);
+            assertEquals(0, foreign.required("totalElements").asInt());
+            assertTrue(foreign.required("items").isEmpty());
+            var unmapped = foundation.studentToken("sdu-test-student-002");
+            assertEquals("RESOURCE_NOT_FOUND", okStatus(enrollmentRead(address, list, unmapped), 404)
+                    .required("code").asString());
+            assertEquals("INVALID_REQUEST", okStatus(enrollmentRead(address,
+                    "/api/v1/registrations/me?size=101", userToken), 400).required("code").asString());
+
+            var ownership = "/internal/v1/registrations/" + registration + "/ownership";
+            var integration = foundation.serviceToken("integration", "enrollment.ownership.read");
+            assertEquals(STUDENT_ID, okStatus(enrollmentRead(address, ownership, integration), 200)
+                    .required("studentId").asString());
+            assertEquals(403, enrollmentRead(address, ownership, other).statusCode());
+            assertEquals(404, enrollmentRead(address, "/internal/v1/registrations/" + UUID.randomUUID()
+                    + "/ownership", integration).statusCode());
+        }
+
+        private HttpResponse<String> enrollmentRead(URI address, String path, String token) throws Exception {
+            var request = HttpRequest.newBuilder(address.resolve(path)).timeout(Duration.ofSeconds(8))
+                    .header("Authorization", "Bearer " + token).header("X-Student-Id", STUDENT_ID).GET().build();
+            return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         }
 
         private double metric(URI address, String metric, String query) throws Exception {

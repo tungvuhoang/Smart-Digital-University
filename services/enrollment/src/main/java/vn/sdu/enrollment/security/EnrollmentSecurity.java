@@ -5,6 +5,7 @@ import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -37,20 +38,31 @@ import vn.sdu.enrollment.api.EnrollmentHttp;
 @EnableWebFluxSecurity
 class EnrollmentSecurity {
     private static final String MANAGE_TERM = "enrollment.term.manage";
+    private static final String READ_TERM = "enrollment.term.read";
+    private static final String READ_SNAPSHOT = "enrollment.snapshot.read";
+    private static final String READ_OWNERSHIP = "enrollment.ownership.read";
+    private static final Map<String, Set<String>> SERVICE_SCOPES = Map.of(
+            "catalog", Set.of(MANAGE_TERM, READ_TERM),
+            "billing", Set.of(READ_TERM, READ_SNAPSHOT),
+            "analytics", Set.of(READ_TERM, READ_SNAPSHOT),
+            "integration", Set.of(READ_OWNERSHIP));
 
     @Bean
     SecurityWebFilterChain enrollmentFilterChain(ServerHttpSecurity http) {
         var converter = new ReactiveJwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
-            if ("sdu-web".equals(jwt.getClaimAsString("azp"))
+            String client = jwt.getClaimAsString("azp");
+            if ("sdu-web".equals(client)
                     && jwt.getClaims().get("realm_access") instanceof Map<?, ?> realm
-                    && realm.get("roles") instanceof List<?> roles && roles.contains("STUDENT")) {
-                return Flux.just(new SimpleGrantedAuthority("ROLE_STUDENT"));
+                    && realm.get("roles") instanceof List<?> roles) {
+                return Flux.just("STUDENT", "ACADEMIC_ADMIN").filter(roles::contains)
+                        .map(role -> new SimpleGrantedAuthority("ROLE_" + role));
             }
             String scopes = jwt.getClaimAsString("scope");
-            return "catalog".equals(jwt.getClaimAsString("azp")) && scopes != null
-                    && List.of(scopes.split(" ")).contains(MANAGE_TERM)
-                    ? Flux.just(new SimpleGrantedAuthority(MANAGE_TERM)) : Flux.empty();
+            if (client == null || scopes == null) return Flux.empty();
+            var allowed = SERVICE_SCOPES.getOrDefault(client, Set.of());
+            return Flux.fromArray(scopes.split(" ")).filter(allowed::contains).distinct()
+                    .map(SimpleGrantedAuthority::new);
         });
         return http.csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .requestCache(ServerHttpSecurity.RequestCacheSpec::disable)
@@ -62,6 +74,12 @@ class EnrollmentSecurity {
                         .hasAuthority(MANAGE_TERM)
                         .pathMatchers(HttpMethod.POST, "/api/v1/registrations").hasRole("STUDENT")
                         .pathMatchers(HttpMethod.DELETE, "/api/v1/registrations/*").hasRole("STUDENT")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/registrations/me").hasRole("STUDENT")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/sections/*/availability")
+                        .hasAnyRole("STUDENT", "ACADEMIC_ADMIN")
+                        .pathMatchers(HttpMethod.GET, "/internal/v1/terms/*/registration-status").hasAuthority(READ_TERM)
+                        .pathMatchers(HttpMethod.GET, "/internal/v1/terms/*/registrations").hasAuthority(READ_SNAPSHOT)
+                        .pathMatchers(HttpMethod.GET, "/internal/v1/registrations/*/ownership").hasAuthority(READ_OWNERSHIP)
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint((exchange, failure) -> unauthorized(exchange))

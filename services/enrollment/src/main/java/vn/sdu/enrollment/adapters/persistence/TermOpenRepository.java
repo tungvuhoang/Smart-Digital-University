@@ -32,11 +32,19 @@ public class TermOpenRepository {
     }
 
     public Optional<Term> lock(UUID id) {
+        return term(id, " FOR UPDATE");
+    }
+
+    public Optional<Term> find(UUID id) {
+        return term(id, "");
+    }
+
+    private Optional<Term> term(UUID id, String lockClause) {
         return jdbc.query("""
                 SELECT lifecycle_status,lifecycle_version,registration_open_at,registration_close_at,payment_due_at,
                     fee_policy_id,unit_price_vnd,ready_at,opened_at,closure_id,final_registration_count,final_snapshot_hash,closed_at
-                FROM enrollment_terms WHERE term_id=? FOR UPDATE
-                """, (row, index) -> new Term(id, row.getString(1), row.getLong(2), row.getObject(3, OffsetDateTime.class),
+                FROM enrollment_terms WHERE term_id=?""" + lockClause, (row, index) ->
+                new Term(id, row.getString(1), row.getLong(2), row.getObject(3, OffsetDateTime.class),
                 row.getObject(4, OffsetDateTime.class), row.getObject(5, OffsetDateTime.class), row.getObject(6, UUID.class),
                 row.getLong(7), row.getObject(8, OffsetDateTime.class), row.getObject(9, OffsetDateTime.class),
                 row.getObject(10, UUID.class), row.getObject(11, Integer.class), row.getString(12),
@@ -66,12 +74,12 @@ public class TermOpenRepository {
         audit(term, issuer, subject, correlation, "TERM_OPEN", outcome, reason);
     }
 
-    public void audit(UUID term, String issuer, String subject, UUID correlation, String action, String outcome, String reason) {
+    public void audit(UUID resource, String issuer, String subject, UUID correlation, String action, String outcome, String reason) {
         int inserted = jdbc.update("""
                 INSERT INTO audit_records (audit_id,actor_issuer,actor_subject,action,resource_id,correlation_id,outcome,reason)
                 VALUES (?,?,?,?,?,?,?,?)
-                """, UUID.randomUUID(), issuer, subject, action, term, correlation, outcome, reason);
-        if (inserted != 1) throw new IllegalStateException("Lifecycle audit was not persisted");
+                """, UUID.randomUUID(), issuer, subject, action, resource, correlation, outcome, reason);
+        if (inserted != 1) throw new IllegalStateException("Enrollment audit was not persisted");
     }
 
     public boolean blocked(UUID term) {

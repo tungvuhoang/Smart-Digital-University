@@ -1,5 +1,39 @@
 # Bằng chứng thực thi S0/S1
 
+## Fast-track Batch 3A — root verification PASS · 2026-12-03
+
+Project Owner chạy `.\mvnw.cmd -B -ntp clean verify` từ root. Maven exit 0, reactor 10/10 SUCCESS và required smoke report gate PASS. Lượt chạy mất 17 phút 44 giây và kết thúc lúc 18:33:02 UTC+07:00.
+
+Đối chiếu 50 báo cáo Surefire/Failsafe mới nhất xác nhận **250/250 PASS** gồm 42 unit và 208 IT, trong đó 92 IT thuộc module hạ tầng. Có 0 failure, 0 error và 0 skip. `EnrollmentReadIT` 6/6, `IntegrityIT` 8/8, `StudentApiIT.RegistrationEndpointIT` 1/1, `TermOpenIT.TermCloseEndpointIT` 3/3 và `FoundationSmokeIT` 2/2. File source/test thay đổi gần nhất có thời điểm ghi 17:47:52 UTC+07:00, trước lượt root. Constitution mirror trùng từng byte và `git diff --check` exit 0.
+
+## T-037 — PASS · 2026-12-03
+
+`CounterIntegrityChecker` dùng scheduler mặc định 30 giây và actor cấu hình cục bộ. Với mỗi kỳ READY/OPEN, transaction READ COMMITTED lấy khóa kỳ FOR UPDATE trước khi `EnrollmentIntegrityRepository` so sánh ledger và credits với các đăng ký ACTIVE. Block và audit commit cùng nhau. Evidence đầu tiên được giữ khi quét lại. Metric `sdu.enrollment.integrity.discrepancies` tăng sau commit theo số block mới. Cảnh báo vận hành dùng term ID và correlation ID. Guard POST, DELETE và đóng kỳ sử dụng các block theo scope đã có. Diff cho T-037 gồm hai lớp này, hàm audit dùng lại từ `TermOpenRepository` và `EnrollmentInboxIT.IntegrityIT`.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl services/enrollment clean test-compile` | 1 | Ca đỏ thiếu `CounterIntegrityChecker` và `EnrollmentIntegrityRepository`. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment clean verify` | 0 | 94/94 gồm 15 unit và 79 IT. `IntegrityIT` 8/8, không failure/error/skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FoundationSmokeIT verify` | 0 | 26/26 unit và 2/2 Foundation smoke, gate báo cáo hạ tầng đạt. |
+
+AT-150 trên Windows, Java 21, PostgreSQL 16.11 và RabbitMQ 4.1.4 thật qua Testcontainers. Fixture chỉ tiêm lỗi qua kết nối migration bảo trì. Kiểm tra phạm vi block theo section và student-term, POST/DELETE bị ảnh hưởng trả 503, yêu cầu ngoài scope và replay hợp lệ vẫn thành công, đóng kỳ bị chặn, giám sát đợi giao dịch giữ khóa chia sẻ, không tự sửa số đếm và không ghi đè evidence. Kiểm thử scheduler thực sự chạy, nhận đúng actor và reason, và lỗi audit rollback cả block, giữ metric không đổi. Root verification của Batch 3A đã PASS theo báo cáo ở trên.
+
+## T-036 — PASS · 2026-12-03
+
+`EnrollmentReadController`, `EnrollmentReads`, `EnrollmentReadRepository`, `TermOpenRepository` và `EnrollmentSecurity` phục vụ các GET đã có trong OpenAPI. SQL lọc student đã xác thực trước khi đếm và phân trang. Snapshot dùng các hàng ACTIVE bất biến theo NV-14/24, sắp theo UUID và tiếp tục sau registrationId trong cursor gắn closureId. Availability chỉ đọc ledger. ADR Fast-track, plan và tasks ghi ranh giới Batch 3A/3B theo chỉ thị của Project Owner.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -o -pl services/enrollment clean test-compile` | 1 | Ca đỏ thiếu `EnrollmentReads` và `EnrollmentReadRepository`. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment clean verify` | 0 | 86/86, gồm 15 unit và 71 IT. `EnrollmentReadIT` 6/6, không failure/error/skip. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure clean verify` | 1 | 26 unit đạt, 91/92 IT đạt. Ca HTTP dùng nhầm fixture cố ý thiếu ánh xạ Student, nhận 404 đúng hợp đồng. Đổi sang tài khoản có ánh xạ để kiểm tra owner filter và giữ một assertion 404 riêng cho fixture thiếu ánh xạ. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=StudentApiIT,FoundationSmokeIT verify` | 1 | Target cũ làm `StudentApiIT` lỗi nạp lớp `FoundationCompose`. Chạy lại clean để Maven biên dịch toàn bộ test classes. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure -Dfailsafe.runOrder=reversealphabetical clean verify` | 0 | 118/118 gồm 26 unit và 92 IT, không failure/error/skip. Gate báo cáo đạt. `StudentApiIT.RegistrationEndpointIT` 1/1, `TermOpenIT.TermCloseEndpointIT` 3/3 và `FoundationSmokeIT` 2/2. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment '-Dit.test=EnrollmentInboxIT$EnrollmentReadIT' clean verify` | 1 | Ca đỏ xác nhận cursor cũ chưa mã hóa đối tượng JSON canonical trong plan. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment clean verify` sau sửa cursor | 0 | 86/86, `EnrollmentReadIT` 6/6, kiểm tra cả cấu trúc canonical `{closureId,lastRegistrationId}`. Không failure/error/skip. |
+
+Windows, Java 21, Maven Wrapper, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0 thật. AT-22 kiểm tra owner filter trước pagination và tổng số bản ghi riêng của chủ sở hữu. AT-129 kiểm tra cursor khác closure, malformed cursor, closure mismatch, giới hạn 100, count và canonical digest qua các trang kể cả snapshot rỗng. Hai nhóm HTTP xác minh JWT/scope và phản hồi theo hợp đồng. Root verification của Batch 3A đã PASS theo báo cáo ở trên.
+
 ## Fast-track Batch 2 — root verification PASS · 2026-12-03
 
 `.\mvnw.cmd -B -ntp clean verify` tại root trả exit 0, reactor 10/10 thành công trong 17 phút 22 giây. Đối chiếu 48 báo cáo Surefire/Failsafe xác nhận **236/236 PASS** gồm 42 unit và 194 IT, 0 failure, 0 error, 0 skip. Gate báo cáo hạ tầng, kiểm tra hợp đồng, Constitution mirror, Compose config/smoke và Foundation smoke trên PostgreSQL/RabbitMQ thật đều đạt.

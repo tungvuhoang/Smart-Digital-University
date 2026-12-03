@@ -48,6 +48,10 @@ import vn.sdu.enrollment.application.RegistrationDeadline;
 import vn.sdu.enrollment.application.RegistrationIdempotency;
 import vn.sdu.enrollment.application.RegistrationCommand;
 import vn.sdu.enrollment.application.RegistrationCancellation;
+import vn.sdu.enrollment.application.EnrollmentReads;
+import vn.sdu.enrollment.application.CounterIntegrityChecker;
+import vn.sdu.enrollment.adapters.persistence.EnrollmentReadRepository;
+import vn.sdu.enrollment.adapters.persistence.EnrollmentIntegrityRepository;
 import vn.sdu.enrollment.application.TermCloseService;
 import vn.sdu.enrollment.application.TermOpenService;
 import vn.sdu.enrollment.adapters.persistence.RegistrationIdempotencyRepository;
@@ -1173,6 +1177,338 @@ class EnrollmentInboxIT {
                 assertTrue(System.nanoTime() < deadline, "Cancellation did not wait for student state");
                 Thread.sleep(5);
             }
+        }
+    }
+
+    @Nested
+    class IntegrityIT {
+        private static final String ISSUER = "urn:sdu:enrollment:test";
+        private static final String SUBJECT = "counter-integrity-test-scheduler";
+        private static final String METRIC = "sdu.enrollment.integrity.discrepancies";
+        private final RegistrationIT creation = new RegistrationIT();
+        private final TermCloseIT closing = new TermCloseIT();
+        private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+        private final CounterIntegrityChecker checker = new CounterIntegrityChecker(new EnrollmentIntegrityRepository(jdbc),
+                new TermOpenRepository(jdbc), new JdbcTransactionManager(dataSource), metrics, ISSUER, SUBJECT);
+
+        @Test
+        void detectSeatMismatch() throws Exception {
+            var section = closing.candidate();
+            var term = creation.openTerm(List.of(section));
+            creation.register(creation.request(section, UUID.randomUUID()));
+            assertEquals(0, checker.check(term.id()));
+            setSeats(section.id(), 2);
+            assertEquals(1, checker.check(term.id()));
+            assertBlock(term.id(), "SECTION", section.id(), "SEAT_COUNTER_MISMATCH", 1, 2);
+            assertEquals(1, metrics.counter(METRIC).count());
+        }
+
+        @Test
+        void detectCreditMismatch() throws Exception {
+            var section = closing.candidate();
+            var term = creation.openTerm(List.of(section));
+            var student = UUID.randomUUID();
+            creation.register(creation.request(section, student));
+            setCredits(term.id(), student, 4);
+            assertEquals(1, checker.check(term.id()));
+            assertBlock(term.id(), "STUDENT_TERM", student, "CREDIT_COUNTER_MISMATCH", 3, 4);
+            assertEquals(1, metrics.counter(METRIC).count());
+        }
+
+        @Test
+        void blockedMutation503() throws Exception {
+            var first = closing.candidate();
+            var second = creation.candidate(UUID.randomUUID(), 3, 4, "10:00:00", "11:00:00");
+            var term = creation.openTerm(List.of(first, second));
+            var student = UUID.randomUUID();
+            var original = creation.request(first, student);
+            var registration = creation.register(original).response().resourceId();
+            setSeats(first.id(), 2);
+            setCredits(term.id(), student, 4);
+            assertEquals(2, checker.check(term.id()));
+            var seatRejection = creation.request(first, UUID.randomUUID());
+            assertBlocked(() -> creation.register(seatRejection));
+            assertBlocked(() -> creation.register(creation.request(second, student)));
+            assertBlocked(() -> closing.cancel(registration, student, new JdbcTransactionManager(dataSource)));
+            assertEquals(0, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?",
+                    seatRejection.idempotency().identity().key()));
+            assertEquals(201, creation.register(creation.request(second, UUID.randomUUID())).response().status());
+            assertEquals(registration, creation.register(original).response().resourceId());
+            assertEquals(2, count("SELECT count(*) FROM registrations WHERE term_id=? AND status='ACTIVE'", term.id()));
+        }
+
+        @Test
+        void closeBlocked() throws Exception {
+            var term = closing.dueReady();
+            setSeats(term.sections().getFirst().id(), 1);
+            assertEquals(1, checker.check(term.id()));
+            var error = assertThrows(TermOpenService.Rejected.class, () -> closing.close(term.id()));
+            assertEquals(503, error.status());
+            assertEquals("RESOURCE_INTEGRITY_BLOCKED", error.code());
+            assertEquals("READY", termStatus(term.id()));
+            assertEquals(0, closing.closeEvents(term.id()));
+            assertFalse(new TermOpenRepository(jdbc).dueForClosing().contains(term.id()));
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND action='TERM_CLOSE'
+                        AND outcome='REJECTED' AND reason='RESOURCE_INTEGRITY_BLOCKED'
+                    """, term.id()));
+        }
+
+        @Test
+        void noAutoRepair() throws Exception {
+            var section = closing.candidate();
+            var term = creation.openTerm(List.of(section));
+            var student = UUID.randomUUID();
+            creation.register(creation.request(section, student));
+            setSeats(section.id(), 2);
+            setCredits(term.id(), student, 4);
+            assertEquals(2, checker.check(term.id()));
+            var original = jdbc.queryForList("SELECT * FROM integrity_blocks WHERE term_id=? ORDER BY scope", term.id());
+            assertEquals(0, checker.check(term.id()));
+            assertEquals(2, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", section.id()));
+            assertEquals(4, count("SELECT credits FROM student_term_state WHERE term_id=? AND student_id=?",
+                    term.id(), student));
+            assertEquals(original, jdbc.queryForList("SELECT * FROM integrity_blocks WHERE term_id=? ORDER BY scope", term.id()));
+            assertEquals(2, metrics.counter(METRIC).count());
+            assertEquals(2, count("SELECT count(*) FROM audit_records WHERE action='INTEGRITY_BLOCK' AND resource_id IN (?,?)",
+                    section.id(), student));
+        }
+
+        @Test
+        void exclusiveBarrierWaitsForAdmittedWriter() throws Exception {
+            var section = closing.candidate();
+            var term = creation.openTerm(List.of(section));
+            var gate = closing.new CommitGate();
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var writer = executor.submit(() -> creation.register(creation.request(section, UUID.randomUUID()), gate));
+                try {
+                    assertTrue(gate.admitted.await(5, TimeUnit.SECONDS));
+                    var reconciliation = executor.submit(() -> checker.check(term.id()));
+                    closing.awaitTermWait("FOR UPDATE");
+                    assertFalse(reconciliation.isDone());
+                    gate.finish.countDown();
+                    assertEquals(201, writer.get(5, TimeUnit.SECONDS).response().status());
+                    assertEquals(0, reconciliation.get(5, TimeUnit.SECONDS));
+                    assertEquals(0, metrics.counter(METRIC).count());
+                } finally {
+                    gate.finish.countDown();
+                }
+            }
+        }
+
+        @Test
+        void auditFailureRollsBackBlockAndMetric() throws Exception {
+            var term = closing.dueReady();
+            var section = term.sections().getFirst();
+            setSeats(section.id(), 1);
+            var owner = maintenance();
+            owner.execute("""
+                    ALTER TABLE audit_records ADD CONSTRAINT integrity_audit_failure
+                    CHECK (action <> 'INTEGRITY_BLOCK') NOT VALID
+                    """);
+            try {
+                assertThrows(org.springframework.dao.DataAccessException.class, () -> checker.check(term.id()));
+                assertEquals(0, count("SELECT count(*) FROM integrity_blocks WHERE term_id=?", term.id()));
+                assertEquals(0, metrics.counter(METRIC).count());
+                assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", section.id()));
+            } finally {
+                owner.execute("ALTER TABLE audit_records DROP CONSTRAINT integrity_audit_failure");
+            }
+            assertEquals(1, checker.check(term.id()));
+            assertBlock(term.id(), "SECTION", section.id(), "SEAT_COUNTER_MISMATCH", 0, 1);
+        }
+
+        @Test
+        void scheduledCheckPersistsBlock() throws Exception {
+            var term = closing.dueReady();
+            var section = term.sections().getFirst();
+            setSeats(section.id(), 1);
+            try (var context = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+                context.getEnvironment().getPropertySources().addFirst(new org.springframework.core.env.MapPropertySource(
+                        "integrity-fixture", Map.of("SDU_ENROLLMENT_INTEGRITY_INTERVAL_MS", "50",
+                        "SDU_ENROLLMENT_SCHEDULER_ISSUER", ISSUER, "SDU_ENROLLMENT_INTEGRITY_SCHEDULER_SUBJECT", SUBJECT)));
+                context.registerBean(org.springframework.jdbc.core.JdbcOperations.class, () -> jdbc);
+                context.registerBean(org.springframework.transaction.PlatformTransactionManager.class,
+                        () -> new JdbcTransactionManager(dataSource));
+                context.registerBean(io.micrometer.core.instrument.MeterRegistry.class, () -> metrics);
+                context.register(CounterIntegrityChecker.class, TermOpenRepository.class, EnrollmentIntegrityRepository.class);
+                context.refresh();
+                long limit = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+                while (count("SELECT count(*) FROM integrity_blocks WHERE term_id=?", term.id()) == 0
+                        || metrics.counter(METRIC).count() == 0) {
+                    assertTrue(System.nanoTime() < limit, "Scheduled integrity scan did not persist and report the incident");
+                    Thread.sleep(20);
+                }
+                assertBlock(term.id(), "SECTION", section.id(), "SEAT_COUNTER_MISMATCH", 0, 1);
+            }
+        }
+
+        private JdbcTemplate maintenance() throws Exception {
+            return new JdbcTemplate(new DriverManagerDataSource(dataSource.getUrl(), "enrollment_migration",
+                    Files.readString(secrets.resolve("enrollment_migration"))));
+        }
+
+        private void setSeats(UUID section, int used) throws Exception {
+            assertEquals(1, maintenance().update("UPDATE seat_ledger SET used_seats=? WHERE section_id=?", used, section));
+        }
+
+        private void setCredits(UUID term, UUID student, int credits) throws Exception {
+            assertEquals(1, maintenance().update("UPDATE student_term_state SET credits=? WHERE term_id=? AND student_id=?",
+                    credits, term, student));
+        }
+
+        private void assertBlock(UUID term, String scope, UUID resource, String reason, long expected, long observed) {
+            var row = jdbc.queryForMap("""
+                    SELECT reason,evidence::text AS evidence FROM integrity_blocks
+                    WHERE term_id=? AND scope=? AND resource_id=? AND resolved_at IS NULL
+                    """, term, scope, resource);
+            assertEquals(reason, row.get("reason"));
+            var evidence = JSON.readTree((String) row.get("evidence"));
+            assertEquals(expected, evidence.required("expected").asLong());
+            assertEquals(observed, evidence.required("observed").asLong());
+            assertEquals(1, count("""
+                    SELECT count(*) FROM audit_records WHERE resource_id=? AND action='INTEGRITY_BLOCK'
+                        AND actor_issuer=? AND actor_subject=? AND outcome='SUCCESS' AND reason=?
+                        AND correlation_id IS NOT NULL
+                    """, resource, ISSUER, SUBJECT, reason));
+        }
+
+        private void assertBlocked(org.junit.jupiter.api.function.Executable operation) {
+            var error = assertThrows(Rejected.class, operation);
+            assertEquals(Failure.RESOURCE_INTEGRITY_BLOCKED, error.failure());
+            assertEquals(503, error.failure().status());
+        }
+    }
+
+    @Nested
+    class EnrollmentReadIT {
+        private final RegistrationIT creation = new RegistrationIT();
+        private final TermCloseIT closing = new TermCloseIT();
+        private final EnrollmentReads reads = new EnrollmentReads(new EnrollmentReadRepository(jdbc),
+                new TermOpenRepository(jdbc));
+
+        @Test
+        void availabilityNotReservation() throws Exception {
+            var candidate = creation.candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00");
+            assertEquals("RESOURCE_NOT_FOUND", assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.availability(candidate.id())).code());
+            var pending = UUID.randomUUID();
+            deliverReadiness(sectionEvent(pending, UUID.randomUUID(), 2, 1));
+            assertEquals("SECTION_NOT_READY", assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.availability(pending)).code());
+            var term = creation.openTerm(List.of(candidate));
+            var view = reads.availability(candidate.id());
+            assertEquals(1, view.availableSeats());
+            assertEquals(0, view.usedSeats());
+            assertEquals("OPEN", view.registrationStatus());
+            assertEquals(0, count("SELECT count(*) FROM registrations WHERE term_id=?", term.id()));
+            creation.register(creation.request(candidate, UUID.randomUUID()));
+            assertEquals(0, reads.availability(candidate.id()).availableSeats());
+            assertEquals(Failure.SECTION_FULL, assertThrows(Rejected.class,
+                    () -> creation.register(creation.request(candidate, UUID.randomUUID()))).failure());
+        }
+
+        @Test
+        void ownListOnly() throws Exception {
+            var a = closing.candidate();
+            var b = creation.candidate(UUID.randomUUID(), 3, 4, "10:00:00", "11:00:00");
+            var term = creation.openTerm(List.of(a, b));
+            var owner = UUID.randomUUID();
+            var first = creation.register(creation.request(a, owner)).response().resourceId();
+            var second = creation.register(creation.request(b, owner)).response().resourceId();
+            var foreignOwner = UUID.randomUUID();
+            var foreign = creation.register(creation.request(a, foreignOwner)).response().resourceId();
+            var expected = List.of(first, second).stream().sorted(java.util.Comparator.comparing(UUID::toString)).toList();
+            for (int page = 0; page < 2; page++) {
+                var result = reads.list(owner, term.id(), "ACTIVE", page, 1);
+                assertEquals(2, result.totalElements());
+                assertEquals(2, result.totalPages());
+                assertEquals(expected.get(page), result.items().getFirst().registrationId());
+            }
+            assertEquals(foreignOwner, reads.ownership(foreign).studentId());
+            assertEquals("RESOURCE_NOT_FOUND", assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.ownership(UUID.randomUUID())).code());
+            closing.cancel(first, owner, new JdbcTransactionManager(dataSource));
+            assertEquals(first, reads.list(owner, term.id(), "CANCELLED", 0, 100).items().getFirst().registrationId());
+            assertEquals(0, reads.list(owner, UUID.randomUUID(), null, 0, 20).totalElements());
+            assertTrue(reads.list(owner, term.id(), null, 9_007_199_254_740_991L, 100).items().isEmpty());
+        }
+
+        @Test
+        void snapshotRequiresClosed() throws Exception {
+            var term = closing.dueReady();
+            assertNull(reads.lifecycle(term.id()).closureId());
+            var error = assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.snapshot(term.id(), UUID.randomUUID(), null, 100));
+            assertEquals(409, error.status());
+            assertEquals("TERM_NOT_CLOSED", error.code());
+            closing.close(term.id());
+            assertEquals("SNAPSHOT_CONFLICT", assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.snapshot(term.id(), UUID.randomUUID(), null, 100)).code());
+            assertEquals(404, assertThrows(TermOpenService.Rejected.class,
+                    () -> reads.snapshot(UUID.randomUUID(), UUID.randomUUID(), null, 100)).status());
+        }
+
+        @Test
+        void cursorOtherClosureRejected() throws Exception {
+            var first = closeWithRegistrations();
+            var second = closing.close(closing.dueReady().id());
+            String cursor = reads.snapshot(first.term().id(), first.closureId(), null, 1).nextCursor();
+            assertNotNull(cursor);
+            for (String rejected : List.of(cursor, "!", "")) {
+                var error = assertThrows(TermOpenService.Rejected.class,
+                        () -> reads.snapshot(second.term().id(), second.closureId(), rejected, 1));
+                assertEquals(400, error.status());
+                assertEquals("INVALID_CURSOR", error.code());
+            }
+        }
+
+        @Test
+        void snapshotStableAcrossPages() throws Exception {
+            var closed = closeWithRegistrations();
+            UUID term = closed.term().id();
+            UUID closure = closed.closureId();
+            var first = reads.snapshot(term, closure, null, 1);
+            var decoded = new String(java.util.Base64.getUrlDecoder().decode(first.nextCursor()), UTF_8);
+            assertEquals("{\"closureId\":\"" + closure + "\",\"lastRegistrationId\":\""
+                    + first.items().getFirst().registrationId() + "\"}", decoded);
+            var second = reads.snapshot(term, closure, first.nextCursor(), 1);
+            assertEquals(2, first.totalRegistrations());
+            assertEquals(first.totalRegistrations(), second.totalRegistrations());
+            assertNull(second.nextCursor());
+            assertTrue(first.items().getFirst().registrationId().toString()
+                    .compareTo(second.items().getFirst().registrationId().toString()) < 0);
+            var full = reads.snapshot(term, closure, null, 100);
+            assertEquals(List.of(first.items().getFirst(), second.items().getFirst()), full.items());
+            assertEquals(full, reads.snapshot(term, closing.close(term).closureId(), null, 100));
+            var state = reads.lifecycle(term);
+            assertEquals(2, state.registrationCount());
+            assertEquals(InboxEventValidator.canonicalHash(JSON.valueToTree(full.items())), state.snapshotHash());
+            var tooLarge = assertThrows(TermOpenService.Rejected.class, () -> reads.snapshot(term, closure, null, 101));
+            assertEquals(400, tooLarge.status());
+        }
+
+        @Test
+        void emptyDigestMatches() throws Exception {
+            var closed = closing.close(closing.dueReady().id());
+            var view = reads.snapshot(closed.term().id(), closed.closureId(), null, 100);
+            assertEquals(0, view.totalRegistrations());
+            assertTrue(view.items().isEmpty());
+            assertNull(view.nextCursor());
+            assertEquals(TermCloseIT.EMPTY_HASH, reads.lifecycle(closed.term().id()).snapshotHash());
+        }
+
+        private TermCloseService.Closed closeWithRegistrations() throws Exception {
+            var term = creation.openTerm(List.of(closing.candidate()), Duration.ofSeconds(4));
+            var section = term.sections().getFirst();
+            for (int index = 0; index < 2; index++) {
+                creation.register(creation.request(section, UUID.randomUUID()));
+            }
+            UUID cancelledOwner = UUID.randomUUID();
+            UUID cancelled = creation.register(creation.request(section, cancelledOwner)).response().resourceId();
+            closing.cancel(cancelled, cancelledOwner, new JdbcTransactionManager(dataSource));
+            closing.awaitDatabaseTime(closing.deadline(term.id()));
+            return closing.close(term.id());
         }
     }
 

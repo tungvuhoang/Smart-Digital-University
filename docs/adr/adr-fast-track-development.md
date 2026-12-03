@@ -10,10 +10,13 @@ The Project Owner approved a governance amendment to sequence verification acros
 |---|---|
 | 1 | T-032–T-033 |
 | 2 | T-034–T-035 |
-| 3 | T-036–T-039 |
+| 3A | T-036–T-037 |
+| 3B | T-038–T-039 |
 | 4 | T-040–T-043 |
 
-Batch approval defines scope. The Project Owner must separately instruct execution of each batch. Execute its tasks sequentially and in dependency order. Read relevant normative sources once per authorized batch and supplement the reading when an individual task or new evidence requires it. Stop at specification conflicts or missing required sources or approvals under AGENTS.md §1.
+Batch approval defines scope. On 2026-12-03 the Project Owner split Batch 3 into 3A and 3B. Run root verification at the end of each. Batch 3B requires T-037 to be fully verified and a separate execution instruction.
+
+The Project Owner must separately instruct execution of each batch. Execute its tasks sequentially and in dependency order. Read relevant normative sources once per authorized batch and supplement the reading when an individual task or new evidence requires it. Stop at specification conflicts or missing required sources or approvals under AGENTS.md §1.
 
 ## Verification and completion
 

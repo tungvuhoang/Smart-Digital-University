@@ -31,7 +31,7 @@ The [ADR-02 supplement](../../docs/adr/adr-02-invoice-sync-and-alert-evidence.md
 
 The [T-031 approval](../../docs/adr/sdd-v2.0-corrections.md#registration-error-precedence-t-031) clarifies C-07/C-08 for POST registration. A valid matching projection received before its term row and manifest is 409 SECTION_NOT_READY. Unknown or mismatched resources are 404 RESOURCE_NOT_FOUND.
 
-The [Fast-track Development ADR](../../docs/adr/adr-fast-track-development.md) records the Project Owner's 2026-12-03 governance amendment and approved S1 batches. The execution contract in AGENTS.md and the gates and batch boundaries in tasks.md govern their use. Each batch requires its own execution instruction.
+The [Fast-track Development ADR](../../docs/adr/adr-fast-track-development.md) records the Project Owner's 2026-12-03 governance amendment and approved S1 batches. The execution contract in AGENTS.md and the gates and batch boundaries in tasks.md govern their use. Each batch requires its own execution instruction. Batch 3A ends after root verification of T-036–T-037. Batch 3B covers T-038–T-039 and requires verified completion of Batch 3A.
 
 ## 2. Project and technology
 Root Maven reactor: apps/gateway, services/student, services/catalog, services/enrollment, services/billing, services/analytics, integrations/camel-esb, external/legacy-accounting-soap, tests/infrastructure. Later modules may be source-free Maven modules until their sprint; no fake business APIs. Each active module packages api/application/domain/adapters.persistence/adapters.messaging/security/config. Shared contract DTO allowed; shared domain persistence forbidden.

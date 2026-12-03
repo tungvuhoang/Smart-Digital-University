@@ -363,6 +363,19 @@ class TermOpenIT {
             assertEquals(3, state.required("version").asLong());
             assertEquals(0, state.required("registrationCount").asInt());
             assertEquals(hash("[]"), state.required("snapshotHash").asString());
+            assertEquals(state, JSON.readTree(enrollmentRead("/internal/v1/terms/" + due.id()
+                    + "/registration-status", readToken, 200)));
+            var snapshotToken = foundation.serviceToken("billing", "enrollment.snapshot.read");
+            var snapshotPath = "/internal/v1/terms/" + due.id() + "/registrations?closureId=" + closureId;
+            var snapshot = JSON.readTree(enrollmentRead(snapshotPath, snapshotToken, 200));
+            assertEquals(closureId.toString(), snapshot.required("closureId").asString());
+            assertEquals(0, snapshot.required("totalRegistrations").asInt());
+            assertTrue(snapshot.required("items").isEmpty());
+            assertTrue(snapshot.required("nextCursor").isNull());
+            enrollmentRead(snapshotPath, readToken, 403);
+            enrollmentRead(snapshotPath, admin, 403);
+            assertEquals("INVALID_CURSOR", JSON.readTree(enrollmentRead(snapshotPath + "&cursor=%21",
+                    snapshotToken, 400)).required("code").asString());
             assertEquals(state, JSON.readTree(lifecycle(catalogOrigin, due.id(), admin, UUID.randomUUID(), "close").body()));
             assertEquals(1, closedEvents(due.id()));
             assertNotEquals(claim(admin, "sub"), claim(caller, "sub"));
@@ -467,6 +480,14 @@ class TermOpenIT {
                 stop(afterRestart);
             }
         }
+    }
+
+    private static String enrollmentRead(String path, String token, int status) throws Exception {
+        var request = HttpRequest.newBuilder(enrollmentOrigin.resolve(path))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(status, response.statusCode(), response.body());
+        return response.body();
     }
 
     private static long closedEvents(UUID term) throws Exception {
