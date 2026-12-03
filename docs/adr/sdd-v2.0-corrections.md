@@ -33,6 +33,14 @@ On 2026-12-03 the Project Owner approved the following clarification of C-07 and
 - Keep eligibility ahead of resource rejection. If a required row is absent and prevents taking all locks, sample PostgreSQL `clock_timestamp()` immediately after detecting the absence. Reject future or expired evidence with 503 ELIGIBILITY_EXPIRED before the resource error. This branch performs no business mutation or replacement row insertion.
 - For a potentially successful registration, check eligibility freshness after all required locks. Lock timeout, deadlock and infrastructure failure do not count as absence. Existing error mappings, TTL, and lock order apply.
 
+## Registration lock and write order (T-033)
+
+On 2026-12-03 the Project Owner approved limiting SDD §13.2 to lock acquisition. The write sequence in §13.4 governs POST registration and §13.6 continues to govern cancellation.
+
+After taking the required locks and completing validation, POST preallocates the registration ID, inserts the first pair or advances its version, inserts the ACTIVE registration at version 1, increments seats and credits, sets the desired pair state to ENROLLED, appends EnrollmentCreated.v1, persists the successful response and writes the mandatory audit. These effects commit together under READ COMMITTED. HTTP 201 follows a successful commit. Any failure before commit rolls back all effects. The local pair reference remains deferred until commit, so first-pair insertion can precede registration insertion. Cancellation retains registration-before-counters order under §13.6.
+
+Lock order, eligibility TTL, error precedence, transaction boundaries, deferred constraints, invariants and API and event contracts remain binding.
+
 ## Student subject path parameter (T-017)
 
 On 2026-11-27 the Project Owner approved an exception to SDD §16.1 under ADR-02 for `GET /internal/v1/students/by-sub/{sub}`. The subject is opaque, case-sensitive ASCII of length 1–255. Treat it as one percent-encoded path segment, decode once, and preserve its exact value. Resolve it only under the configured issuer after verifying the caller's service token, audience, scope and service identity. Business UUIDs, Gateway authorization and NV-01–NV-24 retain their approved rules. Both Student OpenAPI files carry the same exception.

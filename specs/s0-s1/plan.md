@@ -133,6 +133,8 @@ Term writes FOR UPDATE. Section mutation locks parent term then section. First p
 On snapshot/manifest use `SELECT pg_advisory_xact_lock(hashtextextended(CAST(:termId AS text),0));` (UUID normalized). Then existing enrollment_terms FOR UPDATE, then manifest/projection/ledger. Hash collision only serializes unrelated term. Snapshot before manifest stored without term FK; duplicate identical no-op, conflict quarantine/block. Manifest exact expected IDs/versions/hashes; verify frozen fee policy evidence and no block. Re-evaluate on every ingest. READY only complete exact set and ledger; event once atomically. Unexpected section or conflicting snapshot never silently inserted into ready manifest. Catalog lifecycle consumer uses newer full-state version; no late OPEN after CLOSED. Catalog proxies open/close outside local TX; Enrollment authority. READY→OPEN only in window, repeated OPEN stable; no early close/reopen.
 
 ### Registration locking
+
+SDD §13.2 governs lock acquisition. The [T-033 owner decision](../../docs/adr/sdd-v2.0-corrections.md#registration-lock-and-write-order-t-033) confirms that §13.4 governs writes for POST and §13.6 governs writes for cancellation. The success audit is written in the same transaction after persisting the original response and before commit.
 ```mermaid
 sequenceDiagram
  participant U as Student

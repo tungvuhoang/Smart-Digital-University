@@ -1,5 +1,6 @@
 package vn.sdu.enrollment.application;
 
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 import vn.sdu.enrollment.adapters.persistence.TermOpenRepository;
@@ -23,7 +24,20 @@ public final class RegistrationDecision {
 
     // Call after all required locks are held and the facts have been read again.
     public void validateLocked(Evidence evidence, TermState term, LockedSection section) {
+        validateLocked(evidence, term, section, false);
+    }
+
+    OffsetDateTime validateLocked(Evidence evidence, TermState term, LockedSection section, boolean integrityBlocked) {
+        var decision = repository.clock();
+        RegistrationValidation.validateLocked(evidence, decision.toInstant(), System.nanoTime(), term, section,
+                integrityBlocked);
+        return decision;
+    }
+
+    void rejectIncomplete(Evidence evidence, TermState term, RegistrationValidation.Failure failure) {
         var decision = repository.clock().toInstant();
-        RegistrationValidation.validateLocked(evidence, decision, System.nanoTime(), term, section);
+        RegistrationValidation.requireFresh(evidence, decision, System.nanoTime());
+        RegistrationValidation.requireOpen(term.status(), decision, term.openAt(), term.closeAt());
+        throw failure.reject();
     }
 }

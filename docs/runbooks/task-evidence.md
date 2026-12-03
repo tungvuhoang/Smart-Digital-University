@@ -1,5 +1,32 @@
 # Bằng chứng thực thi S0/S1
 
+## Fast-track Batch 1 — root verification PASS · 2026-12-03
+
+`.\mvnw.cmd -B -ntp clean verify` tại root trả exit 0. Đối chiếu 45 báo cáo Surefire/Failsafe xác nhận **216/216 PASS**, 0 failure, 0 error, 0 skip. Gate báo cáo hạ tầng, Foundation smoke trên PostgreSQL/RabbitMQ thật và Constitution mirror đều đạt. `StudentApiIT.RegistrationEndpointIT` đạt 1/1 với Student và Keycloak thật, gồm commit thành công trả 201, audit success và rejection, rollback tại commit trả 503, replay sau khi dữ liệu hiện hành đổi trạng thái và Student không khả dụng, cùng metrics accepted/rejected từ endpoint. `git diff --check` đạt. Root run này xác minh T-032 và T-033. T-034 giữ ô mở.
+
+## T-033 — PASS · 2026-12-03
+
+Project Owner duyệt tách thứ tự lấy khóa tại SDD §13.2 khỏi thứ tự ghi tại §13.4 và §13.6. Quyết định đã đồng bộ vào SDD, Plan và ADR. Đối chiếu V1 xác nhận `fk_pair_latest` deferred cho phép first pair được ghi trước registration, trong khi FK từ registration đến pair được kiểm tra ngay. Giữ nguyên migration và contracts.
+
+`RegistrationController.java`, `EnrollmentSecurity.java` và `EnrollmentHttp.java` nối endpoint với T-031/T-032. `RegistrationCommand.java`, `RegistrationRepository.java`, `RegistrationDecision.java`, `RegistrationValidation.java` và `EnrollmentCreatedOutbox.java` thực thi validation sau khóa và ghi local effects theo thứ tự đã duyệt. `EnrollmentInboxIT.RegistrationIT` dùng PostgreSQL/RabbitMQ thật cho AT-01–04, 27, 45, 47, 115 ở cấp command. Ca tranh chỗ bắt đầu 100 yêu cầu cùng barrier, giới hạn kết nối fixture, xác minh 1 success và 99 SECTION_FULL. Oracle rollback xác nhận INSERT registration hoặc tăng ghế đã xảy ra trước lỗi tương ứng. Kiểm tra HTTP với Student và Keycloak thật trong `StudentApiIT.RegistrationEndpointIT` dùng `RegistrationProbeApplication.java` để đọc metrics trên loopback của fixture.
+
+`mvnw.cmd -B -ntp -pl services/enrollment clean test-compile` red exit 1 do thiếu command/repository/outbox. `mvnw.cmd -B -ntp -pl services/enrollment clean verify` exit 0, lượt cuối **63/63** (14 unit, 49 IT, trong đó 14 ca RegistrationIT), 0 failure/error/skip. `mvnw.cmd -B -ntp -pl tests/infrastructure clean test-compile` exit 0. Gate báo cáo hạ tầng yêu cầu mọi suite nên kiểm thử HTTP thực thi trong [root verification của Batch 1](#fast-track-batch-1--root-verification-pass--2026-12-03).
+
+## T-032 — PASS · 2026-12-03
+
+Baseline `2851c6e`. `RegistrationIdempotency.java` và `RegistrationIdempotencyRepository.java` dùng identity năm thành phần, SHA-256 của method/path/body canonical, lookup committed trước preflight, claim READ COMMITTED có giới hạn chờ, và lưu kết quả gốc cùng local effect. Hạn lưu lấy mốc muộn hơn giữa thành công +24h và closeAt +7 ngày. Deferred completion và policy DELETE hết hạn dùng migration hiện có. `EnrollmentInboxIT.IdempotencyIT` kiểm tra AT-05, 06, 28–30 bằng transaction harness, gồm khôi phục nguyên resource, status, body và headers sau khi đổi trạng thái registration hoặc Student không khả dụng.
+
+Windows, Java 21, Maven Wrapper, PostgreSQL 16.11 và RabbitMQ 4.1.4 qua Testcontainers. `mvnw.cmd -B -ntp -pl services/enrollment clean test-compile` red exit 1 do thiếu implementation. Lượt `clean verify` đầu exit 1 vì cột `created_at` trong SELECT của fixture chưa định danh bảng. Lượt `mvnw.cmd -B -ntp -pl services/enrollment clean verify` sau sửa đạt exit 0, **49/49** (14 unit, 35 IT, trong đó 8 ca IdempotencyIT), 0 failure/error/skip. Trạng thái lúc chuyển sang T-033 là `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Hoàn tất sau [root verification của Batch 1](#fast-track-batch-1--root-verification-pass--2026-12-03).
+
+## Fast-track Batch 1 — dừng khi rà soát baseline · 2026-12-03
+
+Xác minh HEAD `2851c6e`, working tree sạch trước khi ghi evidence, T-001–T-031 đã hoàn tất và hai bản Constitution giống từng byte (`fc.exe /b`, exit 0). Lượt root gần nhất 193/193 thuộc baseline. Prerequisite script xác định `specs/s0-s1` và trả exit 0.
+
+- **T-032 — chưa bắt đầu.** Tạm dừng Batch 1 theo chỉ thị dừng khi phát hiện mâu thuẫn quy phạm. Chưa chạy `IdempotencyIT` và chưa xác minh AT-05, 06, 28–30 cho T-032.
+- **T-033 — BLOCKED.** [SDD §13.2 bước 7–8](../sdd/SDD-v2.0.md#132-global-lock-order) áp dụng cho mọi registration mutation và đặt ghi counters trước ghi registration. [SDD §13.4 bước 21–23](../sdd/SDD-v2.0.md#134-registration-algorithm) đặt INSERT registration ACTIVE trước khi tăng `usedSeats` và credits. [Plan](../../specs/s0-s1/plan.md#registration-locking) mô tả thứ tự registration rồi counters. C-05 quy định first pair và deferred FK, chưa chốt thứ tự giữa registration INSERT và counter updates. Cần Project Owner duyệt thứ tự ghi cho POST registration sau khi đã lấy đủ khóa. Chưa chạy `RegistrationIT` hoặc xác minh AT-01–04, 27, 45, 47, 115 cho T-033.
+
+Diff chỉ thêm evidence. Hai task giữ ô mở. Chưa chạy targeted gate hoặc root clean verify cho Batch 1.
+
 ## Fast-track Development — governance amendment · 2026-12-03
 
 Project Owner phê duyệt ngày 2026-12-03 trên baseline `18f633d` với working tree sạch và T-001–T-031 đã PASS. Constitution tăng từ 2.0.0 lên 2.1.0. Amendment cập nhật `AGENTS.md` §1 và §5, hai bản Constitution, `specs/s0-s1/plan.md`, `specs/s0-s1/tasks.md` và thêm [ADR Fast-track Development](../adr/adr-fast-track-development.md).

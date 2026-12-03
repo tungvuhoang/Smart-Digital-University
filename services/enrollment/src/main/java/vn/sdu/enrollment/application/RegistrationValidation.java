@@ -29,9 +29,15 @@ public final class RegistrationValidation {
     // Active slots represent only ACTIVE registrations in the candidate section's term.
     public static void validateLocked(Evidence evidence, Instant decision, long decisionNanos,
                                       TermState term, LockedSection section) {
+        validateLocked(evidence, decision, decisionNanos, term, section, false);
+    }
+
+    static void validateLocked(Evidence evidence, Instant decision, long decisionNanos, TermState term,
+                               LockedSection section, boolean integrityBlocked) {
         requireFresh(evidence, decision, decisionNanos);
         requireOpen(term.status(), decision, term.openAt(), term.closeAt());
         if (!section.snapshotReady()) throw Failure.SECTION_NOT_READY.reject();
+        if (integrityBlocked) throw Failure.RESOURCE_INTEGRITY_BLOCKED.reject();
         if (section.duplicateSection()) throw Failure.ALREADY_ENROLLED.reject();
         if (section.duplicateCourse()) throw Failure.SUBJECT_DUPLICATE.reject();
         requireNoScheduleConflict(section.slots(), section.activeTermSlots());
@@ -81,7 +87,9 @@ public final class RegistrationValidation {
         INVALID_REQUEST(400), MISSING_IDEMPOTENCY_KEY(400), FORBIDDEN(403), RESOURCE_NOT_FOUND(404),
         SECTION_NOT_READY(409), REGISTRATION_NOT_OPEN(409), REGISTRATION_CLOSED(409), ALREADY_ENROLLED(409),
         SUBJECT_DUPLICATE(409), SCHEDULE_CONFLICT(409), CREDIT_LIMIT_EXCEEDED(409), SECTION_FULL(409),
-        STUDENT_INACTIVE(422), STUDENT_SERVICE_UNAVAILABLE(503), ELIGIBILITY_EXPIRED(503);
+        IDEMPOTENCY_KEY_REUSED(409), REQUEST_IN_PROGRESS(409), CONCURRENT_UPDATE_RETRY(503),
+        STUDENT_INACTIVE(422), STUDENT_SERVICE_UNAVAILABLE(503), ELIGIBILITY_EXPIRED(503),
+        DEPENDENCY_UNAVAILABLE(503), RESOURCE_INTEGRITY_BLOCKED(503), INTERNAL_ERROR(500);
 
         private final int status;
 

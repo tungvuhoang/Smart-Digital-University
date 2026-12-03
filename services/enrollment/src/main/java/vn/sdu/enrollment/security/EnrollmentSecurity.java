@@ -4,6 +4,7 @@ import io.netty.handler.ssl.SslContextBuilder;
 import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,6 +42,11 @@ class EnrollmentSecurity {
     SecurityWebFilterChain enrollmentFilterChain(ServerHttpSecurity http) {
         var converter = new ReactiveJwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            if ("sdu-web".equals(jwt.getClaimAsString("azp"))
+                    && jwt.getClaims().get("realm_access") instanceof Map<?, ?> realm
+                    && realm.get("roles") instanceof List<?> roles && roles.contains("STUDENT")) {
+                return Flux.just(new SimpleGrantedAuthority("ROLE_STUDENT"));
+            }
             String scopes = jwt.getClaimAsString("scope");
             return "catalog".equals(jwt.getClaimAsString("azp")) && scopes != null
                     && List.of(scopes.split(" ")).contains(MANAGE_TERM)
@@ -53,6 +59,7 @@ class EnrollmentSecurity {
                         .accessDeniedHandler((exchange, failure) -> EnrollmentHttp.writeError(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(routes -> routes
                         .pathMatchers(HttpMethod.POST, "/internal/v1/terms/*/open").hasAuthority(MANAGE_TERM)
+                        .pathMatchers(HttpMethod.POST, "/api/v1/registrations").hasRole("STUDENT")
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint((exchange, failure) -> unauthorized(exchange))

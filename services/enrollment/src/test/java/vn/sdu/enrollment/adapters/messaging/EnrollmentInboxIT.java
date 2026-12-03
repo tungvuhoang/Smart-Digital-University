@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,11 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 import vn.sdu.enrollment.adapters.persistence.TermOpenRepository;
 import vn.sdu.enrollment.application.RegistrationDecision;
+import vn.sdu.enrollment.application.RegistrationDeadline;
+import vn.sdu.enrollment.application.RegistrationIdempotency;
+import vn.sdu.enrollment.application.RegistrationCommand;
+import vn.sdu.enrollment.adapters.persistence.RegistrationIdempotencyRepository;
+import vn.sdu.enrollment.adapters.persistence.RegistrationRepository;
 import vn.sdu.enrollment.application.RegistrationValidation;
 import vn.sdu.enrollment.application.RegistrationValidation.Evidence;
 import vn.sdu.enrollment.application.RegistrationValidation.Failure;
@@ -82,6 +88,7 @@ class EnrollmentInboxIT {
         }
         postgres = new PostgreSQLContainer<>(image).withDatabaseName("postgres")
                 .withUsername("sdu_admin").withPassword(UUID.randomUUID().toString())
+                .withCommand("postgres", "-c", "max_connections=180")
                 .withCopyFileToContainer(MountableFile.forHostPath(ROOT.resolve("infra/sql/bootstrap.sh"), 0755),
                         "/docker-entrypoint-initdb.d/10-sdu-bootstrap.sh")
                 .withCopyFileToContainer(MountableFile.forHostPath(secrets), "/run/secrets/sdu-db")
@@ -316,6 +323,547 @@ class EnrollmentInboxIT {
                 channel.basicNack(delivery.getMessageProperties().getDeliveryTag(), false, false);
             }
         }
+    }
+
+    @Nested
+    class IdempotencyIT {
+        private RegistrationIdempotency service() {
+            return new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc),
+                    new JdbcTransactionManager(dataSource));
+        }
+
+        @Test
+        void concurrentSameKey() throws Exception {
+            var test = fixture();
+            var written = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            var secondPreflight = new CountDownLatch(1);
+            try (var workers = Executors.newFixedThreadPool(2)) {
+                var first = workers.submit(() -> run(test.request(), () -> {
+                    var response = effect(test);
+                    written.countDown();
+                    await(release);
+                    return response;
+                }));
+                try {
+                    await(written);
+                    var second = workers.submit(() -> service().execute(test.request(), RegistrationDeadline.start(),
+                            () -> { secondPreflight.countDown(); return true; },
+                            ignored -> fail("A competing claim performed another effect"), response -> {}));
+                    await(secondPreflight);
+                    long waitUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(750);
+                    while (count("SELECT count(*) FROM pg_locks WHERE locktype='transactionid' AND NOT granted") == 0) {
+                        assertTrue(System.nanoTime() < waitUntil, "Competing request must wait on the unique claim");
+                        Thread.sleep(5);
+                    }
+                    release.countDown();
+                    assertEquals(first.get(5, TimeUnit.SECONDS).response(), second.get(5, TimeUnit.SECONDS).response());
+                    assertTrue(second.get().replay());
+                } finally {
+                    release.countDown();
+                }
+            }
+            assertEquals(1, count("SELECT count(*) FROM registrations WHERE section_id=?", test.section()));
+            assertEquals(1, count("SELECT count(*) FROM outbox_events WHERE correlation_id=?", test.correlation()));
+        }
+
+        @Test
+        void differentBody409() throws Exception {
+            var test = fixture();
+            run(test.request(), () -> effect(test));
+            var reused = request(test.identity(), UUID.randomUUID());
+            var rejected = assertThrows(Rejected.class, () -> service().execute(reused, RegistrationDeadline.start(),
+                    () -> fail("Preflight was called for a committed conflict"),
+                    ignored -> fail("Conflict ran a business mutation"), response -> {}));
+            assertEquals(Failure.IDEMPOTENCY_KEY_REUSED, rejected.failure());
+        }
+
+        @Test
+        void rollbackClaimReleases() throws Exception {
+            var test = fixture();
+            assertThrows(IllegalStateException.class, () -> run(test.request(), () -> {
+                effect(test);
+                throw new IllegalStateException("Rollback after effect");
+            }));
+            assertEquals(0, count("SELECT count(*) FROM registrations WHERE section_id=?", test.section()));
+            assertEquals(0, count("SELECT count(*) FROM outbox_events WHERE correlation_id=?", test.correlation()));
+            assertEquals(0, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?", test.identity().key()));
+            assertFalse(run(test.request(), () -> effect(test)).replay());
+        }
+
+        @Test
+        void noIncompleteCommit() throws Exception {
+            var test = fixture();
+            var repository = new RegistrationIdempotencyRepository(jdbc);
+            var transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
+            var failed = assertThrows(RuntimeException.class, () -> transaction.executeWithoutResult(status ->
+                    assertNotNull(repository.claim(test.request(), RegistrationDeadline.start()))));
+            var sql = assertInstanceOf(java.sql.SQLException.class,
+                    org.springframework.core.NestedExceptionUtils.getMostSpecificCause(failed));
+            assertEquals("23514", sql.getSQLState());
+            assertEquals(0, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?", test.identity().key()));
+        }
+
+        @Test
+        void lostResponseOriginal() throws Exception {
+            var test = fixture();
+            var original = run(test.request(), () -> effect(test)).response();
+            var stored = jdbc.queryForMap("""
+                    SELECT resource_id, request_hash, response_status, response_body::text AS body,
+                        response_headers->>'ETag' AS etag, expires_at >= i.created_at + interval '24 hours'
+                        AND expires_at = t.registration_close_at + interval '7 days' AS retained
+                    FROM idempotency_requests i JOIN registrations r ON r.registration_id=i.resource_id
+                        JOIN enrollment_terms t ON t.term_id=r.term_id WHERE i.idempotency_key=?
+                    """, test.identity().key());
+            assertEquals(original.resourceId(), stored.get("resource_id"));
+            assertEquals(test.request().hash(), stored.get("request_hash"));
+            assertEquals(201, stored.get("response_status"));
+            assertEquals(original.body(), JSON.readTree(stored.get("body").toString()));
+            assertEquals(original.headers().get("ETag"), stored.get("etag"));
+            assertEquals(true, stored.get("retained"));
+            new TransactionTemplate(new JdbcTransactionManager(dataSource)).executeWithoutResult(status -> {
+                jdbc.update("""
+                        UPDATE registrations SET status='CANCELLED',version=2,cancelled_at=clock_timestamp(),
+                            enrollment_pair_version=2 WHERE registration_id=?
+                        """, original.resourceId());
+                jdbc.update("UPDATE seat_ledger SET used_seats=0 WHERE section_id=?", test.section());
+                jdbc.update("UPDATE student_term_state SET credits=0 WHERE term_id=?", test.term());
+                jdbc.update("UPDATE enrollment_pair_state SET desired_status='UNENROLLED',pair_version=2 WHERE section_id=?",
+                        test.section());
+            });
+            var replay = service().execute(test.request(), RegistrationDeadline.start(),
+                    () -> fail("Committed replay called Student"), ignored -> fail("Committed replay attempted mutation"),
+                    response -> fail("Committed replay attempted audit"));
+            assertTrue(replay.replay());
+            assertEquals(original, replay.response());
+        }
+
+        @Test
+        void studentUnavailableRetryOldResult() throws Exception {
+            var test = fixture();
+            var original = run(test.request(), () -> effect(test)).response();
+            var replay = service().execute(test.request(), RegistrationDeadline.start(),
+                    () -> { throw Failure.STUDENT_SERVICE_UNAVAILABLE.reject(); },
+                    ignored -> fail("Replayed mutation"), response -> fail("Replayed audit"));
+            assertEquals(original, replay.response());
+        }
+
+        @Test
+        void pendingClaimTimeout409() throws Exception {
+            var test = fixture();
+            var held = new CountDownLatch(1);
+            var release = new CountDownLatch(1);
+            try (var worker = Executors.newSingleThreadExecutor()) {
+                var owner = worker.submit(() -> run(test.request(), () -> {
+                    held.countDown();
+                    await(release);
+                    return effect(test);
+                }));
+                try {
+                    await(held);
+                    var rejected = assertThrows(Rejected.class, () -> run(test.request(), () -> fail("Unbounded claim")));
+                    assertEquals(Failure.REQUEST_IN_PROGRESS, rejected.failure());
+                } finally {
+                    release.countDown();
+                }
+                owner.get(5, TimeUnit.SECONDS);
+            }
+        }
+
+        @Test
+        void canonicalHashAndIdentityDimensions() throws Exception {
+            var test = fixture();
+            String expected = """
+                    {"body":{"sectionId":"%s"},"method":"POST","path":"/api/v1/registrations"}""".formatted(test.section());
+            assertEquals(sha256(expected), test.request().hash());
+            run(test.request(), () -> effect(test));
+            var id = test.identity();
+            for (var different : List.of(new RegistrationIdempotency.Identity(id.issuer() + "/other", id.subject(), id.method(),
+                    id.path(), id.key()), new RegistrationIdempotency.Identity(id.issuer(), id.subject() + "other",
+                    id.method(), id.path(), id.key()), new RegistrationIdempotency.Identity(id.issuer(), id.subject(), "PUT",
+                    id.path(), id.key()), new RegistrationIdempotency.Identity(id.issuer(), id.subject(), id.method(),
+                    id.path() + "/other", id.key()), new RegistrationIdempotency.Identity(id.issuer(), id.subject(),
+                    id.method(), id.path(), id.key() + "other"))) {
+                assertTrue(new RegistrationIdempotencyRepository(jdbc).find(request(different, test.section())).isEmpty());
+            }
+        }
+
+        private RegistrationIdempotency.Execution run(RegistrationIdempotency.Request request,
+                java.util.function.Supplier<RegistrationIdempotency.Mutation> effect) {
+            return service().execute(request, RegistrationDeadline.start(), () -> true, ignored -> effect.get(), response -> {});
+        }
+
+        private Scenario fixture() throws Exception {
+            var term = UUID.randomUUID();
+            var section = UUID.randomUUID();
+            var event = sectionEvent(section, term, 2, 40);
+            deliver(event);
+            var identity = new RegistrationIdempotency.Identity("https://sdu.example/realms/sdu",
+                    UUID.randomUUID().toString(), "POST", "/api/v1/registrations", UUID.randomUUID().toString());
+            return new Scenario(term, section, UUID.randomUUID(), event, identity, request(identity, section));
+        }
+
+        private RegistrationIdempotency.Request request(RegistrationIdempotency.Identity identity, UUID section) {
+            return RegistrationIdempotency.Request.create(identity, section);
+        }
+
+        private RegistrationIdempotency.Mutation effect(Scenario test) {
+            try {
+                seedActiveRegistration(test.event());
+            } catch (Exception failure) {
+                throw new AssertionError(failure);
+            }
+            var row = jdbc.queryForMap("SELECT * FROM registrations WHERE section_id=?", test.section());
+            var registration = (UUID) row.get("registration_id");
+            var registered = ((java.sql.Timestamp) row.get("registered_at")).toInstant();
+            var close = jdbc.queryForObject("SELECT registration_close_at FROM enrollment_terms WHERE term_id=?",
+                    (record, index) -> record.getObject(1, OffsetDateTime.class), test.term());
+            var event = (ObjectNode) JSON.readTree(ROOT.resolve("contracts/examples/enrollment-created-v1.json").toFile());
+            var eventId = UUID.randomUUID();
+            event.put("eventId", eventId.toString()).put("correlationId", test.correlation().toString())
+                    .put("aggregateId", registration.toString()).put("occurredAt", registered.toString());
+            ((ObjectNode) event.required("data")).put("registrationId", registration.toString())
+                    .put("studentId", row.get("student_id").toString()).put("sectionId", test.section().toString())
+                    .put("termId", test.term().toString()).put("courseId", row.get("course_id").toString())
+                    .put("courseCode", row.get("course_code").toString()).put("registeredAt", registered.toString());
+            jdbc.update("""
+                    INSERT INTO outbox_events(event_id,event_type,aggregate_type,aggregate_id,aggregate_version,routing_key,
+                        correlation_id,payload,payload_hash,occurred_at,status,next_attempt_at)
+                    VALUES (?,'EnrollmentCreated.v1','Registration',?,1,'university.enrollment.created.v1',
+                        ?,CAST(? AS jsonb),?,?,'PENDING',?)
+                    """, eventId, registration, test.correlation(), JSON.writeValueAsString(event),
+                    InboxEventValidator.canonicalHash(event), registered.atOffset(java.time.ZoneOffset.UTC),
+                    registered.atOffset(java.time.ZoneOffset.UTC));
+            var body = JSON.createObjectNode().put("registrationId", registration.toString()).put("status", "ACTIVE");
+            return new RegistrationIdempotency.Mutation(
+                    new RegistrationIdempotency.Response(registration, 201, body, Map.of("ETag", "\"v1\"")), close);
+        }
+
+        private record Scenario(UUID term, UUID section, UUID correlation, ObjectNode event,
+                                RegistrationIdempotency.Identity identity, RegistrationIdempotency.Request request) {}
+    }
+
+    @Nested
+    @Timeout(45)
+    class RegistrationIT {
+        private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+
+        @Test
+        void success() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 2, "09:00:00", "10:00:00")));
+            var request = request(term.sections().getFirst(), UUID.randomUUID());
+            var result = register(request);
+            assertFalse(result.replay());
+            assertEquals(201, result.response().status());
+            assertEquals("ACTIVE", result.response().body().required("status").asString());
+            assertEquals(3, result.response().body().required("creditsInTerm").asInt());
+            assertEffects(request, 1);
+            assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", request.section().id()));
+            assertEquals(1, count("SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'",
+                    request.correlation()));
+            assertEquals(1, metrics.counter("sdu.enrollment.registration.accepted").count());
+            assertTrue(register(request).replay());
+            assertEquals(1, metrics.counter("sdu.enrollment.registration.accepted").count());
+        }
+
+        @Test
+        void firstStateRace() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 5, "08:00:00", "09:00:00"),
+                    candidate(UUID.randomUUID(), 4, 5, "09:00:00", "10:00:00")));
+            var student = UUID.randomUUID();
+            var results = race(term.sections().stream().map(section -> request(section, student)).toList());
+            assertEquals(List.of("201", "201"), results);
+            assertEquals(1, count("SELECT count(*) FROM student_term_state WHERE term_id=? AND student_id=?", term.id(), student));
+            assertEquals(7, count("SELECT credits FROM student_term_state WHERE term_id=? AND student_id=?", term.id(), student));
+        }
+
+        @Test
+        void lastSeat100() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "08:00:00", "09:00:00")));
+            var section = term.sections().getFirst();
+            var requests = java.util.stream.IntStream.range(0, 100)
+                    .mapToObj(ignored -> request(section, UUID.randomUUID())).toList();
+            var results = race(requests);
+            assertEquals(1, results.stream().filter("201"::equals).count(), results.toString());
+            assertEquals(99, results.stream().filter("SECTION_FULL"::equals).count(), results.toString());
+            assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", section.id()));
+            assertEquals(1, count("SELECT count(*) FROM registrations WHERE section_id=? AND status='ACTIVE'", section.id()));
+        }
+
+        @Test
+        void creditRace() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 6, 6, "07:00:00", "08:00:00"),
+                    candidate(UUID.randomUUID(), 6, 6, "08:00:00", "09:00:00"),
+                    candidate(UUID.randomUUID(), 6, 6, "09:00:00", "10:00:00"),
+                    candidate(UUID.randomUUID(), 3, 6, "10:00:00", "11:00:00"),
+                    candidate(UUID.randomUUID(), 3, 6, "11:00:00", "12:00:00"),
+                    candidate(UUID.randomUUID(), 3, 6, "12:00:00", "13:00:00")));
+            var student = UUID.randomUUID();
+            for (var section : term.sections().subList(0, 4)) register(request(section, student));
+            var results = race(term.sections().subList(4, 6).stream().map(section -> request(section, student)).toList());
+            assertEquals(1, results.stream().filter("201"::equals).count(), results.toString());
+            assertEquals(1, results.stream().filter("CREDIT_LIMIT_EXCEEDED"::equals).count(), results.toString());
+            assertEquals(24, count("SELECT credits FROM student_term_state WHERE term_id=? AND student_id=?", term.id(), student));
+        }
+
+        @Test
+        void duplicateSection() throws Exception {
+            var section = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00"))).sections().getFirst();
+            var student = UUID.randomUUID();
+            register(request(section, student));
+            reject(request(section, student), Failure.ALREADY_ENROLLED);
+        }
+
+        @Test
+        void duplicateCourse() throws Exception {
+            var course = UUID.randomUUID();
+            var term = openTerm(List.of(candidate(course, 3, 1, "09:00:00", "10:00:00"),
+                    candidate(course, 3, 1, "09:00:00", "10:00:00")));
+            var student = UUID.randomUUID();
+            register(request(term.sections().getFirst(), student));
+            reject(request(term.sections().getLast(), student), Failure.SUBJECT_DUPLICATE);
+        }
+
+        @Test
+        void scheduleConflict() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00"),
+                    candidate(UUID.randomUUID(), 3, 1, "09:59:00", "11:00:00")));
+            var student = UUID.randomUUID();
+            register(request(term.sections().getFirst(), student));
+            var request = request(term.sections().getLast(), student);
+            reject(request, Failure.SCHEDULE_CONFLICT);
+            assertEquals(1, count("SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='REJECTED'"
+                    + " AND reason='SCHEDULE_CONFLICT'", request.correlation()));
+            assertEquals(1, metrics.counter("sdu.enrollment.registration.rejected", "code", "SCHEDULE_CONFLICT").count());
+        }
+
+        @Test
+        void eligibilityExpires() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+            var request = request(term.sections().getFirst(), UUID.randomUUID());
+            try (var worker = Executors.newSingleThreadExecutor(); var blocker = dataSource.getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var lock = blocker.prepareStatement("SELECT term_id FROM enrollment_terms WHERE term_id=? FOR UPDATE")) {
+                    lock.setObject(1, term.id());
+                    assertTrue(lock.executeQuery().next());
+                }
+                var checked = databaseClock().minusMillis(4550);
+                var outcome = worker.submit(() -> assertThrows(Rejected.class, () -> command().register(request.idempotency(),
+                        request.section().id(), request.correlation(), RegistrationDeadline.start(),
+                        () -> new Evidence(request.student(), 1, checked, System.nanoTime()))).failure());
+                try {
+                    long observeUntil = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(450);
+                    while (count("SELECT count(*) FROM pg_locks WHERE NOT granted") == 0) {
+                        assertTrue(System.nanoTime() < observeUntil, "Expected term lock wait");
+                        Thread.sleep(5);
+                    }
+                    while (!databaseClock().isAfter(checked.plusSeconds(5))) Thread.sleep(5);
+                } finally {
+                    blocker.rollback();
+                }
+                assertEquals(Failure.ELIGIBILITY_EXPIRED, outcome.get(3, TimeUnit.SECONDS));
+            }
+            assertEffects(request, 0);
+        }
+
+        @Test
+        void existingIntegrityBlockRejectsRegistration() throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+            var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+            jdbc.update("""
+                    INSERT INTO integrity_blocks(block_id,term_id,scope,resource_id,reason,evidence)
+                    VALUES (?,?,'SECTION',?,'FIXTURE_INTEGRITY_BLOCK','{}')
+                    """, UUID.randomUUID(), term.id(), attempt.section().id());
+            reject(attempt, Failure.RESOURCE_INTEGRITY_BLOCKED);
+            assertEffects(attempt, 0);
+        }
+
+        @Test
+        void rollbackAfterRegistrationInsert() throws Exception {
+            rollbackFault("seat_ledger", "BEFORE UPDATE", "NEW.section_id", false);
+        }
+
+        @Test
+        void rollbackAfterSeatUpdate() throws Exception {
+            rollbackFault("student_term_state", "BEFORE UPDATE", "NEW.term_id", false);
+        }
+
+        @Test
+        void outboxFailureRollsBack() throws Exception {
+            rollbackFault("outbox_events", "BEFORE INSERT", "NEW.correlation_id", false);
+        }
+
+        @Test
+        void auditFailureRollsBack() throws Exception {
+            rollbackFault("audit_records", "BEFORE INSERT", "NEW.correlation_id", false);
+        }
+
+        @Test
+        void commitFailureNo201() throws Exception {
+            rollbackFault("outbox_events", "AFTER INSERT", "NEW.correlation_id", true);
+        }
+
+        private void rollbackFault(String table, String operation, String selector, boolean deferred) throws Exception {
+            var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+            var request = request(term.sections().getFirst(), UUID.randomUUID());
+            var value = switch (table) {
+                case "seat_ledger" -> request.section().id();
+                case "student_term_state" -> term.id();
+                default -> request.correlation();
+            };
+            var owner = new JdbcTemplate(new DriverManagerDataSource(dataSource.getUrl(), "enrollment_migration",
+                    Files.readString(secrets.resolve("enrollment_migration"))));
+            String name = "registration_fault_" + UUID.randomUUID().toString().replace("-", "");
+            String expectedPriorEffect = switch (table) {
+                case "seat_ledger" -> "EXISTS (SELECT FROM registrations WHERE section_id=NEW.section_id)";
+                case "student_term_state" -> "EXISTS (SELECT FROM seat_ledger WHERE section_id='"
+                        + request.section().id() + "'::uuid AND used_seats=1)";
+                default -> "true";
+            };
+            owner.execute("CREATE SEQUENCE " + name + "_observed");
+            owner.execute("GRANT USAGE ON SEQUENCE " + name + "_observed TO enrollment_runtime");
+            owner.execute("""
+                    CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF %s = '%s'::uuid THEN
+                            IF %s THEN PERFORM nextval('%s_observed'); END IF;
+                            RAISE EXCEPTION 'injected registration write failure' USING ERRCODE='23514';
+                        END IF;
+                        RETURN NEW;
+                    END $$;
+                    """.formatted(name, selector, value, expectedPriorEffect, name));
+            try {
+                owner.execute("CREATE " + (deferred ? "CONSTRAINT " : "") + "TRIGGER " + name + " " + operation
+                        + " ON " + table + (deferred ? " DEFERRABLE INITIALLY DEFERRED" : "")
+                        + " FOR EACH ROW EXECUTE FUNCTION " + name + "()");
+                assertThrows(Rejected.class, () -> register(request));
+                assertEquals(true, owner.queryForObject("SELECT is_called FROM " + name + "_observed", Boolean.class));
+                assertEffects(request, 0);
+                assertEquals(0, count("SELECT count(*) FROM student_term_state WHERE term_id=?", term.id()));
+                assertEquals(0, count("SELECT count(*) FROM enrollment_pair_state WHERE section_id=?", request.section().id()));
+                assertEquals(0, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", request.section().id()));
+                assertEquals(0, count("SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'",
+                        request.correlation()));
+                assertEquals(0, metrics.counter("sdu.enrollment.registration.accepted").count());
+            } finally {
+                owner.execute("DROP TRIGGER IF EXISTS " + name + " ON " + table);
+                owner.execute("DROP FUNCTION " + name + "()");
+                owner.execute("DROP SEQUENCE " + name + "_observed");
+            }
+            assertEquals(201, register(request).response().status());
+        }
+
+        private void reject(Attempt request, Failure failure) {
+            assertEquals(failure, assertThrows(Rejected.class, () -> register(request)).failure());
+            assertEquals(0, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?",
+                    request.idempotency().identity().key()));
+            assertEquals(0, count("SELECT count(*) FROM outbox_events WHERE correlation_id=?", request.correlation()));
+        }
+
+        private void assertEffects(Attempt request, int expected) {
+            assertEquals(expected, count("SELECT count(*) FROM registrations WHERE section_id=? AND student_id=?",
+                    request.section().id(), request.student()));
+            assertEquals(expected, count("SELECT count(*) FROM outbox_events WHERE correlation_id=?", request.correlation()));
+            assertEquals(expected, count("SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?",
+                    request.idempotency().identity().key()));
+        }
+
+        private List<String> race(List<Attempt> attempts) throws Exception {
+            var ready = new CountDownLatch(attempts.size());
+            var start = new CountDownLatch(1);
+            // Bound fixture connection pressure while keeping all requests concurrent at the preflight barrier.
+            var admission = new java.util.concurrent.Semaphore(12);
+            try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+                var futures = attempts.stream().map(attempt -> workers.submit(() -> {
+                    ready.countDown();
+                    await(start);
+                    admission.acquire();
+                    try {
+                        return Integer.toString(register(attempt).response().status());
+                    } catch (Rejected rejected) {
+                        return rejected.failure().name();
+                    } finally {
+                        admission.release();
+                    }
+                })).toList();
+                try {
+                    await(ready);
+                } finally {
+                    start.countDown();
+                }
+                var results = new java.util.ArrayList<String>();
+                for (var future : futures) results.add(future.get(8, TimeUnit.SECONDS));
+                return results;
+            }
+        }
+
+        private RegistrationIdempotency.Execution register(Attempt request) {
+            return command().register(request.idempotency(), request.section().id(), request.correlation(),
+                    RegistrationDeadline.start(), () -> new Evidence(request.student(), 1, databaseClock(), System.nanoTime()));
+        }
+
+        private RegistrationCommand command() {
+            var manager = new JdbcTransactionManager(dataSource);
+            return new RegistrationCommand(new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc), manager),
+                    new RegistrationRepository(jdbc), new RegistrationDecision(new TermOpenRepository(jdbc)),
+                    new EnrollmentCreatedOutbox(jdbc), manager, metrics);
+        }
+
+        private Instant databaseClock() {
+            return new TermOpenRepository(jdbc).clock().toInstant();
+        }
+
+        private Attempt request(Candidate section, UUID student) {
+            var identity = new RegistrationIdempotency.Identity("https://sdu.example/realms/sdu", student.toString(),
+                    "POST", "/api/v1/registrations", UUID.randomUUID().toString());
+            return new Attempt(section, student, UUID.randomUUID(), RegistrationIdempotency.Request.create(identity, section.id()));
+        }
+
+        private Candidate candidate(UUID course, int credits, int capacity, String start, String end) {
+            return new Candidate(UUID.randomUUID(), course, credits, capacity, start, end);
+        }
+
+        private OpenTerm openTerm(List<Candidate> candidates) throws Exception {
+            var term = UUID.randomUUID();
+            var now = new TermOpenRepository(jdbc).clock().withNano(0);
+            var events = new java.util.ArrayList<ObjectNode>();
+            for (var candidate : candidates) {
+                var published = sectionEvent(candidate.id(), term, 2, candidate.capacity());
+                var data = (ObjectNode) published.required("data");
+                data.put("courseId", candidate.course().toString()).put("credits", candidate.credits());
+                var slots = data.putArray("scheduleSlots");
+                slots.addObject().put("dayOfWeek", 1).put("startTime", candidate.start()).put("endTime", candidate.end());
+                var snapshot = data.deepCopy();
+                snapshot.remove(List.of("snapshotHash", "publishedAt"));
+                data.put("snapshotHash", InboxEventValidator.canonicalHash(snapshot));
+                events.add(published);
+                deliverReadiness(published);
+            }
+            var prepared = preparedEvent(term, events.toArray(ObjectNode[]::new));
+            var data = (ObjectNode) prepared.required("data");
+            data.put("registrationOpenAt", now.minusHours(1).toInstant().toString())
+                    .put("registrationCloseAt", now.plusHours(1).toInstant().toString())
+                    .put("paymentDueAt", now.plusDays(1).toInstant().toString());
+            var manifest = JSON.createObjectNode();
+            for (var key : List.of("termId", "manifestVersion", "registrationOpenAt", "registrationCloseAt",
+                    "paymentDueAt")) manifest.set(key, data.required(key));
+            manifest.set("expectedSections", JSON.valueToTree(data.required("expectedSections").valueStream()
+                    .sorted(java.util.Comparator.comparing(section -> section.required("sectionId").asString())).toList()));
+            data.put("manifestHash", InboxEventValidator.canonicalHash(manifest));
+            deliverReadiness(prepared);
+            assertEquals("READY", termStatus(term), () -> outcome(prepared));
+            new vn.sdu.enrollment.application.TermOpenService(new TermOpenRepository(jdbc), new TermOpenedOutbox(jdbc),
+                    new JdbcTransactionManager(dataSource)).open(term,
+                    new vn.sdu.enrollment.application.TermOpenService.Actor("https://sdu.example/realms/sdu",
+                            "catalog-test", UUID.randomUUID()));
+            return new OpenTerm(term, candidates);
+        }
+
+        private record Candidate(UUID id, UUID course, int credits, int capacity, String start, String end) {}
+
+        private record OpenTerm(UUID id, List<Candidate> sections) {}
+
+        private record Attempt(Candidate section, UUID student, UUID correlation, RegistrationIdempotency.Request idempotency) {}
     }
 
     @Nested

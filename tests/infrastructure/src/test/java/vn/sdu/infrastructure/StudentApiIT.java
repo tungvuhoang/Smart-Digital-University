@@ -12,12 +12,17 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -391,6 +396,240 @@ class StudentApiIT {
             return Files.readString(file);
         } catch (java.io.IOException failure) {
             return failure.getClass().getSimpleName();
+        }
+    }
+
+    @Nested
+    class RegistrationEndpointIT {
+        @Test
+        void committedResponseAndMetricsSurviveReplay() throws Exception {
+            var secrets = directory.resolve("db");
+            try (var database = new PostgreSQLContainer<>(LockedImages.postgres()).withDatabaseName("postgres")
+                    .withUsername("sdu_admin").withPassword(UUID.randomUUID().toString())
+                    .withCopyFileToContainer(MountableFile.forHostPath(ROOT.resolve("infra/sql/bootstrap.sh"), 0755),
+                            "/docker-entrypoint-initdb.d/10-sdu-bootstrap.sh")
+                    .withCopyFileToContainer(MountableFile.forHostPath(secrets), "/run/secrets/sdu-db")
+                    .withEnv("SDU_DB_PASSWORD_DIR", "/run/secrets/sdu-db")) {
+                database.start();
+                String url = "jdbc:postgresql://%s:%d/enrollment_db".formatted(database.getHost(), database.getMappedPort(5432));
+                var migrationSecret = Files.readString(secrets.resolve("enrollment_migration"));
+                Flyway.configure().dataSource(url, "enrollment_migration", migrationSecret)
+                        .locations("filesystem:" + ROOT.resolve("services/enrollment/src/main/resources/db/migration")).load().migrate();
+
+                var offline = new AtomicBoolean();
+                var calls = new AtomicInteger();
+                var proxy = studentProxy(offline, calls);
+                proxy.start();
+                int port;
+                try (var available = new ServerSocket(0)) {
+                    port = available.getLocalPort();
+                }
+                var enrollmentAddress = URI.create("http://127.0.0.1:" + port);
+                var log = directory.resolve("registration-endpoint.log");
+                Process app = null;
+                try (var db = DriverManager.getConnection(url, "enrollment_runtime",
+                        Files.readString(secrets.resolve("enrollment_runtime")));
+                     var owner = DriverManager.getConnection(url, "enrollment_migration", migrationSecret)) {
+                    UUID section = seedOpenSection(db);
+                    app = launchEnrollment(port, url, secrets, proxy.getAddress().getPort(), log);
+                    awaitEnrollment(enrollmentAddress, app, log);
+                    var key = UUID.randomUUID().toString();
+                    var correlation = UUID.randomUUID();
+                    var accepted = register(enrollmentAddress, section, key, correlation);
+                    var original = okStatus(accepted, 201);
+                    var registration = UUID.fromString(original.required("registrationId").asString());
+                    assertEquals(STUDENT_ID, original.required("studentId").asString());
+                    assertEquals(1, number(db, "SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'",
+                            correlation));
+                    assertEquals(1, number(db, "SELECT count(*) FROM outbox_events WHERE aggregate_id=?", registration));
+
+                    var rejectedTrace = UUID.randomUUID();
+                    var duplicate = register(enrollmentAddress, section, UUID.randomUUID().toString(), rejectedTrace);
+                    assertEquals("ALREADY_ENROLLED", okStatus(duplicate, 409).required("code").asString());
+                    assertEquals(1, number(db, "SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='REJECTED'",
+                            rejectedTrace));
+                    assertEquals(1, metric(enrollmentAddress, "accepted", ""));
+                    assertEquals(1, metric(enrollmentAddress, "rejected", "?tag=code:ALREADY_ENROLLED"));
+
+                    db.setAutoCommit(false);
+                    sql(db, """
+                            UPDATE registrations SET status='CANCELLED',version=2,cancelled_at=clock_timestamp(),
+                                enrollment_pair_version=2 WHERE registration_id=?
+                            """, registration);
+                    sql(db, "UPDATE enrollment_pair_state SET pair_version=2,desired_status='UNENROLLED' WHERE section_id=?", section);
+                    sql(db, "UPDATE seat_ledger SET used_seats=0 WHERE section_id=?", section);
+                    sql(db, "UPDATE student_term_state SET credits=0 WHERE student_id=?", UUID.fromString(STUDENT_ID));
+                    db.commit();
+                    db.setAutoCommit(true);
+
+                    try (var statement = owner.createStatement()) {
+                        statement.execute("""
+                                CREATE FUNCTION fail_registration_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+                                BEGIN RAISE EXCEPTION 'injected deferred registration failure' USING ERRCODE='23514'; END $$;
+                                CREATE CONSTRAINT TRIGGER fail_registration_commit AFTER INSERT ON outbox_events
+                                DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_registration_commit();
+                                """);
+                    }
+                    var failedKey = UUID.randomUUID().toString();
+                    var failedTrace = UUID.randomUUID();
+                    assertEquals("DEPENDENCY_UNAVAILABLE", okStatus(register(enrollmentAddress, section, failedKey, failedTrace), 503)
+                            .required("code").asString());
+                    assertEquals(0, number(db, "SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?", failedKey));
+                    assertEquals(0, number(db, "SELECT count(*) FROM outbox_events WHERE correlation_id=?", failedTrace));
+                    assertEquals(0, number(db, "SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'", failedTrace));
+                    assertEquals(0, number(db, "SELECT used_seats FROM seat_ledger WHERE section_id=?", section));
+
+                    offline.set(true);
+                    int callsBeforeReplay = calls.get();
+                    var replay = register(enrollmentAddress, section, key, UUID.randomUUID());
+                    assertEquals(original, okStatus(replay, 201));
+                    assertEquals(accepted.headers().firstValue("Content-Type"), replay.headers().firstValue("Content-Type"));
+                    assertEquals(callsBeforeReplay, calls.get());
+                    assertEquals(1, metric(enrollmentAddress, "accepted", ""));
+                    assertEquals(1, number(db, "SELECT count(*) FROM registrations WHERE section_id=?", section));
+                    assertEquals(1, number(db, "SELECT count(*) FROM idempotency_requests WHERE resource_id=?", registration));
+                } finally {
+                    proxy.stop(0);
+                    if (app != null) {
+                        app.destroy();
+                        if (!app.waitFor(5, TimeUnit.SECONDS)) app.destroyForcibly();
+                    }
+                }
+            }
+        }
+
+        private HttpServer studentProxy(AtomicBoolean offline, AtomicInteger calls) throws Exception {
+            var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+            server.createContext("/internal/v1/students/", exchange -> {
+                calls.incrementAndGet();
+                try (exchange) {
+                    if (offline.get()) {
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
+                    var request = HttpRequest.newBuilder(origin.resolve(exchange.getRequestURI()))
+                            .header("Authorization", exchange.getRequestHeaders().getFirst("Authorization"))
+                            .header("X-Correlation-Id", exchange.getRequestHeaders().getFirst("X-Correlation-Id"))
+                            .timeout(Duration.ofSeconds(3)).GET().build();
+                    var result = HTTP.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(result.statusCode(), result.body().length);
+                    exchange.getResponseBody().write(result.body());
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            return server;
+        }
+
+        private Process launchEnrollment(int port, String database, Path secrets, int studentPort, Path log) throws Exception {
+            var target = ROOT.resolve("services/enrollment/target");
+            var launch = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                    "-Dloader.path=" + target.resolve("test-classes"),
+                    "-Dloader.main=vn.sdu.fixtures.RegistrationProbeApplication", "-cp",
+                    target.resolve("enrollment-service-0.1.0-SNAPSHOT.jar").toString(),
+                    "org.springframework.boot.loader.launch.PropertiesLauncher", "--server.port=" + port,
+                    "--server.address=127.0.0.1", "--management.endpoints.web.exposure.include=health,metrics")
+                    .redirectErrorStream(true).redirectOutput(log.toFile());
+            var env = launch.environment();
+            env.put("SDU_ENROLLMENT_JDBC_URL", database);
+            env.put("SDU_ENROLLMENT_DB_PASSWORD_FILE", secrets.resolve("enrollment_runtime").toString());
+            env.put("SDU_ENROLLMENT_ISSUER", issuer);
+            env.put("SDU_ENROLLMENT_JWKS_URI", issuer + "/protocol/openid-connect/certs");
+            env.put("SDU_ENROLLMENT_ISSUER_CA", directory.resolve("foundation/tls/issuer-ca.pem").toUri().toString());
+            env.put("SDU_ENROLLMENT_STUDENT_BASE_URL", "http://localhost:" + studentPort);
+            env.put("SDU_ENROLLMENT_CLIENT_SECRET_FILE",
+                    directory.resolve("foundation/migration/SDU_ENROLLMENT_CLIENT_SECRET").toString());
+            return launch.start();
+        }
+
+        private void awaitEnrollment(URI address, Process app, Path log) throws Exception {
+            var limit = Instant.now().plusSeconds(30);
+            while (app.isAlive() && Instant.now().isBefore(limit)) {
+                try {
+                    var request = HttpRequest.newBuilder(address.resolve("/actuator/health/liveness")).GET().build();
+                    if (HTTP.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == 200) return;
+                } catch (java.io.IOException notReady) {
+                    Thread.sleep(150);
+                }
+            }
+            throw new AssertionError(read(log));
+        }
+
+        private HttpResponse<String> register(URI address, UUID section, String key, UUID correlation) throws Exception {
+            var request = HttpRequest.newBuilder(address.resolve("/api/v1/registrations")).timeout(Duration.ofSeconds(8))
+                    .header("Authorization", "Bearer " + userToken).header("Content-Type", "application/json")
+                    .header("Idempotency-Key", key).header("X-Correlation-Id", correlation.toString())
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON.createObjectNode().put("sectionId", section.toString()).toString()));
+            return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+
+        private double metric(URI address, String metric, String query) throws Exception {
+            var request = HttpRequest.newBuilder(address.resolve("/actuator/metrics/sdu.enrollment.registration." + metric + query))
+                    .timeout(Duration.ofSeconds(4)).GET().build();
+            return ok(HTTP.send(request, HttpResponse.BodyHandlers.ofString())).required("measurements").required(0)
+                    .required("value").asDouble();
+        }
+
+        private JsonNode okStatus(HttpResponse<String> result, int status) {
+            assertEquals(status, result.statusCode(), result.body());
+            return JSON.readTree(result.body());
+        }
+
+        private UUID seedOpenSection(Connection db) throws Exception {
+            UUID term = UUID.randomUUID(), section = UUID.randomUUID(), course = UUID.randomUUID();
+            var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).atOffset(ZoneOffset.UTC);
+            var open = now.minusMinutes(1);
+            var close = now.plusMinutes(10);
+            var due = close.plusHours(2);
+            String snapshot = hash(Map.of("sectionId", section, "termId", term, "courseId", course, "sectionCode", "REG-01",
+                    "courseCode", "REG", "courseName", "Registration fixture", "credits", 3, "capacity", 2,
+                    "snapshotVersion", 1, "scheduleSlots", List.of(Map.of("dayOfWeek", 2,
+                            "startTime", "07:00:00", "endTime", "09:00:00"))));
+            String manifest = hash(Map.of("termId", term, "manifestVersion", 1, "registrationOpenAt", open.toInstant().toString(),
+                    "registrationCloseAt", close.toInstant().toString(), "paymentDueAt", due.toInstant().toString(),
+                    "expectedSections", List.of(Map.of("sectionId", section, "snapshotVersion", 1, "snapshotHash", snapshot))));
+            db.setAutoCommit(false);
+            sql(db, """
+                    INSERT INTO enrollment_terms (term_id,lifecycle_status,lifecycle_version,manifest_version,manifest_hash,
+                        registration_open_at,registration_close_at,payment_due_at,fee_policy_id,unit_price_vnd,expected_section_count)
+                    VALUES (?,'PREPARING',1,1,?,?,?,?,?,450000,1)
+                    """, term, manifest, open, close, due, UUID.randomUUID());
+            sql(db, """
+                    INSERT INTO catalog_projection (section_id,term_id,course_id,section_code,course_code,course_name,
+                        credits,capacity,snapshot_version,snapshot_hash,published_at)
+                    VALUES (?,?,?,'REG-01','REG','Registration fixture',3,2,1,?,?)
+                    """, section, term, course, snapshot, open.minusMinutes(1));
+            sql(db, "INSERT INTO catalog_schedule_projection VALUES (?,0,2,time '07:00',time '09:00')", section);
+            sql(db, "INSERT INTO seat_ledger(section_id,capacity,used_seats) VALUES (?,2,0)", section);
+            sql(db, "INSERT INTO term_manifest_sections VALUES (?,?,1,?)", term, section, snapshot);
+            sql(db, "UPDATE enrollment_terms SET lifecycle_status='READY',lifecycle_version=2,ready_at=? WHERE term_id=?", open, term);
+            sql(db, "UPDATE enrollment_terms SET lifecycle_status='OPEN',lifecycle_version=3,opened_at=? WHERE term_id=?", now, term);
+            db.commit();
+            db.setAutoCommit(true);
+            return section;
+        }
+
+        private String hash(Map<?, ?> data) throws Exception {
+            var canonical = new org.erdtman.jcs.JsonCanonicalizer(JSON.writeValueAsString(data)).getEncodedUTF8();
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(canonical));
+        }
+
+        private void sql(Connection db, String query, Object... parameters) throws Exception {
+            try (var statement = db.prepareStatement(query)) {
+                for (int index = 0; index < parameters.length; index++) statement.setObject(index + 1, parameters[index]);
+                assertEquals(1, statement.executeUpdate());
+            }
+        }
+
+        private int number(Connection db, String query, Object parameter) throws Exception {
+            try (var statement = db.prepareStatement(query)) {
+                statement.setObject(1, parameter);
+                try (var result = statement.executeQuery()) {
+                    assertTrue(result.next());
+                    return result.getInt(1);
+                }
+            }
         }
     }
 }

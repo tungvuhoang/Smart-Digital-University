@@ -2692,7 +2692,7 @@ Java synchronized and in-memory locks are forbidden as business consistency mech
 
 ## 13.2. Global Lock Order
 
-All registration mutations follow:
+Registration and cancellation acquire locks in this order:
 
 1. Idempotency key row, when applicable.
 2. Enrollment term shared lock.
@@ -2700,10 +2700,8 @@ All registration mutations follow:
 4. Seat ledger exclusive lock.
 5. Enrollment pair state exclusive lock.
 6. Existing registration exclusive lock, when applicable.
-7. Counter updates.
-8. Registration updates.
-9. Outbox insertion.
-10. Idempotency response persistence.
+
+This list governs lock acquisition. POST registration follows the write sequence in §13.4, and cancellation follows §13.6. Each command retains its service-owned transaction boundary.
 
 Closing uses an exclusive lock on the term row.
 
@@ -2804,8 +2802,9 @@ Transaction:
 24. Set pair desired state ENROLLED.
 25. Insert EnrollmentCreated.v1.
 26. Persist successful idempotency response.
-27. Commit.
-28. Return HTTP 201.
+27. Insert the mandatory success audit in the same transaction.
+28. Commit.
+29. Return HTTP 201.
 
 The total command deadline is five seconds including identity and token calls, measured using a monotonic clock. The eligibility call has a two-second timeout. At the authoritative decision, checkedAt must be at or before decisionTime and decisionTime must be at or before checkedAt plus five seconds. Monotonic evidence age must also be at most five seconds. Future or expired evidence returns 503 ELIGIBILITY_EXPIRED.
 
@@ -2818,6 +2817,7 @@ If any step fails before commit:
 - Roll back pair state.
 - Roll back outbox.
 - Roll back idempotency claim.
+- Roll back the mandatory success audit.
 
 No registration failure may leave partially updated counters.
 

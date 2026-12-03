@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
@@ -20,17 +21,24 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.sdu.enrollment.application.TermOpenService.Rejected;
+import vn.sdu.enrollment.application.RegistrationDeadline;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public final class EnrollmentHttp implements WebFilter {
     private static final String TRACE = EnrollmentHttp.class.getName() + ".correlationId";
     private static final String HEADER = "X-Correlation-Id";
+    static final String REGISTRATION_PATH = "/api/v1/registrations";
+    static final String REGISTRATION_DEADLINE = EnrollmentHttp.class.getName() + ".registrationDeadline";
     private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
+        if (HttpMethod.POST.equals(exchange.getRequest().getMethod())
+                && REGISTRATION_PATH.equals(exchange.getRequest().getPath().pathWithinApplication().value())) {
+            exchange.getAttributes().put(REGISTRATION_DEADLINE, RegistrationDeadline.start());
+        }
         exchange.getAttributes().put(TRACE, UUID.randomUUID());
         var supplied = exchange.getRequest().getHeaders().get(HEADER);
         try {
