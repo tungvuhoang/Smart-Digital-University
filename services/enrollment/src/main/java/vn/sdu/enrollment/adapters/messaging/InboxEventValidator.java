@@ -85,7 +85,7 @@ public final class InboxEventValidator {
             JsonNode normalized = canonical(data);
             return new InboxEvent(id, type, event.required("producer").asString(),
                     event.required("aggregateType").asString(), aggregate, term, version, correlation, normalized,
-                    hash(JSON.writeValueAsBytes(normalized)), hash(JSON.writeValueAsBytes(canonical(event))));
+                    hash(JSON.writeValueAsBytes(normalized)), canonicalHash(event));
         } catch (JacksonException | CharacterCodingException | ArithmeticException invalid) {
             throw new Invalid(candidate, "INVALID_EVENT_SCHEMA");
         }
@@ -112,6 +112,10 @@ public final class InboxEventValidator {
         } catch (NoSuchAlgorithmException unavailable) {
             throw new IllegalStateException("SHA-256 unavailable", unavailable);
         }
+    }
+
+    static String canonicalHash(JsonNode value) {
+        return hash(JSON.writeValueAsBytes(canonical(value)));
     }
 
     private static UUID tryUuid(String raw) {

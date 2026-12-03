@@ -58,6 +58,14 @@ public final class CatalogRepository {
         return DataAccessUtils.optionalResult(jdbc.query(SELECT_TERM + "FOR UPDATE", TERM, id));
     }
 
+    public void projectTermLifecycle(UUID id, String status, long version, UUID closureId) {
+        int updated = jdbc.update("""
+                UPDATE terms SET registration_status=?,registration_version=?,closure_id=?,updated_at=clock_timestamp()
+                WHERE term_id=? AND registration_version<?
+                """, status, version, closureId, id, version);
+        if (updated != 1) throw new IllegalStateException("Locked Catalog term lifecycle could not be projected");
+    }
+
     public Optional<Course> lockCourse(UUID id) {
         return DataAccessUtils.optionalResult(jdbc.query(SELECT_COURSE + "FOR UPDATE", COURSE, id));
     }

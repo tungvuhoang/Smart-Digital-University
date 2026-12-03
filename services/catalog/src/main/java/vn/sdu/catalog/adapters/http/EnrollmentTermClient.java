@@ -1,0 +1,142 @@
+package vn.sdu.catalog.adapters.http;
+
+import io.netty.channel.ChannelOption;
+import io.netty.handler.ssl.SslContextBuilder;
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.web.reactive.function.BodyInserters;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
+import reactor.netty.http.client.HttpClient;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import vn.sdu.catalog.application.CatalogFailure;
+
+public final class EnrollmentTermClient {
+    private static final Set<String> LIFECYCLE_FIELDS = Set.of("termId", "status", "version", "registrationOpenAt",
+            "registrationCloseAt", "paymentDueAt", "feePolicyId", "closureId", "registrationCount", "snapshotHash", "closedAt");
+    private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+
+    private final WebClient client;
+    private final URI enrollment;
+    private final URI tokenEndpoint;
+    private final String secret;
+
+    public EnrollmentTermClient(String address, String issuer, Resource issuerCa, String secret) throws Exception {
+        this.enrollment = endpoint(address, false);
+        var identityProvider = endpoint(issuer, true);
+        tokenEndpoint = URI.create(identityProvider.toString().replaceFirst("/$", "") + "/protocol/openid-connect/token");
+        if (secret.isBlank()) throw new IllegalArgumentException("Catalog service credential is empty");
+        this.secret = secret;
+        try (var certificate = issuerCa.getInputStream()) {
+            var tls = SslContextBuilder.forClient().trustManager(certificate).build();
+            var transport = HttpClient.create().option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000)
+                    .secure(ssl -> ssl.sslContext(tls));
+            client = WebClient.builder().clientConnector(new ReactorClientHttpConnector(transport))
+                    .codecs(codecs -> codecs.defaultCodecs().maxInMemorySize(65_536)).build();
+        }
+    }
+
+    public JsonNode open(UUID term, UUID correlation) {
+        try {
+            String accessToken = serviceToken(correlation);
+            var result = client.post().uri(enrollment.resolve("/internal/v1/terms/" + term + "/open"))
+                    .headers(headers -> headers.setBearerAuth(accessToken))
+                    .header("X-Correlation-Id", correlation.toString()).contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON).bodyValue("{}")
+                    .exchangeToMono(response -> response.bodyToMono(byte[].class)
+                            .map(bytes -> new Result(response.statusCode().value(), JSON.readTree(bytes))))
+                    .timeout(Duration.ofSeconds(5)).block();
+            if (result == null) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            if (result.status() != 200) throw downstreamError(result);
+            return validLifecycle(result.body(), term);
+        } catch (CatalogFailure.Rejected known) {
+            throw known;
+        } catch (RuntimeException failure) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+    }
+
+    private String serviceToken(UUID correlation) {
+        var result = client.post().uri(tokenEndpoint).header("X-Correlation-Id", correlation.toString())
+                .header(HttpHeaders.CACHE_CONTROL, "no-store").contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .body(BodyInserters.fromFormData("grant_type", "client_credentials").with("client_id", "catalog")
+                        .with("client_secret", secret).with("scope", "enrollment.term.manage"))
+                .exchangeToMono(response -> response.statusCode().value() == 200 ? response.bodyToMono(byte[].class)
+                        : response.releaseBody().then(Mono.empty()))
+                .timeout(Duration.ofSeconds(2)).map(JSON::readTree).block();
+        if (result == null || !"Bearer".equalsIgnoreCase(result.path("token_type").asString(""))) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+        String token = result.path("access_token").asString("");
+        if (token.isBlank()) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        return token;
+    }
+
+    private static JsonNode validLifecycle(JsonNode body, UUID term) {
+        if (!body.isObject() || !LIFECYCLE_FIELDS.equals(Set.copyOf(body.propertyNames()))
+                || !term.toString().equals(body.required("termId").asString())
+                || !"OPEN".equals(body.required("status").asString()) || !body.required("version").isIntegralNumber()
+                || body.required("version").asLong() < 1 || body.required("version").asLong() > 9_007_199_254_740_991L
+                || List.of("closureId", "registrationCount", "snapshotHash", "closedAt").stream()
+                        .anyMatch(field -> !body.required(field).isNull())) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+        String fee = body.required("feePolicyId").asString();
+        if (!UUID.fromString(fee).toString().equals(fee)) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        var open = timestamp(body, "registrationOpenAt");
+        var close = timestamp(body, "registrationCloseAt");
+        if (!open.isBefore(close) || !close.isBefore(timestamp(body, "paymentDueAt"))) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+        return body;
+    }
+
+    private static Instant timestamp(JsonNode value, String field) {
+        String raw = value.required(field).asString();
+        if (!raw.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z")) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+        return Instant.parse(raw);
+    }
+
+    private static CatalogFailure.Rejected downstreamError(Result result) {
+        String code = result.body().path("code").asString("");
+        if (result.status() == 404 && "RESOURCE_NOT_FOUND".equals(code)) return CatalogFailure.TERM_NOT_READY.rejection();
+        if (result.status() == 409) {
+            return switch (code) {
+                case "TERM_NOT_READY" -> CatalogFailure.TERM_NOT_READY.rejection();
+                case "REGISTRATION_NOT_OPEN" -> CatalogFailure.REGISTRATION_NOT_OPEN.rejection();
+                case "REGISTRATION_CLOSED" -> CatalogFailure.REGISTRATION_CLOSED.rejection();
+                default -> CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            };
+        }
+        if (result.status() == 503 && "RESOURCE_INTEGRITY_BLOCKED".equals(code)) {
+            return CatalogFailure.RESOURCE_INTEGRITY_BLOCKED.rejection();
+        }
+        return CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+    }
+
+    private static URI endpoint(String address, boolean https) {
+        var uri = URI.create(address);
+        String scheme = uri.getScheme();
+        if (!("https".equals(scheme) || (!https && "http".equals(scheme))) || uri.getHost() == null
+                || uri.getUserInfo() != null || uri.getFragment() != null || uri.getQuery() != null) {
+            throw new IllegalArgumentException("Invalid configured service address");
+        }
+        return uri;
+    }
+
+    private record Result(int status, JsonNode body) {}
+}

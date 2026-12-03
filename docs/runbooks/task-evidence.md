@@ -1,5 +1,53 @@
 # Bằng chứng thực thi S0/S1
 
+## T-030 — PASS · 2026-12-03
+
+Baseline `7f67af7`, giữ thay đổi T-028/T-029 trong working tree và xác minh hai bản Constitution cùng SHA-256. Enrollment thêm `EnrollmentApplication.java`, `application.yaml` và cấu hình đóng gói trong POM. `EnrollmentHttp.java`, `EnrollmentSecurity.java` và `TermOpenController.java` thực thi contract nội bộ. `TermOpenService.java`, `TermOpenRepository.java` và `TermOpenedOutbox.java` khóa term, cập nhật lifecycle, ghi audit và outbox. `ReadinessConditions.java` dùng chung điều kiện với `TermReadiness.java`.
+
+Catalog thêm `CatalogTermOpenController.java`, `CatalogOpenTerm.java`, `TermOpenConfiguration.java` và `EnrollmentTermClient.java` để proxy qua REST bằng service credential ngoài giao dịch DB. `CatalogSecurity.java` và `CatalogFailure.java` nối role và mã lỗi. `InboxConfiguration.java`, `TermLifecycleProjection.java` và `CatalogRepository.java` xử lý projection READY/OPEN/CLOSED theo version. Bổ sung `TermOpenWindowTest.java` và `TermOpenIT.java`. Sử dụng các bảng và contract hiện có.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=TermOpenIT' clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` (red) | 1 | Baseline thiếu executable Enrollment cho endpoint lifecycle. |
+| `.\mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=TermOpenIT' clean test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 10/10 PASS với PostgreSQL, RabbitMQ và Keycloak thật. Cả hai ứng dụng chạy qua HTTP. |
+| `.\mvnw.cmd -B -ntp -pl services/catalog,services/enrollment clean verify` | 0 | 51/51 PASS, gồm 2 ca biên thời gian và 49 integration test module. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 172/172 PASS, 0 failure, 0 error, 0 skip, đối chiếu 39 báo cáo Surefire/Failsafe. |
+| `git -c core.safecrlf=false diff --check` | 0 | Kiểm tra khoảng trắng của diff đạt. |
+
+Kiểm tra đúng `[openAt, closeAt)` đến microsecond và xác minh `clock_timestamp()` sau khi request chờ khóa term qua mốc mở. AT-38 bao phủ PREPARING, thiếu ledger khi kiểm tra lại READY và integrity block `503`. AT-40 bao phủ nhánh open đồng thời và retry, luôn một transition và một `TermRegistrationOpened.v1`. AT-140 xác minh Catalog giữ CLOSED khi broker giao OPEN version cũ. Assertion đăng ký học phần của AT-33 thuộc T-033. Token Keycloak thật xác minh Catalog scope, role quản trị và việc bỏ qua actor header. Hai audit có actor khác nhau từ JWT và cùng correlation ID. PostgreSQL khóa bảng audit để gây lỗi insert, xác minh lifecycle và outbox rollback cùng nhau trước lần mở lại thành công.
+
+Lượt tích hợp đầu trả `503` với SQLSTATE `22023`. Enrollment khởi tạo JVM ở UTC theo cấu hình các service hiện có và lượt sau đạt. Proxy Catalog dùng `SDU_CATALOG_ENROLLMENT_BASE_URL` và `SDU_CATALOG_CLIENT_SECRET_FILE`. Listener Catalog dùng `SDU_CATALOG_INBOX_ENABLED=true` cùng cấu hình RabbitMQ hiện có. Môi trường Windows, OpenJDK 21.0.9 và Maven Wrapper 3.9.11 trên ổ D, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn blocker T-030.
+
+## T-029 — PASS · 2026-12-03
+
+Baseline `7f67af7` với thay đổi T-028 còn trong working tree và hai bản Constitution cùng SHA-256. Thêm `TermPreparedHandler.java` và `TermReadiness.java`. Mở rộng `SectionPublishedHandler.java`, `InboxConfiguration.java`, `InboxHandler.java` và `InboxProcessor.java` để cả hai handler dùng khóa term C-03 và cùng đánh giá READY. Giữ cấu hình `SDU_ENROLLMENT_INBOX_ENABLED=true` và kiểm tra đủ handler khi khởi động listener manual ACK. Thêm `EnrollmentInboxIT.ReadinessIT` dùng PostgreSQL và RabbitMQ Testcontainers. Mọi đọc/ghi nghiệp vụ của Enrollment dùng `enrollment_db` với migration hiện có.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -pl services/enrollment '-Dit.test=EnrollmentInboxIT' clean verify` (red) | 1 | Oracle chưa biên dịch vì baseline thiếu `termPreparedHandler`. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment '-Dit.test=EnrollmentInboxIT' clean verify` | 0 | 24/24 PASS, 0 failure, 0 error, 0 skip. Gồm 14 ca T-029 và 10 ca Enrollment Inbox hiện có. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 160/160 PASS, 0 failure, 0 error, 0 skip, đối chiếu 37 báo cáo Surefire/Failsafe. Ca thiếu ledger đã được cô lập với lịch học đầy đủ trong lượt root. |
+| `git -c core.safecrlf=false diff --check` | 0 | Kiểm tra khoảng trắng của diff đạt. |
+
+AT-117/118 xác minh cả hai thứ tự nhận manifest và snapshot, gồm ca đồng thời chờ advisory lock trước khi term có row. Các ca AT-38 của T-029 xác minh thiếu snapshot hoặc ledger giữ PREPARING và đánh giá lại khi snapshot cuối đến. Kiểm tra HTTP open thuộc T-030. AT-132 xác minh event thiếu bằng chứng phí FROZEN bị quarantine và term chỉ sẵn sàng sau khi nhận manifest hợp lệ. Ngoài ra xác minh sai hash/window, ID section lặp, version/hash lệch, snapshot ngoài manifest ở cả hai thứ tự, tham chiếu lỗi từ receipt gốc và integrity block chặn snapshot hợp lệ đang chờ khóa. Duplicate và stale giữ nguyên manifest. READY tăng lifecycle version một lần và tạo đúng một `TermRegistrationReady.v1` trong cùng giao dịch với Inbox. Kiểm tra schema, hash, correlation/causation của event hoàn tất READY, và rollback cả Inbox, manifest, lifecycle khi outbox insert thất bại trước broker redelivery.
+
+Môi trường Windows, OpenJDK 21.0.9 và Maven Wrapper 3.9.11 trên ổ D, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Không còn blocker T-029.
+
+## T-028 — PASS · 2026-12-03
+
+Baseline `7f67af7`, working tree sạch, hai bản Constitution cùng SHA-256. Thêm `SectionPublishedHandler.java` trong Enrollment và đăng ký bean qua `InboxConfiguration.java`. `InboxProcessor.java`, `InboxHandler.java` và `InboxEventValidator.java` dùng lại khóa và fingerprint T-027 để xác thực snapshot, chặn xử lý khi thiếu handler và lưu quarantine cùng integrity block sau rollback. `EnrollmentInboxIT.java` kiểm thử qua queue thật với cấu hình image lock từ `services/enrollment/pom.xml`. Handler chỉ dùng `enrollment_db` và các bảng hiện có.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `.\mvnw.cmd -B -ntp -pl services/enrollment -Dit.test=EnrollmentInboxIT clean verify` (red) | 1 | Baseline thiếu bean handler, nên oracle mới chưa biên dịch. |
+| `.\mvnw.cmd -B -ntp -pl services/enrollment -Dit.test=EnrollmentInboxIT clean verify` | 0 | 10/10 PASS, 0 failure, 0 error, 0 skip. Gồm 8 ca T-028 và 2 ca Enrollment Inbox hiện có. |
+| `.\mvnw.cmd -B -ntp clean verify` | 0 | 146/146 PASS, 0 failure, 0 error, 0 skip, đối chiếu 36 báo cáo Surefire/Failsafe. |
+| `git -c core.safecrlf=false diff --check` | 0 | Kiểm tra khoảng trắng của diff đạt. |
+
+`EnrollmentInboxIT.beforeManifest`, `duplicateDoesNotResetSeats`, `wrongHashQuarantine` và `immutableConflict` thực thi các oracle SnapshotIT của T-028. AT-118 xác minh snapshot đến trước manifest, đúng JCS/SHA-256, đủ lịch đã sắp xếp và ledger khởi tạo bằng 0. AT-119 xác minh dữ liệu xung đột cùng version bị quarantine và tạo block cấp SECTION. Việc đánh giá READY thuộc T-029. Ca bổ sung kiểm tra schema sai, delivery đồng thời chờ khóa term, rollback Inbox cùng projection/lịch/ledger khi chèn lỗi và broker gửi lại, cũng như việc giữ delivery khi thiếu handler. Event trùng hoặc cũ giữ nguyên số ghế đã dùng. Xung đột event ID và version mới hơn giữ nguyên snapshot đã lưu. Phát lại xung đột chỉ giữ một bản quarantine và một block chưa giải quyết.
+
+Lượt red ban đầu phát hiện fixture dùng sai exchange. Lượt green đầu tiên phát hiện fixture manifest dùng chung event ID với ca T-027, khiến các ca sau nhận lại delivery đó. Đã dùng exchange trong topology, cấp event ID riêng và cô lập queue của từng ca trước lượt chạy đạt. Listener yêu cầu `SDU_ENROLLMENT_INBOX_ENABLED=true` và đủ handler cho cả `SectionPublished.v1` lẫn `TermRegistrationPrepared.v1` trước khi khởi động. Môi trường Windows, OpenJDK 21.0.9 và Maven Wrapper 3.9.11 trên ổ D, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Không còn blocker T-028.
+
 ## T-027 — PASS · 2026-12-02
 
 Chủ dự án phê duyệt thứ tự khóa/giao dịch và migration additive. Đồng bộ SDD §20.3 và phần ordering §18.16, ADR corrections, Plan §5/Appendix A và data dictionary. Catalog và Enrollment thêm `V2__inbox_ordering_metadata.sql` trong runtime và reference, khớp từng byte. V1 giữ nguyên. V2 giữ receipt legacy và yêu cầu metadata trên mọi insert mới. Runtime vẫn chỉ SELECT/INSERT inbox.

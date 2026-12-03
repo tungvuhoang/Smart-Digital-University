@@ -15,10 +15,26 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import vn.sdu.catalog.adapters.persistence.CatalogRepository;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "SDU_CATALOG_INBOX_ENABLED", havingValue = "true")
 class InboxConfiguration {
+    @Bean("TermRegistrationReady.v1")
+    InboxHandler termReady(CatalogRepository repository) {
+        return new TermLifecycleProjection(repository);
+    }
+
+    @Bean("TermRegistrationOpened.v1")
+    InboxHandler termOpened(CatalogRepository repository) {
+        return new TermLifecycleProjection(repository);
+    }
+
+    @Bean("TermRegistrationClosed.v1")
+    InboxHandler termClosed(CatalogRepository repository) {
+        return new TermLifecycleProjection(repository);
+    }
+
     @Bean(destroyMethod = "destroy")
     CachingConnectionFactory inboxConnectionFactory(@Value("${SDU_RABBIT_HOST}") String host,
             @Value("${SDU_RABBIT_PORT:5672}") int port,

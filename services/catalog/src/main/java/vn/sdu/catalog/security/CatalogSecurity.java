@@ -56,7 +56,7 @@ class CatalogSecurity {
                 .authorizeExchange(routes -> routes
                         .pathMatchers(HttpMethod.POST, "/api/v1/admin/terms", "/api/v1/admin/courses",
                                 "/api/v1/admin/sections", "/api/v1/admin/sections/*/publish",
-                                "/api/v1/admin/terms/*/prepare")
+                                "/api/v1/admin/terms/*/prepare", "/api/v1/admin/terms/*/open")
                         .hasAuthority("ACADEMIC_ADMIN")
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/admin/terms/*", "/api/v1/admin/courses/*",
                                 "/api/v1/admin/sections/*")

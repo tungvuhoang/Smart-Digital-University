@@ -19,6 +19,16 @@ import org.springframework.jdbc.support.JdbcTransactionManager;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "SDU_ENROLLMENT_INBOX_ENABLED", havingValue = "true")
 class InboxConfiguration {
+    @Bean("SectionPublished.v1")
+    InboxHandler sectionPublishedHandler(DataSource dataSource) {
+        return new SectionPublishedHandler(new JdbcTemplate(dataSource));
+    }
+
+    @Bean("TermRegistrationPrepared.v1")
+    InboxHandler termPreparedHandler(DataSource dataSource) {
+        return new TermPreparedHandler(new JdbcTemplate(dataSource));
+    }
+
     @Bean(destroyMethod = "destroy")
     CachingConnectionFactory inboxConnectionFactory(@Value("${SDU_RABBIT_HOST}") String host,
             @Value("${SDU_RABBIT_PORT:5672}") int port,
