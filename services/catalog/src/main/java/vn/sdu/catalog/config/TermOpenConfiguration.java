@@ -15,11 +15,14 @@ import vn.sdu.catalog.application.CatalogOpenTerm;
 @ConditionalOnProperty(name = "SDU_CATALOG_ENROLLMENT_BASE_URL")
 class TermOpenConfiguration {
     @Bean
-    CatalogOpenTerm catalogOpenTerm(CatalogRepository repository,
-            @Value("${SDU_CATALOG_ENROLLMENT_BASE_URL}") String enrollment,
+    EnrollmentTermClient enrollmentTermClient(@Value("${SDU_CATALOG_ENROLLMENT_BASE_URL}") String enrollment,
             @Value("${SDU_CATALOG_ISSUER}") String issuer, @Value("${SDU_CATALOG_ISSUER_CA}") Resource issuerCa,
             @Value("${SDU_CATALOG_CLIENT_SECRET_FILE}") Path secret) throws Exception {
-        return new CatalogOpenTerm(repository, new EnrollmentTermClient(enrollment, issuer, issuerCa,
-                Files.readString(secret).strip()));
+        return new EnrollmentTermClient(enrollment, issuer, issuerCa, Files.readString(secret).strip());
+    }
+
+    @Bean
+    CatalogOpenTerm catalogOpenTerm(CatalogRepository repository, EnrollmentTermClient enrollment) {
+        return new CatalogOpenTerm(repository, enrollment);
     }
 }

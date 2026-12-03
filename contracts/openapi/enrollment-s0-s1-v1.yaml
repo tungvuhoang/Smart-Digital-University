@@ -539,6 +539,34 @@ paths:
       responses:
         '200':
           description: Successful result
+          headers:
+            X-Expected-Sections:
+              description: Section count in the frozen Enrollment manifest.
+              required: true
+              schema:
+                type: integer
+                minimum: 1
+                maximum: 1000
+            X-Received-Sections:
+              description: Manifest entries with an exact matching Enrollment snapshot.
+              required: true
+              schema:
+                type: integer
+                minimum: 0
+                maximum: 1000
+            X-Lifecycle-Updated-At:
+              description: Last update to the authoritative Enrollment lifecycle.
+              required: true
+              schema:
+                type: string
+                format: date-time
+                pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,6})?Z$
+            X-Lifecycle-Last-Error-Code:
+              description: Preparation failure when the term remains PREPARING past its close boundary.
+              schema:
+                type: string
+                enum:
+                - TERM_NOT_READY
           content:
             application/json:
               schema:

@@ -2,9 +2,12 @@ package vn.sdu.catalog.adapters.persistence;
 
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.RowMapper;
@@ -49,6 +52,87 @@ public final class CatalogRepository {
     public Optional<Term> findTerm(UUID id) {
         return DataAccessUtils.optionalResult(jdbc.query(SELECT_TERM, TERM, id));
     }
+
+    public Page<Term> listTerms(boolean admin, long page, int size) {
+        return jdbc.query("""
+                WITH visible AS NOT MATERIALIZED (
+                    SELECT * FROM terms WHERE ? OR preparation_status='PREPARED'
+                ),
+                totals AS (SELECT count(*) AS total FROM visible),
+                selected AS (SELECT * FROM visible ORDER BY term_id LIMIT ? OFFSET ?)
+                SELECT totals.total,selected.* FROM totals LEFT JOIN selected ON true ORDER BY selected.term_id
+                """, rows -> {
+            var items = new ArrayList<Term>();
+            long total = 0;
+            while (rows.next()) {
+                total = rows.getLong("total");
+                if (rows.getObject("term_id") != null) items.add(TERM.mapRow(rows, items.size()));
+            }
+            return new Page<>(List.copyOf(items), page, size, total, Math.ceilDiv(total, size));
+        }, admin, size, Math.multiplyExact(page, size));
+    }
+
+    public Optional<Page<SectionListing>> listSections(UUID term, boolean admin, long page, int size) {
+        return jdbc.query("""
+                WITH visible_term AS (
+                    SELECT term_id,registration_status FROM terms WHERE term_id=? AND (? OR preparation_status='PREPARED')
+                ),
+                visible AS NOT MATERIALIZED (
+                    SELECT s.*,t.registration_status FROM sections s JOIN visible_term t USING (term_id)
+                    WHERE ? OR s.publication_status='PUBLISHED'
+                ),
+                totals AS (SELECT count(*) AS total FROM visible),
+                selected AS (SELECT * FROM visible ORDER BY section_id LIMIT ? OFFSET ?)
+                SELECT totals.total,selected.*, l.slot_id,l.day_of_week,l.start_time,l.end_time
+                FROM visible_term CROSS JOIN totals LEFT JOIN selected ON true
+                LEFT JOIN section_schedule_slots l ON l.section_id=selected.section_id
+                ORDER BY selected.section_id,l.day_of_week,l.start_time,l.end_time
+                """, rows -> {
+            if (!rows.next()) return Optional.empty();
+            long total = rows.getLong("total");
+            var entries = new LinkedHashMap<UUID, SectionListing>();
+            do {
+                UUID sectionId = rows.getObject("section_id", UUID.class);
+                if (sectionId == null) break;
+                var entry = entries.get(sectionId);
+                if (entry == null) {
+                    var section = SECTION.mapRow(rows, entries.size());
+                    String lifecycle = rows.getString("registration_status");
+                    String status = "PUBLISHED".equals(section.publicationStatus())
+                            && ("OPEN".equals(lifecycle) || "CLOSED".equals(lifecycle))
+                            ? lifecycle : section.publicationStatus();
+                    entry = new SectionListing(section, status, new ArrayList<>());
+                    entries.put(sectionId, entry);
+                }
+                if (rows.getObject("slot_id") != null) entry.slots().add(SLOT.mapRow(rows, entry.slots().size()));
+            } while (rows.next());
+            var items = entries.values().stream().map(item ->
+                    new SectionListing(item.section(), item.status(), List.copyOf(item.slots()))).toList();
+            return Optional.of(new Page<>(items, page, size, total, Math.ceilDiv(total, size)));
+        }, term, admin, admin, size, Math.multiplyExact(page, size));
+    }
+
+    public Optional<RegistrationPreparation> registrationPreparation(UUID term) {
+        return DataAccessUtils.optionalResult(jdbc.query("""
+                SELECT t.preparation_status,t.registration_version,
+                    COALESCE(jsonb_array_length(t.manifest_payload->'expectedSections'),0) AS expected_sections,
+                    j.last_error_code,GREATEST(t.updated_at,j.updated_at) AS updated_at
+                FROM terms t LEFT JOIN preparation_jobs j ON j.term_id=t.term_id WHERE t.term_id=?
+                """, (row, index) -> new RegistrationPreparation(row.getString("preparation_status"),
+                row.getLong("registration_version"), row.getInt("expected_sections"), row.getString("last_error_code"),
+                row.getObject("updated_at", OffsetDateTime.class)), term));
+    }
+
+    public record Page<T>(List<T> items, long page, int size, long totalElements, long totalPages) {
+        public <R> Page<R> map(Function<T, R> convert) {
+            return new Page<>(items.stream().map(convert).toList(), page, size, totalElements, totalPages);
+        }
+    }
+
+    public record SectionListing(Section section, String status, List<Slot> slots) {}
+
+    public record RegistrationPreparation(String preparationStatus, long registrationVersion, int expectedSections,
+                                          String lastErrorCode, OffsetDateTime updatedAt) {}
 
     public Optional<Course> findCourse(UUID id) {
         return DataAccessUtils.optionalResult(jdbc.query(SELECT_COURSE, COURSE, id));
@@ -147,6 +231,9 @@ public final class CatalogRepository {
                 row.getString("snapshot_hash"), row.getObject("published_at", OffsetDateTime.class),
                 row.getLong("version"));
 
+    private static final RowMapper<Slot> SLOT = (row, index) -> new Slot(row.getObject("slot_id", UUID.class),
+            row.getInt("day_of_week"), row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class));
+
     public Optional<Section> insertSection(UUID id, UUID termId, Course course, String code, int credits, int capacity) {
         return DataAccessUtils.optionalResult(jdbc.query("""
                 INSERT INTO sections (section_id, term_id, course_id, code, course_code_snapshot, course_name_snapshot,
@@ -206,8 +293,7 @@ public final class CatalogRepository {
         return jdbc.query("""
                 SELECT slot_id, day_of_week, start_time, end_time FROM section_schedule_slots
                 WHERE section_id = ? ORDER BY day_of_week, start_time, end_time
-                """, (row, index) -> new Slot(row.getObject("slot_id", UUID.class), row.getInt("day_of_week"),
-                row.getObject("start_time", LocalTime.class), row.getObject("end_time", LocalTime.class)), sectionId);
+                """, SLOT, sectionId);
     }
 
     public List<ManifestSection> findManifestSections(UUID termId) {

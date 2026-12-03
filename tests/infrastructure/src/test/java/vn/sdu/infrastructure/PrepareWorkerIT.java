@@ -5,7 +5,6 @@ import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -26,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import org.erdtman.jcs.JsonCanonicalizer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -45,6 +45,7 @@ class PrepareWorkerIT {
     private static final JsonMapper JSON = new JsonMapper();
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
     private static final String TERMS = "/api/v1/admin/terms";
+    private static final Pattern NETTY_PORT = Pattern.compile("Netty started on port ([1-9][0-9]*) \\(http\\)");
     private static PostgreSQLContainer<?> postgres;
     private static FoundationCompose foundation;
     private static Path passwords;
@@ -414,15 +415,12 @@ class PrepareWorkerIT {
     }
 
     private static Application launch(String module, URI billingEndpoint) throws Exception {
-        int port;
-        try (var socket = new ServerSocket(0)) {
-            port = socket.getLocalPort();
-        }
-        URI origin = URI.create("http://localhost:" + port);
         var jar = ROOT.resolve("services/" + module + "/target/" + module + "-service-0.1.0-SNAPSHOT.jar");
-        var log = directory.resolve(module + "-" + port + ".log");
+        var log = Files.createTempFile(directory, module + "-", ".log");
+        // Let the child bind its own ephemeral port and report it after the bind succeeds.
         var command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-jar", jar.toString(), "--server.port=" + port)
+                "-jar", jar.toString(), "--server.port=0",
+                "--logging.level.org.springframework.boot.reactor.netty.NettyWebServer=INFO")
                 .redirectErrorStream(true).redirectOutput(log.toFile());
         var env = command.environment();
         String prefix = "SDU_" + module.toUpperCase(java.util.Locale.ROOT) + "_";
@@ -439,20 +437,43 @@ class PrepareWorkerIT {
                 env.put("SDU_CATALOG_CLIENT_SECRET_FILE", identity.resolve("migration/SDU_CATALOG_CLIENT_SECRET").toString());
             }
         }
-        var app = new Application(origin, command.start());
-        var deadline = Instant.now().plusSeconds(20);
-        while (app.process().isAlive() && Instant.now().isBefore(deadline)) {
-            try {
-                if (call(origin, "GET", "/actuator/health/liveness", null, null, null).statusCode() == 200) {
-                    return app;
+        var process = command.start();
+        try {
+            var deadline = Instant.now().plusSeconds(20);
+            URI origin = null;
+            while (process.isAlive() && Instant.now().isBefore(deadline)) {
+                if (origin == null) {
+                    var boundPort = NETTY_PORT.matcher(Files.readString(log));
+                    if (boundPort.find()) origin = URI.create("http://localhost:" + boundPort.group(1));
                 }
-            } catch (java.io.IOException notListening) {
-                // Wait for the real service to bind.
+                if (origin != null) {
+                    try {
+                        if (call(origin, "GET", "/actuator/health/liveness", null, null, null).statusCode() == 200) {
+                            return new Application(origin, process);
+                        }
+                    } catch (java.io.IOException notListening) {
+                        // Wait for the real service to answer on its bound port.
+                    }
+                }
+                Thread.sleep(100);
             }
-            Thread.sleep(100);
+            throw new AssertionError("Application did not start: " + Files.readString(log));
+        } catch (Exception | Error failure) {
+            try {
+                stopProcess(process);
+            } catch (Exception | Error cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            throw failure;
         }
-        app.close();
-        throw new AssertionError("Application did not start: " + Files.readString(log));
+    }
+
+    private static void stopProcess(Process process) throws InterruptedException {
+        process.destroy();
+        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+        }
     }
 
     private static HttpResponse<String> call(URI base, String method, String path, String token, UUID trace, String body)
@@ -488,8 +509,7 @@ class PrepareWorkerIT {
 
         @Override
         public void close() throws Exception {
-            process.destroy();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) crash();
+            stopProcess(process);
         }
     }
 

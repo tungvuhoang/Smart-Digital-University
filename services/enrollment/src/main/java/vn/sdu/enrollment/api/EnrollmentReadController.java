@@ -66,13 +66,21 @@ final class EnrollmentReadController {
     }
 
     @GetMapping("/internal/v1/terms/{id}/registration-status")
-    Mono<Lifecycle> lifecycle(@PathVariable("id") String id) {
+    Mono<ResponseEntity<Lifecycle>> lifecycle(@PathVariable("id") String id) {
         var termId = EnrollmentHttp.uuid(id);
         return Mono.fromSupplier(() -> {
-            var term = reads.lifecycle(termId);
-            return new Lifecycle(term.id(), term.status(), term.version(), utc(term.openAt()), utc(term.closeAt()),
+            var progress = reads.lifecycleProgress(termId);
+            var term = progress.term();
+            var response = ResponseEntity.ok()
+                    .header("X-Expected-Sections", Integer.toString(progress.expectedSections()))
+                    .header("X-Received-Sections", Integer.toString(progress.receivedSections()))
+                    .header("X-Lifecycle-Updated-At", utc(progress.updatedAt()));
+            if (progress.lastErrorCode() != null) {
+                response.header("X-Lifecycle-Last-Error-Code", progress.lastErrorCode());
+            }
+            return response.body(new Lifecycle(term.id(), term.status(), term.version(), utc(term.openAt()), utc(term.closeAt()),
                     utc(term.dueAt()), term.feePolicyId(), term.closureId(), term.registrationCount(),
-                    term.snapshotHash(), utc(term.closedAt()));
+                    term.snapshotHash(), utc(term.closedAt())));
         }).subscribeOn(Schedulers.boundedElastic());
     }
 

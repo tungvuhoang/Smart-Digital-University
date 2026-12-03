@@ -22,6 +22,10 @@ public final class RegistrationDecision {
                 () -> repository.clock().toInstant(), System::nanoTime);
     }
 
+    void requireFresh(Evidence evidence) {
+        RegistrationValidation.requireFresh(evidence, repository.clock().toInstant(), System.nanoTime());
+    }
+
     // Call after all required locks are held and the facts have been read again.
     public void validateLocked(Evidence evidence, TermState term, LockedSection section) {
         validateLocked(evidence, term, section, false);

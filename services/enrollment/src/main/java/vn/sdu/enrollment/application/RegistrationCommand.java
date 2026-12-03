@@ -17,6 +17,7 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 import vn.sdu.enrollment.adapters.messaging.EnrollmentCreatedOutbox;
+import vn.sdu.enrollment.adapters.persistence.RegistrationJdbc;
 import vn.sdu.enrollment.adapters.persistence.RegistrationRepository;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Execution;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Mutation;
@@ -60,18 +61,19 @@ public final class RegistrationCommand {
         try {
             var completed = idempotency.execute(request, deadline, eligibility,
                     evidence -> apply(section, correlation, evidence), response ->
-                            repository.audit(request.identity(), response.resourceId(), correlation, "SUCCESS", null));
+                            repository.audit(request.identity(), response.resourceId(), correlation, "SUCCESS", null),
+                    decision::requireFresh, this::observeConflict);
             if (!completed.replay()) accepted.increment();
             return completed;
         } catch (Rejected rejection) {
-            throw rejected(request, section, correlation, rejection.failure());
+            throw rejected(request, section, correlation, deadline, rejection.failure());
         } catch (DataAccessException | TransactionException databaseFailure) {
             var failure = mapDatabaseFailure(databaseFailure);
             if (failure == DEPENDENCY_UNAVAILABLE) logFailure(correlation, databaseFailure);
-            throw rejected(request, section, correlation, failure);
+            throw rejected(request, section, correlation, deadline, failure);
         } catch (IllegalStateException invalidState) {
             logFailure(correlation, invalidState);
-            throw rejected(request, section, correlation, INTERNAL_ERROR);
+            throw rejected(request, section, correlation, deadline, INTERNAL_ERROR);
         }
     }
 
@@ -125,18 +127,33 @@ public final class RegistrationCommand {
         return new Mutation(new Response(registration, 201, body, Map.of("Content-Type", "application/json")), term.closeAt());
     }
 
-    private Rejected rejected(Request request, UUID section, UUID correlation, Failure failure) {
+    private Rejected rejected(Request request, UUID section, UUID correlation, RegistrationDeadline deadline,
+                              Failure failure) {
         metrics.counter("sdu.enrollment.registration.rejected", "code", failure.name()).increment();
         if (failure.status() == 404 || failure.status() == 409 || failure.status() == 422
                 || failure == RESOURCE_INTEGRITY_BLOCKED || failure == ELIGIBILITY_EXPIRED) {
             try {
-                rejectionAudit.executeWithoutResult(status ->
-                        repository.audit(request.identity(), section, correlation, "REJECTED", failure.name()));
-            } catch (DataAccessException | TransactionException unavailable) {
+                RegistrationJdbc.within(deadline, () -> rejectionAudit.execute(status -> {
+                    repository.audit(request.identity(), section, correlation, "REJECTED", failure.name());
+                    return null;
+                }));
+            } catch (DataAccessException | TransactionException | Rejected unavailable) {
                 logFailure(correlation, unavailable);
             }
         }
         return failure.reject();
+    }
+
+    private void observeConflict(RuntimeException failure) {
+        switch (sqlState(failure)) {
+            case "55P03" -> metrics.counter("sdu.enrollment.database.lock.timeouts").increment();
+            case "40P01" -> metrics.counter("sdu.enrollment.database.deadlocks").increment();
+            case null, default -> {}
+        }
+    }
+
+    static String sqlState(RuntimeException failure) {
+        return NestedExceptionUtils.getMostSpecificCause(failure) instanceof SQLException sql ? sql.getSQLState() : null;
     }
 
     static Failure mapDatabaseFailure(RuntimeException failure) {

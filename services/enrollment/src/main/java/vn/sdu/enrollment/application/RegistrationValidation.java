@@ -102,15 +102,19 @@ public final class RegistrationValidation {
         }
 
         public Rejected reject() {
-            return new Rejected(this);
+            return reject(null);
+        }
+
+        public Rejected reject(Throwable cause) {
+            return new Rejected(this, cause);
         }
     }
 
     public static final class Rejected extends RuntimeException {
         private final Failure failure;
 
-        private Rejected(Failure failure) {
-            super(failure.name());
+        private Rejected(Failure failure, Throwable cause) {
+            super(failure.name(), cause);
             this.failure = failure;
         }
 

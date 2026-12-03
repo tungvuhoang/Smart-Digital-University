@@ -61,6 +61,10 @@ class CatalogSecurity {
                         .pathMatchers(HttpMethod.PATCH, "/api/v1/admin/terms/*", "/api/v1/admin/courses/*",
                                 "/api/v1/admin/sections/*")
                         .hasAuthority("ACADEMIC_ADMIN")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/terms", "/api/v1/sections")
+                        .hasAnyAuthority("STUDENT", "ACADEMIC_ADMIN")
+                        .pathMatchers(HttpMethod.GET, "/api/v1/admin/terms/*/registration-status")
+                        .hasAuthority("ACADEMIC_ADMIN")
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(resource -> resource

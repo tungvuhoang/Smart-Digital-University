@@ -496,47 +496,266 @@ class TermOpenIT {
                 """, term);
     }
 
+    @Nested
+    class CatalogReadIT {
+        @Test
+        void studentCannotSeeDraft() throws Exception {
+            var now = clock();
+            var published = seed(now.minusSeconds(30), now.plusSeconds(120), true);
+            UUID draft = catalogDraft(now, List.of(UUID.randomUUID()));
+            String student = foundation.studentToken();
+
+            var terms = catalogPage("/api/v1/terms?size=100", student);
+            assertTrue(ids(terms, "termId").contains(published.id().toString()));
+            assertFalse(ids(terms, "termId").contains(draft.toString()));
+            assertTrue(terms.required("items").valueStream()
+                    .allMatch(item -> "PREPARED".equals(item.required("preparationStatus").asString())));
+            var adminTerms = catalogPage("/api/v1/terms?size=100", admin);
+            assertTrue(ids(adminTerms, "termId").contains(draft.toString()));
+            assertError(catalogGet("/api/v1/sections?termId=" + draft, student), 404, "RESOURCE_NOT_FOUND");
+            var draftSection = catalogPage("/api/v1/sections?termId=" + draft, admin).required("items").get(0);
+            assertEquals("DRAFT", draftSection.required("status").asString());
+            var section = catalogPage("/api/v1/sections?termId=" + published.id(), student).required("items").get(0);
+            assertEquals(published.section().toString(), section.required("sectionId").asString());
+            assertEquals("PUBLISHED", section.required("status").asString());
+            assertEquals("07:00:00", section.required("scheduleSlots").get(0).required("startTime").asString());
+            assertFalse(section.has("availableSeats"));
+
+            assertError(catalogGet(adminStatus(draft), student), 403, "FORBIDDEN");
+            var draftStatus = catalogPage(adminStatus(draft), admin);
+            assertTrue(draftStatus.required("registrationStatus").isNull());
+            assertEquals(0, draftStatus.required("registrationVersion").asLong());
+            assertEquals(0, draftStatus.required("expectedSections").asInt());
+            assertEquals(0, draftStatus.required("receivedSections").asInt());
+            assertError(catalogGet("/api/v1/terms", foundation.financeAdminToken()), 403, "FORBIDDEN");
+            assertError(catalogGet("/api/v1/courses", admin), 403, "FORBIDDEN");
+        }
+
+        @Test
+        void paginationStable() throws Exception {
+            var sections = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+            UUID term = catalogDraft(clock(), sections);
+            String path = "/api/v1/sections?termId=" + term;
+            var ordered = sections.stream().map(UUID::toString).sorted().toList();
+            var first = catalogPage(path + "&page=0&size=2", admin);
+            var second = catalogPage(path + "&page=1&size=2", admin);
+            assertEquals(ordered.subList(0, 2), ids(first, "sectionId"));
+            assertEquals(ordered.subList(2, 3), ids(second, "sectionId"));
+            assertEquals(3, first.required("totalElements").asInt());
+            assertEquals(2, second.required("totalPages").asInt());
+            assertEquals(1, second.required("page").asInt());
+            var empty = catalogPage(path + "&page=9007199254740991&size=100", admin);
+            assertTrue(ids(empty, "sectionId").isEmpty());
+            assertEquals(3, empty.required("totalElements").asInt());
+            assertEquals(20, catalogPage(path, admin).required("size").asInt());
+
+            var termIds = ids(catalogPage("/api/v1/terms?size=100", admin), "termId");
+            assertEquals(termIds.stream().sorted().toList(), termIds);
+            assertTrue(termIds.contains(term.toString()));
+            assertEquals(termIds.subList(0, 1), ids(catalogPage("/api/v1/terms?size=1", admin), "termId"));
+            assertError(catalogGet(path + "&size=101", admin), 400, "INVALID_REQUEST");
+            assertError(catalogGet("/api/v1/terms?page=-1", admin), 400, "INVALID_REQUEST");
+            assertError(catalogGet("/api/v1/sections", admin), 400, "INVALID_REQUEST");
+            assertError(catalogGet("/api/v1/sections?termId=" + UUID.randomUUID(), admin), 404, "RESOURCE_NOT_FOUND");
+        }
+
+        @Test
+        void statusReflectsEnrollment() throws Exception {
+            var now = clock();
+            var partial = seed(now.minusSeconds(30), now.plusSeconds(180), false, 2);
+            var before = catalogPage(adminStatus(partial.id()), admin);
+            assertEquals("PREPARING", before.required("registrationStatus").asString());
+            assertEquals(2, before.required("expectedSections").asInt());
+            assertEquals(0, before.required("receivedSections").asInt());
+            assertTrue(before.required("lastErrorCode").isNull());
+            try (var db = connection("enrollment", "runtime")) {
+                db.setAutoCommit(false);
+                storeSectionProjection(db, partial.id(), partial.section(), partial.course(), partial.open());
+                db.commit();
+            }
+            var after = catalogPage(adminStatus(partial.id()), admin);
+            assertEquals("PREPARING", after.required("registrationStatus").asString());
+            assertEquals(before.required("registrationVersion"), after.required("registrationVersion"));
+            assertEquals(1, after.required("receivedSections").asInt());
+            var readToken = foundation.serviceToken("catalog", "enrollment.term.read");
+            var direct = HTTP.send(HttpRequest.newBuilder(enrollmentOrigin.resolve(
+                    "/internal/v1/terms/" + partial.id() + "/registration-status"))
+                    .header("Authorization", "Bearer " + readToken).GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, direct.statusCode(), direct.body());
+            assertEquals("1", direct.headers().firstValue("X-Received-Sections").orElseThrow());
+            enrollmentRead("/internal/v1/terms/" + partial.id() + "/registration-status", caller, 403);
+
+            var overdue = seed(now.minusSeconds(120), now.minusSeconds(30), false);
+            var blocked = catalogPage(adminStatus(overdue.id()), admin);
+            assertEquals("PREPARING", blocked.required("registrationStatus").asString());
+            assertEquals("TERM_NOT_READY", blocked.required("lastErrorCode").asString());
+
+            var opening = seed(now.minusSeconds(30), now.plusSeconds(180), true);
+            assertEquals(200, open(catalogOrigin, opening.id(), admin, UUID.randomUUID()).statusCode());
+            assertNull(status("catalog", opening.id()));
+            assertEquals("OPEN", catalogPage(adminStatus(opening.id()), admin).required("registrationStatus").asString());
+            assertSectionLifecycle(opening, "TermRegistrationOpened.v1", "term-opened", "OPEN");
+
+            var closing = seed(now.minusSeconds(120), now.minusSeconds(30), true);
+            var response = lifecycle(catalogOrigin, closing.id(), admin, UUID.randomUUID(), "close");
+            assertEquals(200, response.statusCode(), response.body());
+            var state = catalogPage(adminStatus(closing.id()), admin);
+            assertEquals("CLOSED", state.required("registrationStatus").asString());
+            assertEquals(JSON.readTree(response.body()).required("closureId"), state.required("closureId"));
+            Instant.parse(state.required("updatedAt").asString());
+            assertSectionLifecycle(closing, "TermRegistrationClosed.v1", "term-closed", "CLOSED");
+        }
+
+        @Test
+        void dependencyFailure503() throws Exception {
+            var now = clock();
+            var term = seed(now.minusSeconds(30), now.plusSeconds(120), true);
+            try (var db = connection("enrollment", "migration"); var sql = db.createStatement()) {
+                db.setAutoCommit(false);
+                sql.execute("LOCK TABLE enrollment_terms IN ACCESS EXCLUSIVE MODE");
+                try {
+                    var response = catalogGet(adminStatus(term.id()), admin);
+                    assertError(response, 503, "DEPENDENCY_UNAVAILABLE");
+                    assertFalse(JSON.readTree(response.body()).has("registrationStatus"));
+                } finally {
+                    db.rollback();
+                }
+            }
+            assertEquals("READY", catalogPage(adminStatus(term.id()), admin).required("registrationStatus").asString());
+            assertError(catalogGet(adminStatus(UUID.randomUUID()), admin), 404, "RESOURCE_NOT_FOUND");
+        }
+
+        private void assertSectionLifecycle(Term term, String type, String route, String expected) throws Exception {
+            var event = JSON.readTree(scalar("enrollment",
+                    "SELECT payload::text FROM outbox_events WHERE aggregate_id=? AND event_type=?", term.id(), type).toString());
+            publish(event, "university.enrollment." + route + ".v1");
+            awaitCatalog(term.id(), expected);
+            var sections = catalogPage("/api/v1/sections?termId=" + term.id(), admin).required("items");
+            assertEquals(expected, sections.get(0).required("status").asString());
+        }
+
+        private static String adminStatus(UUID term) {
+            return "/api/v1/admin/terms/" + term + "/registration-status";
+        }
+
+        private static JsonNode catalogPage(String path, String token) throws Exception {
+            var response = catalogGet(path, token);
+            assertEquals(200, response.statusCode(), response.body());
+            return JSON.readTree(response.body());
+        }
+
+        private static HttpResponse<String> catalogGet(String path, String token) throws Exception {
+            var request = HttpRequest.newBuilder(catalogOrigin.resolve(path)).timeout(Duration.ofSeconds(9))
+                    .header("Authorization", "Bearer " + token).GET().build();
+            return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+
+        private static List<String> ids(JsonNode page, String field) {
+            return page.required("items").valueStream().map(item -> item.required(field).asString()).toList();
+        }
+    }
+
     private static Term seed(Instant open, Instant close, boolean ready) throws Exception {
+        return seed(open, close, ready, 1);
+    }
+
+    private static Term seed(Instant open, Instant close, boolean ready, int expectedCount) throws Exception {
         UUID term = UUID.randomUUID(), section = UUID.randomUUID(), course = UUID.randomUUID(), fee = UUID.randomUUID();
         Instant due = close.plusSeconds(3600);
-        String snapshot = hash(JSON.writeValueAsString(Map.of("sectionId", section, "termId", term, "courseId", course,
-                "sectionCode", "DBI-01", "courseCode", "DBI", "courseName", "Database", "credits", 3,
-                "capacity", 40, "snapshotVersion", 2, "scheduleSlots", List.of(Map.of("dayOfWeek", 2,
-                        "startTime", "07:00:00", "endTime", "09:00:00")))));
+        var expected = new java.util.TreeMap<UUID, String>(java.util.Comparator.comparing(UUID::toString));
+        expected.put(section, snapshotHash(term, section, course));
+        for (int count = 1; count < expectedCount; count++) {
+            UUID other = UUID.randomUUID();
+            expected.put(other, snapshotHash(term, other, course));
+        }
         String manifest = JSON.writeValueAsString(Map.of("termId", term, "manifestVersion", 1,
                 "registrationOpenAt", open.toString(), "registrationCloseAt", close.toString(),
-                "paymentDueAt", due.toString(), "expectedSections", List.of(Map.of("sectionId", section,
-                        "snapshotVersion", 2, "snapshotHash", snapshot))));
+                "paymentDueAt", due.toString(), "expectedSections", expected.entrySet().stream().map(item ->
+                        Map.of("sectionId", item.getKey(), "snapshotVersion", 2, "snapshotHash", item.getValue())).toList()));
         try (var db = connection("catalog", "runtime")) {
+            db.setAutoCommit(false);
+            storeCatalogDraft(db, term, course, open, close, due, expected.keySet());
+            for (var item : expected.entrySet()) {
+                update(db, """
+                        UPDATE sections SET publication_status='PUBLISHED',version=2,snapshot_hash=?,published_at=?
+                        WHERE section_id=?
+                        """, item.getValue(), time(open.minusSeconds(60)), item.getKey());
+            }
             update(db, """
-                    INSERT INTO terms (term_id,code,name,registration_open_at,registration_close_at,payment_due_at,
-                        preparation_status,manifest_version,manifest_hash,manifest_payload,fee_policy_id,version)
-                    VALUES (?,?,'Term',?,?,?,'PREPARED',1,?,CAST(? AS jsonb),?,3)
-                    """, term, term.toString(), time(open), time(close), time(due), hash(manifest), manifest, fee);
+                    UPDATE terms SET preparation_status='PREPARING',manifest_version=1,manifest_hash=?,
+                        manifest_payload=CAST(? AS jsonb),version=2 WHERE term_id=?
+                    """, hash(manifest), manifest, term);
+            update(db, "UPDATE terms SET preparation_status='PREPARED',fee_policy_id=?,version=3 WHERE term_id=?", fee, term);
+            db.commit();
         }
         try (var db = connection("enrollment", "runtime")) {
             db.setAutoCommit(false);
             update(db, """
                     INSERT INTO enrollment_terms (term_id,lifecycle_status,lifecycle_version,manifest_version,manifest_hash,
                         registration_open_at,registration_close_at,payment_due_at,fee_policy_id,unit_price_vnd,expected_section_count)
-                    VALUES (?,'PREPARING',1,1,?,?,?,?,?,450000,1)
-                    """, term, hash(manifest), time(open), time(close), time(due), fee);
-            update(db, "INSERT INTO term_manifest_sections VALUES (?,?,2,?)", term, section, snapshot);
+                    VALUES (?,'PREPARING',1,1,?,?,?,?,?,450000,?)
+                    """, term, hash(manifest), time(open), time(close), time(due), fee, expectedCount);
+            for (var item : expected.entrySet()) {
+                update(db, "INSERT INTO term_manifest_sections VALUES (?,?,2,?)", term, item.getKey(), item.getValue());
+            }
             if (ready) {
-                update(db, """
-                        INSERT INTO catalog_projection (section_id,term_id,course_id,section_code,course_code,course_name,
-                            credits,capacity,snapshot_version,snapshot_hash,published_at)
-                        VALUES (?,?,?,'DBI-01','DBI','Database',3,40,2,?,?)
-                        """, section, term, course, snapshot, time(open.minusSeconds(60)));
-                update(db, "INSERT INTO catalog_schedule_projection VALUES (?,0,2,time '07:00',time '09:00')", section);
-                update(db, "INSERT INTO seat_ledger (section_id,capacity,used_seats) VALUES (?,40,0)", section);
+                for (UUID id : expected.keySet()) storeSectionProjection(db, term, id, course, open);
                 update(db, """
                         UPDATE enrollment_terms SET lifecycle_status='READY',lifecycle_version=2,ready_at=? WHERE term_id=?
                         """, time(open.minusSeconds(30)), term);
             }
             db.commit();
         }
-        return new Term(term, section, fee, open, close, due);
+        return new Term(term, section, fee, open, close, due, course);
+    }
+
+    private static String snapshotHash(UUID term, UUID section, UUID course) throws Exception {
+        return hash(JSON.writeValueAsString(Map.of("sectionId", section, "termId", term, "courseId", course,
+                "sectionCode", section.toString(), "courseCode", course.toString(), "courseName", "Database",
+                "credits", 3, "capacity", 40, "snapshotVersion", 2, "scheduleSlots",
+                List.of(Map.of("dayOfWeek", 2, "startTime", "07:00:00", "endTime", "09:00:00")))));
+    }
+
+    private static void storeSectionProjection(Connection db, UUID term, UUID section, UUID course, Instant open)
+            throws Exception {
+        update(db, """
+                INSERT INTO catalog_projection (section_id,term_id,course_id,section_code,course_code,course_name,
+                    credits,capacity,snapshot_version,snapshot_hash,published_at)
+                VALUES (?,?,?,?,?,'Database',3,40,2,?,?)
+                """, section, term, course, section.toString(), course.toString(), snapshotHash(term, section, course),
+                time(open.minusSeconds(60)));
+        update(db, "INSERT INTO catalog_schedule_projection VALUES (?,0,2,time '07:00',time '09:00')", section);
+        update(db, "INSERT INTO seat_ledger (section_id,capacity,used_seats) VALUES (?,40,0)", section);
+    }
+
+    private static UUID catalogDraft(Instant now, List<UUID> sections) throws Exception {
+        UUID term = UUID.randomUUID();
+        try (var db = connection("catalog", "runtime")) {
+            db.setAutoCommit(false);
+            storeCatalogDraft(db, term, UUID.randomUUID(), now, now.plusSeconds(120), now.plusSeconds(3600), sections);
+            db.commit();
+        }
+        return term;
+    }
+
+    private static void storeCatalogDraft(Connection db, UUID term, UUID course, Instant open, Instant close, Instant due,
+                                          Iterable<UUID> sections) throws Exception {
+        update(db, """
+                INSERT INTO terms (term_id,code,name,registration_open_at,registration_close_at,payment_due_at,
+                    preparation_status,version) VALUES (?,?,'Term',?,?,?,'DRAFT',1)
+                """, term, term.toString(), time(open), time(close), time(due));
+        update(db, "INSERT INTO courses (course_id,code,name,default_credits,version) VALUES (?,?,'Database',3,1)",
+                course, course.toString());
+        for (UUID section : sections) {
+            update(db, """
+                    INSERT INTO sections (section_id,term_id,course_id,code,course_code_snapshot,course_name_snapshot,
+                        credits,capacity,publication_status,version) VALUES (?,?,?,?,?,'Database',3,40,'DRAFT',1)
+                    """, section, term, course, section.toString(), course.toString());
+            update(db, """
+                    INSERT INTO section_schedule_slots (slot_id,section_id,day_of_week,start_time,end_time)
+                    VALUES (?,?,2,time '07:00',time '09:00')
+                    """, UUID.randomUUID(), section);
+        }
     }
 
     private static void awaitLockWaiter() throws Exception {
@@ -744,5 +963,5 @@ class TermOpenIT {
         if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly();
     }
 
-    private record Term(UUID id, UUID section, UUID fee, Instant open, Instant close, Instant due) {}
+    private record Term(UUID id, UUID section, UUID fee, Instant open, Instant close, Instant due, UUID course) {}
 }

@@ -9,14 +9,12 @@ import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.stereotype.Repository;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
-import vn.sdu.enrollment.application.RegistrationDeadline;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Identity;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Mutation;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Request;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Response;
 import vn.sdu.enrollment.application.RegistrationIdempotency.Stored;
 
-import static vn.sdu.enrollment.application.RegistrationValidation.Failure.CONCURRENT_UPDATE_RETRY;
 import static vn.sdu.enrollment.application.RegistrationValidation.Failure.REQUEST_IN_PROGRESS;
 
 @Repository
@@ -42,9 +40,8 @@ public class RegistrationIdempotencyRepository {
                 identityParameters(request.identity())).stream().findFirst();
     }
 
-    public UUID claim(Request request, RegistrationDeadline deadline) {
+    public UUID claim(Request request) {
         var identity = request.identity();
-        boundWaits(deadline);
         try {
             jdbc.update("DELETE FROM idempotency_requests WHERE " + IDENTITY + " AND expires_at<=clock_timestamp()",
                     identityParameters(identity));
@@ -60,7 +57,7 @@ public class RegistrationIdempotencyRepository {
         } catch (DataAccessException failure) {
             if (NestedExceptionUtils.getMostSpecificCause(failure) instanceof SQLException sql
                     && ("55P03".equals(sql.getSQLState()) || "57014".equals(sql.getSQLState()))) {
-                throw REQUEST_IN_PROGRESS.reject();
+                throw REQUEST_IN_PROGRESS.reject(failure);
             }
             throw failure;
         }
@@ -78,12 +75,8 @@ public class RegistrationIdempotencyRepository {
         if (updated != 1) throw new IllegalStateException("Registration claim could not be completed");
     }
 
-    public void boundWaits(RegistrationDeadline deadline) {
-        long remaining = deadline.remaining().toMillis();
-        if (remaining <= 0) throw CONCURRENT_UPDATE_RETRY.reject();
-        jdbc.queryForObject("""
-                SELECT set_config('lock_timeout', ?, true) || set_config('statement_timeout', ?, true)
-                """, String.class, Math.min(1_000, remaining) + "ms", Math.min(3_000, remaining) + "ms");
+    public void prepareCommit() {
+        RegistrationJdbc.prepareCommit(jdbc);
     }
 
     private static Object[] identityParameters(Identity identity) {

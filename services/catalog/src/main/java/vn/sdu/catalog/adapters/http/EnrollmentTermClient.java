@@ -5,7 +5,10 @@ import io.netty.handler.ssl.SslContextBuilder;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.core.io.Resource;
@@ -56,15 +59,52 @@ public final class EnrollmentTermClient {
         return command(term, correlation, "close", "CLOSED");
     }
 
+    public Optional<LifecycleProgress> progress(UUID term, UUID correlation) {
+        try {
+            String accessToken = serviceToken(correlation, "enrollment.term.read");
+            var result = client.get().uri(enrollment.resolve("/internal/v1/terms/" + term + "/registration-status"))
+                    .headers(headers -> headers.setBearerAuth(accessToken))
+                    .header("X-Correlation-Id", correlation.toString()).accept(MediaType.APPLICATION_JSON)
+                    .exchangeToMono(response -> response.bodyToMono(byte[].class)
+                            .map(bytes -> new Result(response.statusCode().value(), JSON.readTree(bytes),
+                                    response.headers().asHttpHeaders())))
+                    .timeout(Duration.ofSeconds(2)).block();
+            if (result == null) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            if (result.status() == 404 && "RESOURCE_NOT_FOUND".equals(result.body().path("code").asString(""))) {
+                return Optional.empty();
+            }
+            if (result.status() != 200) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            String status = result.body().required("status").asString();
+            if (!Set.of("PREPARING", "READY", "OPEN", "CLOSED").contains(status)) {
+                throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            }
+            var body = validLifecycle(result.body(), term, status);
+            int expected = Integer.parseInt(singleHeader(result.headers(), "X-Expected-Sections", true));
+            int received = Integer.parseInt(singleHeader(result.headers(), "X-Received-Sections", true));
+            String reason = singleHeader(result.headers(), "X-Lifecycle-Last-Error-Code", false);
+            Instant updatedAt = progressUpdatedAt(result.headers());
+            if (expected < 1 || expected > 1000 || received < 0 || received > expected
+                    || (reason != null && (!"PREPARING".equals(status) || !"TERM_NOT_READY".equals(reason)))) {
+                throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+            }
+            UUID closure = body.required("closureId").isNull() ? null : UUID.fromString(body.required("closureId").asString());
+            return Optional.of(new LifecycleProgress(status, body.required("version").asLong(), expected, received,
+                    closure, reason, updatedAt));
+        } catch (RuntimeException failure) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+    }
+
     private JsonNode command(UUID term, UUID correlation, String action, String status) {
         try {
-            String accessToken = serviceToken(correlation);
+            String accessToken = serviceToken(correlation, "enrollment.term.manage");
             var result = client.post().uri(enrollment.resolve("/internal/v1/terms/" + term + "/" + action))
                     .headers(headers -> headers.setBearerAuth(accessToken))
                     .header("X-Correlation-Id", correlation.toString()).contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON).bodyValue("{}")
                     .exchangeToMono(response -> response.bodyToMono(byte[].class)
-                            .map(bytes -> new Result(response.statusCode().value(), JSON.readTree(bytes))))
+                            .map(bytes -> new Result(response.statusCode().value(), JSON.readTree(bytes),
+                                    response.headers().asHttpHeaders())))
                     .timeout(Duration.ofSeconds(5)).block();
             if (result == null) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
             if (result.status() != 200) throw downstreamError(result);
@@ -76,11 +116,11 @@ public final class EnrollmentTermClient {
         }
     }
 
-    private String serviceToken(UUID correlation) {
+    private String serviceToken(UUID correlation, String scope) {
         var result = client.post().uri(tokenEndpoint).header("X-Correlation-Id", correlation.toString())
                 .header(HttpHeaders.CACHE_CONTROL, "no-store").contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .body(BodyInserters.fromFormData("grant_type", "client_credentials").with("client_id", "catalog")
-                        .with("client_secret", secret).with("scope", "enrollment.term.manage"))
+                        .with("client_secret", secret).with("scope", scope))
                 .exchangeToMono(response -> response.statusCode().value() == 200 ? response.bodyToMono(byte[].class)
                         : response.releaseBody().then(Mono.empty()))
                 .timeout(Duration.ofSeconds(2)).map(JSON::readTree).block();
@@ -126,11 +166,30 @@ public final class EnrollmentTermClient {
     }
 
     private static Instant timestamp(JsonNode value, String field) {
-        String raw = value.required(field).asString();
+        return Instant.parse(utcTimestamp(value.required(field).asString()));
+    }
+
+    static Instant progressUpdatedAt(HttpHeaders headers) {
+        String value = utcTimestamp(singleHeader(headers, "X-Lifecycle-Updated-At", true));
+        try {
+            return OffsetDateTime.parse(value).toInstant();
+        } catch (DateTimeParseException malformed) {
+            throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        }
+    }
+
+    private static String utcTimestamp(String raw) {
         if (!raw.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z")) {
             throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
         }
-        return Instant.parse(raw);
+        return raw;
+    }
+
+    private static String singleHeader(HttpHeaders headers, String name, boolean required) {
+        var values = headers.get(name);
+        if (values == null && !required) return null;
+        if (values == null || values.size() != 1) throw CatalogFailure.DEPENDENCY_UNAVAILABLE.rejection();
+        return values.getFirst();
     }
 
     private static CatalogFailure.Rejected downstreamError(Result result) {
@@ -164,5 +223,8 @@ public final class EnrollmentTermClient {
         return uri;
     }
 
-    private record Result(int status, JsonNode body) {}
+    public record LifecycleProgress(String status, long version, int expectedSections, int receivedSections,
+                                    UUID closureId, String lastErrorCode, Instant updatedAt) {}
+
+    private record Result(int status, JsonNode body, HttpHeaders headers) {}
 }

@@ -1,5 +1,59 @@
 # Bằng chứng thực thi S0/S1
 
+## Batch 3B — focused pre-commit review · 2026-12-04
+
+- **T-039 manifest progress.** SDD, quyết định của Project Owner, plan và cả hai Enrollment OpenAPI cùng giới hạn phần mở rộng vào header của GET nội bộ hiện có. JSON Lifecycle, scope đọc, POST open/close và event consumer giữ nguyên. Enrollment đọc lifecycle, `expected_section_count` và số mục khớp term/section/version/hash trong một câu SELECT. Khóa chính của manifest và projection ngăn nhân đôi kết quả. Ingest kiểm tra hash chuẩn hóa và ghi snapshot, slots, ledger trong cùng giao dịch. Đọc progress không ghi dữ liệu. Version chỉ tăng khi có chuyển lifecycle, kể cả snapshot cuối làm kỳ chuyển sang READY.
+- **Lỗi timestamp.** Parser GET cũ chấp nhận `2026-12-04T24:00:00Z` và chuẩn hóa sang ngày kế tiếp. Parser riêng của header kiểm tra thời gian hợp lệ và ánh xạ lỗi sang 503 DEPENDENCY_UNAVAILABLE. Parser JSON dùng bởi POST được giữ nguyên. Kiểm tra header đơn lẻ, giới hạn số đếm, header lỗi tùy chọn và timeout dependency đã được đối chiếu với contract.
+- **PrepareWorkerIT.** Log root cũ chứng minh tiến trình Catalog lỗi bind cổng 56834 trước khi chạy assertion nghiệp vụ. Fixture lấy port động bằng socket tạm, đóng socket rồi mới chạy tiến trình con. Không xác định được bên chiếm cổng và không có bằng chứng về tiến trình mồ côi gây lỗi này. Launcher mới cho hệ điều hành cấp cổng khi Netty của tiến trình con bind `server.port=0`, đọc cổng đã bind từ log riêng và giữ kiểm tra liveness. Failed startup cũng đi qua cleanup tiến trình. Luồng teardown worker, Catalog, Billing, PostgreSQL và Compose giữ nguyên. Việc chọn cổng cho HTTPS của FoundationCompose là đường chạy riêng và không phải lần bind lỗi trên.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl services/catalog '-Dtest=EnrollmentTermClientTest' test` trước sửa parser | 1 | 2/3 đạt. Ca giờ 24 tái hiện lỗi. |
+| Cùng lệnh sau sửa parser | 0 | 3/3 đạt. Bao phủ timestamp hợp lệ, giờ 24, thiếu và lặp header. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=PrepareWorkerIT,FoundationSmokeIT' clean verify` | 1 | PrepareWorkerIT 6/6, FoundationSmokeIT 2/2 và 26 unit đạt, không failure/error/skip. Guard thiếu báo cáo các suite ngoài bộ lọc sau clean. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | 263/263 PASS gồm 45 unit và 218 IT, đối chiếu 53 báo cáo. Reactor 10/10 và required smoke report gate PASS. Có 0 failure, 0 error và 0 skip. Kết thúc lúc 01:12:57 UTC+07:00 sau 18 phút 12 giây. |
+
+**Commit readiness GO cho cả hai vấn đề.** Root gồm EnrollmentTermClientTest 3/3, CatalogReadIT 4/4 và PrepareWorkerIT 6/6. `git diff --check` đạt. Hai sửa đổi của review không đổi contract hoặc assertion nghiệp vụ.
+
+## Fast-track Batch 3B — root verification PASS · 2026-12-04
+
+Lượt `mvnw.cmd -B -ntp clean verify` đầu tiên trả exit 1 sau 18 phút 23 giây. `PrepareWorkerIT.explicitFailedRetryRetainsOrigin` gặp `PortInUseException` và `BindException` trên cổng 56834 khi fixture khởi động Catalog. Fixture trả cổng lại cho hệ điều hành trước khi tiến trình Java bind. Khi kiểm tra sau lỗi, cổng không còn bị chiếm. Lượt này ghi nhận 259/260 PASS, một failure và không có error/skip.
+
+Lượt chạy lại nguyên lệnh với cùng source, test oracle và quality gate trả exit 0, reactor 10/10 SUCCESS, required smoke report gate PASS. Kết thúc lúc 00:42:42 UTC+07:00 sau 17 phút 52 giây. Đối chiếu 52 báo cáo Surefire/Failsafe xác nhận **260/260 PASS** gồm 42 unit và 218 IT, trong đó 96 IT hạ tầng. Có 0 failure, 0 error và 0 skip. `ConcurrencyFailureIT` 6/6, `CatalogReadIT` 4/4, `FoundationSmokeIT` 2/2 và `PrepareWorkerIT` 6/6. Hai bản Constitution trùng từng byte. `git diff --check` exit 0.
+
+## T-039 — PASS · 2026-12-04
+
+Diff gồm Catalog read controller, query phân trang, quyền đọc và client Enrollment scope `enrollment.term.read`. GET lifecycle Enrollment trả số mục manifest dự kiến và số snapshot khớp từ cùng một ảnh chụp SQL. [Quyết định T-039](../adr/sdd-v2.0-corrections.md#enrollment-registration-progress-for-catalog-t-039) ghi phần mở rộng header trong cả hai OpenAPI Enrollment. Layout JSON Lifecycle vẫn dùng chung với open/close. Fixture `TermOpenIT.CatalogReadIT` chạy qua HTTP với Catalog, Enrollment, Keycloak, PostgreSQL và RabbitMQ thật.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=TermOpenIT$CatalogReadIT' verify` trước triển khai | 1 | Output incremental thiếu lớp fixture FoundationCompose. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=TermOpenIT$CatalogReadIT' clean verify` trước triển khai | 1 | 26 unit đạt. Cả 4 ca mới trả 403 ở baseline chưa có read routes. |
+| `mvnw.cmd -B -ntp -pl services/catalog,services/enrollment clean verify` | 0 | Catalog 25/25 IT. Enrollment 100/100 gồm 15 unit và 85 IT. Không failure/error/skip. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=TermOpenIT,FoundationSmokeIT' clean verify` | 1 | 26 unit và 19/19 IT đạt, gồm CatalogReadIT 4/4 và FoundationSmokeIT 2/2. Gate hạ tầng sau clean yêu cầu toàn bộ báo cáo IT. Root verification cuối batch chạy gate đầy đủ. |
+
+`studentCannotSeeDraft` kiểm tra đúng role, 404 cho term draft từ Student, section DRAFT cho Academic Admin và chỉ section đã publish trong kỳ PREPARED cho Student. `paginationStable` kiểm tra UUID ASC, tổng số qua các trang kể cả ngoài khoảng và biên page/size. `statusReflectsEnrollment` kiểm tra scope đọc, số nhận 0 → 1 với cùng version PREPARING, TERM_NOT_READY khi quá hạn, trạng thái OPEN/CLOSED cùng closureId phía Enrollment trước khi chiếu sự kiện, và trạng thái section sau chiếu. `dependencyFailure503` giữ khóa trên DB Enrollment để tạo timeout thật và xác nhận 503 DEPENDENCY_UNAVAILABLE, sau đó đọc lại READY khi dependency phục hồi. T-039 dùng bốn acceptance criteria trong tasks.md, không có AT ID riêng.
+
+Root verification của Batch 3B ở trên bao phủ T-039 và hoàn tất quality gate hạ tầng. Môi trường Windows, Java 21.0.9, Maven 3.9.11, Docker 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0.
+
+## T-038 — PASS · 2026-12-04
+
+Diff gồm executor POST đăng ký, cấu hình JDBC Enrollment, repository idempotency, kiểm tra freshness và `EnrollmentInboxIT.RegistrationIT.ConcurrencyFailureIT`. JDBC cập nhật lock timeout tối đa 1 giây và statement timeout tối đa 3 giây theo ngân sách đơn điệu 5 giây trước mỗi statement và trước commit. Chỉ SQLSTATE 55P03, 40P01 và 40001 được thử lại tối đa một lần sau khi giao dịch lỗi đã kết thúc và bằng chứng eligibility còn hiệu lực. Claim timeout trả 409 REQUEST_IN_PROGRESS. Statement timeout và xung đột hết lượt trả 503 CONCURRENT_UPDATE_RETRY. Giữ thứ tự khóa hiện có. Student chỉ được gọi trong preflight ngoài write transaction.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl services/enrollment '-Dit.test=EnrollmentInboxIT$RegistrationIT$ConcurrencyFailureIT' clean verify` trước triển khai | 1 | 15 unit đạt. 1/5 IT đạt, 3 failure và 1 error xác nhận thiếu retry, TTL trước retry và metrics. |
+| Cùng lệnh sau triển khai | 0 | 15 unit và 5/5 IT đạt, 0 failure/error/skip. |
+| `mvnw.cmd -B -ntp -pl services/enrollment clean verify` | 0 | 15 unit và 85 IT đạt, gồm 6/6 ConcurrencyFailureIT. Không failure/error/skip. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FoundationSmokeIT clean verify` | 1 | 26 unit và 2/2 smoke đạt. Quality gate yêu cầu báo cáo mọi suite IT, bắt đầu từ CatalogAdminIT. Chạy lại toàn bộ module hạ tầng. |
+| `mvnw.cmd -B -ntp -pl tests/infrastructure clean verify` | 0 | 118/118 gồm 26 unit và 92 IT, 0 failure/error/skip. Gate đầy đủ báo cáo đạt trong 15 phút 07 giây. |
+
+AT-46 dùng PostgreSQL 16.11 và RabbitMQ 4.1.4 thật qua Testcontainers trên Windows, Java 21.0.9, Maven 3.9.11, Docker 29.9.3. Deadlock xảy ra khi ghi outbox sau các thay đổi domain. Lần đầu rollback registration, counters và claim. Lần sau commit đúng một registration, outbox, response idempotency và audit. Metric `sdu.enrollment.database.deadlocks` tăng 1. Khóa seat ledger gây hai lần timeout trong ngân sách, metric `sdu.enrollment.database.lock.timeouts` tăng 2. Eligibility hết hạn và claim wait timeout chỉ ghi nhận một lock timeout mỗi ca. Ca statement timeout kiểm tra giới hạn 3 giây và giới hạn thấp hơn khi hai câu SQL dùng chung phần còn lại của deadline.
+
+AT-124 dùng nguồn eligibility điều khiển từ fixture, chuyển sang INACTIVE sau quyết định và trước commit trên PostgreSQL. Lệnh giữ nguyên snapshot đã nhận, gọi nguồn đúng một lần ngoài giao dịch và commit 201.
+
+T-038 đạt targeted gate ngày 2026-12-03 với trạng thái `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Root verification chung của Batch 3B ở trên bao phủ T-038 và hoàn tất gate còn lại.
+
 ## Fast-track Batch 3A — root verification PASS · 2026-12-03
 
 Project Owner chạy `.\mvnw.cmd -B -ntp clean verify` từ root. Maven exit 0, reactor 10/10 SUCCESS và required smoke report gate PASS. Lượt chạy mất 17 phút 44 giây và kết thúc lúc 18:33:02 UTC+07:00.

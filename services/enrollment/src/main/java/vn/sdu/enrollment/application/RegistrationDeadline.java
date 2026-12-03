@@ -2,6 +2,7 @@ package vn.sdu.enrollment.application;
 
 import java.time.Duration;
 
+import static vn.sdu.enrollment.application.RegistrationValidation.Failure.CONCURRENT_UPDATE_RETRY;
 import static vn.sdu.enrollment.application.RegistrationValidation.Failure.STUDENT_SERVICE_UNAVAILABLE;
 
 public final class RegistrationDeadline {
@@ -24,5 +25,11 @@ public final class RegistrationDeadline {
         Duration remaining = remaining();
         if (remaining.isZero()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
         return remaining.compareTo(Duration.ofSeconds(2)) < 0 ? remaining : Duration.ofSeconds(2);
+    }
+
+    public long requireDatabaseMillis() {
+        long remaining = remaining().toMillis();
+        if (remaining <= 0) throw CONCURRENT_UPDATE_RETRY.reject();
+        return remaining;
     }
 }

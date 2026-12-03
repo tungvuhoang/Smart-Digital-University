@@ -55,6 +55,7 @@ import vn.sdu.enrollment.adapters.persistence.EnrollmentIntegrityRepository;
 import vn.sdu.enrollment.application.TermCloseService;
 import vn.sdu.enrollment.application.TermOpenService;
 import vn.sdu.enrollment.adapters.persistence.RegistrationIdempotencyRepository;
+import vn.sdu.enrollment.adapters.persistence.RegistrationJdbc;
 import vn.sdu.enrollment.adapters.persistence.RegistrationRepository;
 import vn.sdu.enrollment.application.RegistrationValidation;
 import vn.sdu.enrollment.application.RegistrationValidation.Evidence;
@@ -108,7 +109,7 @@ class EnrollmentInboxIT {
                 .target("1").load().migrate().migrationsExecuted);
         dataSource = new DriverManagerDataSource(url, "enrollment_runtime",
                 Files.readString(secrets.resolve("enrollment_runtime")));
-        jdbc = new JdbcTemplate(dataSource);
+        jdbc = new RegistrationJdbc(dataSource);
         jdbc.update("""
                 INSERT INTO inbox_events (consumer_name,event_id,event_type,payload_hash,processed_at,outcome)
                 VALUES (?,?, 'SectionPublished.v1', ?, clock_timestamp(),'APPLIED')
@@ -405,7 +406,7 @@ class EnrollmentInboxIT {
             var repository = new RegistrationIdempotencyRepository(jdbc);
             var transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
             var failed = assertThrows(RuntimeException.class, () -> transaction.executeWithoutResult(status ->
-                    assertNotNull(repository.claim(test.request(), RegistrationDeadline.start()))));
+                    assertNotNull(repository.claim(test.request()))));
             var sql = assertInstanceOf(java.sql.SQLException.class,
                     org.springframework.core.NestedExceptionUtils.getMostSpecificCause(failed));
             assertEquals("23514", sql.getSQLState());
@@ -555,6 +556,227 @@ class EnrollmentInboxIT {
     @Timeout(45)
     class RegistrationIT {
         private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
+
+        @Nested
+        class ConcurrencyFailureIT {
+            @Test
+            void deadlockRollback() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                var owner = new JdbcTemplate(new DriverManagerDataSource(dataSource.getUrl(), "enrollment_migration",
+                        Files.readString(secrets.resolve("enrollment_migration"))));
+                var admin = new DriverManagerDataSource(dataSource.getUrl(), postgres.getUsername(), postgres.getPassword());
+                long heldByTest = 517081;
+                long heldByCommand = 517082;
+                owner.execute("""
+                        CREATE FUNCTION registration_deadlock() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.correlation_id = '%s'::uuid THEN
+                                PERFORM pg_advisory_xact_lock(%s);
+                                PERFORM pg_advisory_xact_lock(%s);
+                            END IF;
+                            RETURN NEW;
+                        END $$;
+                        """.formatted(attempt.correlation(), heldByCommand, heldByTest));
+                try {
+                    owner.execute("CREATE TRIGGER registration_deadlock AFTER INSERT ON outbox_events "
+                            + "FOR EACH ROW EXECUTE FUNCTION registration_deadlock()");
+                    new JdbcTemplate(admin).execute("ALTER ROLE enrollment_runtime SET deadlock_timeout = '600ms'");
+                    try (var workers = Executors.newSingleThreadExecutor(); var blocker = admin.getConnection();
+                         var sql = blocker.createStatement()) {
+                        blocker.setAutoCommit(false);
+                        sql.execute("SET LOCAL deadlock_timeout = '2s'");
+                        sql.execute("SET LOCAL statement_timeout = '4s'");
+                        sql.execute("SELECT pg_advisory_xact_lock(" + heldByTest + ")");
+                        var preflightCalls = new java.util.concurrent.atomic.AtomicInteger();
+                        var outcome = workers.submit(() -> command().register(attempt.idempotency(),
+                                attempt.section().id(), attempt.correlation(), RegistrationDeadline.start(), () -> {
+                                    preflightCalls.incrementAndGet();
+                                    return new Evidence(attempt.student(), 1, databaseClock(), System.nanoTime());
+                                }));
+                        try {
+                            long until = System.nanoTime() + Duration.ofSeconds(2).toNanos();
+                            while (count("SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=? AND NOT granted",
+                                    heldByTest) == 0) {
+                                assertTrue(System.nanoTime() < until, "Expected registration to wait in its outbox insert");
+                                Thread.sleep(10);
+                            }
+                            sql.execute("SELECT pg_advisory_xact_lock(" + heldByCommand + ")");
+                            assertEffects(attempt, 0);
+                        } finally {
+                            blocker.rollback();
+                        }
+                        assertEquals(201, outcome.get(4, TimeUnit.SECONDS).response().status());
+                        assertEquals(1, preflightCalls.get());
+                    }
+                    assertEffects(attempt, 1);
+                    assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", attempt.section().id()));
+                    assertEquals(3, count("SELECT credits FROM student_term_state WHERE student_id=? AND term_id=?",
+                            attempt.student(), term.id()));
+                    assertEquals(1, count("SELECT count(*) FROM audit_records WHERE correlation_id=? AND outcome='SUCCESS'",
+                            attempt.correlation()));
+                    assertEquals(1, metrics.counter("sdu.enrollment.database.deadlocks").count());
+                    assertEquals(0, metrics.counter("sdu.enrollment.database.lock.timeouts").count());
+                } finally {
+                    new JdbcTemplate(admin).execute("ALTER ROLE enrollment_runtime RESET deadlock_timeout");
+                    owner.execute("DROP TRIGGER IF EXISTS registration_deadlock ON outbox_events");
+                    owner.execute("DROP FUNCTION registration_deadlock()");
+                }
+            }
+
+            @Test
+            void lockTimeoutBounded() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                try (var blocker = dataSource.getConnection();
+                     var lock = blocker.prepareStatement("SELECT section_id FROM seat_ledger WHERE section_id=? FOR UPDATE")) {
+                    blocker.setAutoCommit(false);
+                    lock.setObject(1, attempt.section().id());
+                    assertTrue(lock.executeQuery().next());
+                    var start = System.nanoTime();
+                    var result = assertThrows(Rejected.class, () -> register(attempt));
+                    var elapsed = Duration.ofNanos(System.nanoTime() - start);
+                    assertEquals(Failure.CONCURRENT_UPDATE_RETRY, result.failure());
+                    assertTrue(elapsed.compareTo(Duration.ofMillis(1900)) >= 0, elapsed::toString);
+                    assertTrue(elapsed.compareTo(Duration.ofSeconds(5)) < 0, elapsed::toString);
+                    assertEquals(2, metrics.counter("sdu.enrollment.database.lock.timeouts").count());
+                    blocker.rollback();
+                }
+                assertEffects(attempt, 0);
+                assertEquals(0, count("SELECT count(*) FROM student_term_state WHERE term_id=?", term.id()));
+                assertEquals(0, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", attempt.section().id()));
+            }
+
+            @Test
+            void statementTimeoutBoundedByRemainingCommandTime() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                var owner = new JdbcTemplate(new DriverManagerDataSource(dataSource.getUrl(), "enrollment_migration",
+                        Files.readString(secrets.resolve("enrollment_migration"))));
+                owner.execute("""
+                        CREATE FUNCTION registration_statement_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+                        BEGIN
+                            IF NEW.correlation_id = '%s'::uuid THEN PERFORM pg_sleep(4.5); END IF;
+                            RETURN NEW;
+                        END $$;
+                        """.formatted(attempt.correlation()));
+                try {
+                    owner.execute("""
+                            CREATE FUNCTION registration_consume_budget() RETURNS trigger LANGUAGE plpgsql AS $$
+                            BEGIN
+                                IF NEW.student_id = '%s'::uuid THEN PERFORM pg_sleep(0.6); END IF;
+                                RETURN NEW;
+                            END $$;
+                            """.formatted(attempt.student()));
+                    owner.execute("CREATE TRIGGER registration_consume_budget AFTER INSERT ON registrations "
+                            + "FOR EACH ROW EXECUTE FUNCTION registration_consume_budget()");
+                    owner.execute("CREATE TRIGGER registration_statement_timeout AFTER INSERT ON outbox_events "
+                            + "FOR EACH ROW EXECUTE FUNCTION registration_statement_timeout()");
+                    long started = System.nanoTime();
+                    reject(attempt, Failure.CONCURRENT_UPDATE_RETRY);
+                    var fullBudget = Duration.ofNanos(System.nanoTime() - started);
+                    assertTrue(fullBudget.compareTo(Duration.ofMillis(3500)) >= 0, fullBudget::toString);
+                    assertTrue(fullBudget.compareTo(Duration.ofMillis(4200)) < 0, fullBudget::toString);
+
+                    long delayedStart = System.nanoTime();
+                    var rejected = assertThrows(Rejected.class, () -> command().register(attempt.idempotency(),
+                            attempt.section().id(), attempt.correlation(), RegistrationDeadline.start(), () -> {
+                                java.util.concurrent.locks.LockSupport.parkNanos(Duration.ofMillis(3650).toNanos());
+                                return new Evidence(attempt.student(), 1, databaseClock(), System.nanoTime());
+                            }));
+                    var shortenedBudget = Duration.ofNanos(System.nanoTime() - delayedStart);
+                    assertEquals(Failure.CONCURRENT_UPDATE_RETRY, rejected.failure());
+                    assertTrue(shortenedBudget.compareTo(Duration.ofMillis(4800)) >= 0, shortenedBudget::toString);
+                    assertTrue(shortenedBudget.compareTo(Duration.ofMillis(5250)) < 0, shortenedBudget::toString);
+                    assertEffects(attempt, 0);
+                    assertEquals(0, count("SELECT count(*) FROM student_term_state WHERE term_id=?", term.id()));
+                    assertEquals(0, metrics.counter("sdu.enrollment.database.lock.timeouts").count());
+                    assertEquals(0, metrics.counter("sdu.enrollment.database.deadlocks").count());
+                } finally {
+                    owner.execute("DROP TRIGGER IF EXISTS registration_consume_budget ON registrations");
+                    owner.execute("DROP FUNCTION IF EXISTS registration_consume_budget()");
+                    owner.execute("DROP TRIGGER IF EXISTS registration_statement_timeout ON outbox_events");
+                    owner.execute("DROP FUNCTION registration_statement_timeout()");
+                }
+            }
+
+            @Test
+            void expiredEligibilityNoRetry() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                try (var blocker = dataSource.getConnection();
+                     var lock = blocker.prepareStatement("SELECT section_id FROM seat_ledger WHERE section_id=? FOR UPDATE")) {
+                    blocker.setAutoCommit(false);
+                    lock.setObject(1, attempt.section().id());
+                    assertTrue(lock.executeQuery().next());
+                    var result = assertThrows(Rejected.class, () -> command().register(attempt.idempotency(),
+                            attempt.section().id(), attempt.correlation(), RegistrationDeadline.start(),
+                            () -> new Evidence(attempt.student(), 1, databaseClock().minusMillis(4200), System.nanoTime())));
+                    assertEquals(Failure.ELIGIBILITY_EXPIRED, result.failure());
+                    assertEquals(1, metrics.counter("sdu.enrollment.database.lock.timeouts").count());
+                    blocker.rollback();
+                }
+                assertEffects(attempt, 0);
+                assertEquals(0, count("SELECT count(*) FROM student_term_state WHERE term_id=?", term.id()));
+            }
+
+            @Test
+            void studentChangesAfterDecision() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                var sourceActive = new java.util.concurrent.atomic.AtomicBoolean(true);
+                var calls = new java.util.concurrent.atomic.AtomicInteger();
+                var manager = new JdbcTransactionManager(dataSource) {
+                    @Override
+                    protected void doCommit(DefaultTransactionStatus status) {
+                        // The decision, writes, and audit are already in this transaction.
+                        sourceActive.set(false);
+                        super.doCommit(status);
+                    }
+                };
+                var outcome = command(manager).register(attempt.idempotency(), attempt.section().id(),
+                        attempt.correlation(), RegistrationDeadline.start(), () -> {
+                            calls.incrementAndGet();
+                            assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager
+                                    .isActualTransactionActive());
+                            if (!sourceActive.get()) throw Failure.STUDENT_INACTIVE.reject();
+                            return new Evidence(attempt.student(), 1, databaseClock(), System.nanoTime());
+                        });
+                assertFalse(sourceActive.get());
+                assertEquals(1, calls.get());
+                assertEquals(201, outcome.response().status());
+                assertEffects(attempt, 1);
+            }
+
+            @Test
+            void claimWaitTimeout409() throws Exception {
+                var term = openTerm(List.of(candidate(UUID.randomUUID(), 3, 1, "09:00:00", "10:00:00")));
+                var attempt = request(term.sections().getFirst(), UUID.randomUUID());
+                var identity = attempt.idempotency().identity();
+                try (var blocker = dataSource.getConnection(); var claim = blocker.prepareStatement("""
+                        INSERT INTO idempotency_requests(request_id,principal_issuer,principal_subject,http_method,
+                            resource_path,idempotency_key,request_hash) VALUES (?,?,?,?,?,?,?)
+                        """)) {
+                    blocker.setAutoCommit(false);
+                    claim.setObject(1, UUID.randomUUID());
+                    claim.setString(2, identity.issuer());
+                    claim.setString(3, identity.subject());
+                    claim.setString(4, identity.method());
+                    claim.setString(5, identity.path());
+                    claim.setString(6, identity.key());
+                    claim.setString(7, attempt.idempotency().hash());
+                    assertEquals(1, claim.executeUpdate());
+                    var result = assertThrows(Rejected.class, () -> register(attempt));
+                    assertEquals(Failure.REQUEST_IN_PROGRESS, result.failure());
+                    assertEquals(409, result.failure().status());
+                    assertEquals(1, metrics.counter("sdu.enrollment.database.lock.timeouts").count());
+                    blocker.rollback();
+                }
+                assertEffects(attempt, 0);
+                assertEquals(201, register(attempt).response().status());
+                assertEffects(attempt, 1);
+            }
+        }
 
         @Test
         void success() throws Exception {

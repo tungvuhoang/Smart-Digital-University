@@ -11,6 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import vn.sdu.enrollment.adapters.persistence.RegistrationJdbc;
 
 @SpringBootApplication
 public class EnrollmentApplication {
@@ -29,7 +30,7 @@ public class EnrollmentApplication {
 
     @Bean
     JdbcTemplate enrollmentJdbc(DriverManagerDataSource dataSource) {
-        return new JdbcTemplate(dataSource);
+        return new RegistrationJdbc(dataSource);
     }
 
     @Bean

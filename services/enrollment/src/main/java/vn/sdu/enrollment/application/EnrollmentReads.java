@@ -11,6 +11,7 @@ import vn.sdu.enrollment.adapters.persistence.EnrollmentReadRepository.Registrat
 import vn.sdu.enrollment.adapters.persistence.EnrollmentReadRepository.Ownership;
 import vn.sdu.enrollment.adapters.persistence.EnrollmentReadRepository.SnapshotRow;
 import vn.sdu.enrollment.adapters.persistence.TermOpenRepository;
+import vn.sdu.enrollment.adapters.persistence.TermOpenRepository.LifecycleProgress;
 import vn.sdu.enrollment.adapters.persistence.TermOpenRepository.Term;
 import vn.sdu.enrollment.application.TermOpenService.Rejected;
 
@@ -44,6 +45,10 @@ public class EnrollmentReads {
 
     public Term lifecycle(UUID term) {
         return terms.find(term).orElseThrow(EnrollmentReads::missing);
+    }
+
+    public LifecycleProgress lifecycleProgress(UUID term) {
+        return terms.progress(term).orElseThrow(EnrollmentReads::missing);
     }
 
     public Ownership ownership(UUID registration) {

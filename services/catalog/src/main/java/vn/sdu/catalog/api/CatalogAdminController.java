@@ -32,6 +32,8 @@ import vn.sdu.catalog.application.CatalogDraftCommands.Actor;
 import vn.sdu.catalog.application.CatalogDraftCommands.SectionDetail;
 import vn.sdu.catalog.application.CatalogFailure;
 import vn.sdu.catalog.domain.CatalogRecords.Course;
+import vn.sdu.catalog.domain.CatalogRecords.Section;
+import vn.sdu.catalog.domain.CatalogRecords.Slot;
 import vn.sdu.catalog.domain.CatalogRecords.Term;
 
 @RestController
@@ -121,10 +123,13 @@ class CatalogAdminController {
     }
 
     private static ResponseEntity<TermResponse> term(HttpStatus status, Term term) {
-        var response = new TermResponse(term.id(), term.code(), term.name(), term.openAt().toInstant(),
+        return ResponseEntity.status(status).eTag(etag(term.version())).body(termBody(term));
+    }
+
+    static TermResponse termBody(Term term) {
+        return new TermResponse(term.id(), term.code(), term.name(), term.openAt().toInstant(),
                 term.closeAt().toInstant(), term.paymentDueAt().toInstant(), term.preparationStatus(),
                 term.registrationStatus(), term.version());
-        return ResponseEntity.status(status).eTag(etag(term.version())).body(response);
     }
 
     private static ResponseEntity<CourseResponse> course(HttpStatus status, Course course) {
@@ -134,12 +139,17 @@ class CatalogAdminController {
 
     private static ResponseEntity<SectionResponse> section(HttpStatus status, SectionDetail detail) {
         var section = detail.section();
-        var slots = detail.slots().stream().map(slot -> new SlotResponse(slot.dayOfWeek(),
+        return ResponseEntity.status(status).eTag(etag(section.version()))
+                .body(sectionBody(section, detail.slots(), section.publicationStatus()));
+    }
+
+    static SectionResponse sectionBody(Section section, List<Slot> schedule, String status) {
+        var slots = schedule.stream().map(slot -> new SlotResponse(slot.dayOfWeek(),
                 slot.startTime().format(WEEKLY_TIME), slot.endTime().format(WEEKLY_TIME))).toList();
-        return ResponseEntity.status(status).eTag(etag(section.version())).body(new SectionResponse(
+        return new SectionResponse(
                 section.id(), section.termId(), section.courseId(), section.code(), section.courseCodeSnapshot(),
                 section.courseNameSnapshot(), section.credits(), section.capacity(), slots,
-                section.publicationStatus(), section.version()));
+                status, section.version());
     }
 
     private static String etag(long version) {

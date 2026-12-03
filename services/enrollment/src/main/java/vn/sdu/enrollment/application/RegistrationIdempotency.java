@@ -9,14 +9,18 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.sdu.enrollment.adapters.persistence.RegistrationIdempotencyRepository;
+import vn.sdu.enrollment.adapters.persistence.RegistrationJdbc;
+import vn.sdu.enrollment.application.RegistrationValidation.Rejected;
 
 import static vn.sdu.enrollment.application.RegistrationValidation.Failure.*;
 
@@ -34,21 +38,47 @@ public final class RegistrationIdempotency {
 
     public <Evidence> Execution execute(Request request, RegistrationDeadline deadline, Supplier<Evidence> preflight,
                                         Function<Evidence, Mutation> apply, Consumer<Response> audit) {
+        return execute(request, deadline, preflight, apply, audit, ignored -> {}, ignored -> {});
+    }
+
+    <Evidence> Execution execute(Request request, RegistrationDeadline deadline, Supplier<Evidence> preflight,
+                                 Function<Evidence, Mutation> apply, Consumer<Response> audit,
+                                 Consumer<Evidence> validateRetry, Consumer<RuntimeException> observeFailure) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Registration preflight must start outside a transaction");
         }
-        var stored = repository.find(request);
+        var stored = RegistrationJdbc.within(deadline, () -> repository.find(request));
         if (stored.isPresent()) return replay(request, stored.get());
         var evidence = preflight.get();
+        return RegistrationJdbc.within(deadline, () -> {
+            for (int attempt = 0; ; attempt++) {
+                deadline.requireDatabaseMillis();
+                try {
+                    return attempt(request, deadline, evidence, apply, audit);
+                } catch (Rejected rejection) {
+                    if (rejection.failure() == REQUEST_IN_PROGRESS) observeFailure.accept(rejection);
+                    throw rejection;
+                } catch (DataAccessException | TransactionException failure) {
+                    // TransactionTemplate has finished the failed transaction before retry handling.
+                    observeFailure.accept(failure);
+                    if (attempt > 0 || !retryable(failure)) throw failure;
+                    deadline.requireDatabaseMillis();
+                    validateRetry.accept(evidence);
+                }
+            }
+        });
+    }
+
+    private <Evidence> Execution attempt(Request request, RegistrationDeadline deadline, Evidence evidence,
+                                         Function<Evidence, Mutation> apply, Consumer<Response> audit) {
         return transaction.execute(status -> {
             while (!deadline.remaining().isZero()) {
-                var claim = repository.claim(request, deadline);
+                var claim = repository.claim(request);
                 if (claim != null) {
-                    repository.boundWaits(deadline);
                     var mutation = apply.apply(evidence);
                     repository.complete(claim, mutation);
                     audit.accept(mutation.response());
-                    if (deadline.remaining().isZero()) throw CONCURRENT_UPDATE_RETRY.reject();
+                    repository.prepareCommit();
                     return new Execution(mutation.response(), false);
                 }
                 // READ COMMITTED sees the winner in a new statement. Expiry can remove it concurrently.
@@ -57,6 +87,13 @@ public final class RegistrationIdempotency {
             }
             throw CONCURRENT_UPDATE_RETRY.reject();
         });
+    }
+
+    private static boolean retryable(RuntimeException failure) {
+        return switch (RegistrationCommand.sqlState(failure)) {
+            case "55P03", "40P01", "40001" -> true;
+            case null, default -> false;
+        };
     }
 
     private static Execution replay(Request request, Stored stored) {

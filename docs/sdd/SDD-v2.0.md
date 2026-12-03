@@ -3869,6 +3869,8 @@ Success: HTTP 200.
 
 This endpoint queries authoritative Enrollment status when it exists.
 
+For T-039, read preparation progress in the [approved headers of the existing Enrollment GET](../adr/sdd-v2.0-corrections.md#enrollment-registration-progress-for-catalog-t-039).
+
 ## 16.11. Finance Administration APIs
 
 ### PUT /api/v1/admin/terms/{id}/fee-policy
@@ -4368,6 +4370,8 @@ Endpoints:
 Mutation scope: enrollment.term.manage.
 
 Read scope: enrollment.term.read.
+
+The registration-status GET returns the Lifecycle body and the response headers `X-Expected-Sections`, `X-Received-Sections` and `X-Lifecycle-Updated-At`. It includes `X-Lifecycle-Last-Error-Code` when Enrollment reports a preparation failure. The read includes only manifest entries with matching section snapshots in the received count.
 
 Open and close request body:
 

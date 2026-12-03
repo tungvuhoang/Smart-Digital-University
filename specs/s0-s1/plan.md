@@ -82,6 +82,8 @@ Full active REST schemas and operation parameters/status/security in `contracts/
 | POST /internal/v1/terms/{id}/close | enrollment.term.manage | {}→200 Lifecycle | 409 early/not ready |
 | GET /internal/v1/terms/{id}/registration-status | enrollment.term.read | 200 Lifecycle | 404 unknown |
 | GET /internal/v1/terms/{termId}/registrations | enrollment.snapshot.read | closureId,size,cursor→200 FinalSnapshot | 409 not closed/mismatch,400 cursor |
+
+T-039 uses the [approved progress headers](../../docs/adr/sdd-v2.0-corrections.md#enrollment-registration-progress-for-catalog-t-039) on the existing Enrollment registration-status GET.
 | GET /internal/v1/registrations/{id}/ownership | enrollment.ownership.read | 200 Ownership | 404 unknown |
 
 Internal caller whitelist per SDD §6.4: identity Enrollment/Billing/Analytics/Integration; eligibility Enrollment only; cohort Analytics only; fee read/freeze Catalog only; term manage Catalog only; term read Catalog/Billing/Analytics; snapshot Billing/Analytics; ownership Integration. A valid service token for another scope fails. Student profile resolves JWT directly in owned DB. Student lists filter owner before pagination. Admin Catalog status returns local PREPARING if not yet delivered; query Enrollment authoritative when exists, dependency failure 503 rather than misleading current status.
