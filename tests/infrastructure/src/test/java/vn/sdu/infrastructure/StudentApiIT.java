@@ -18,11 +18,14 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -418,7 +421,9 @@ class StudentApiIT {
 
                 var offline = new AtomicBoolean();
                 var calls = new AtomicInteger();
-                var proxy = studentProxy(offline, calls);
+                var delayedEligibility = new AtomicReference<CountDownLatch>();
+                Set<String> eligibilityTokens = ConcurrentHashMap.newKeySet();
+                var proxy = studentProxy(offline, calls, delayedEligibility, eligibilityTokens);
                 proxy.start();
                 int port;
                 try (var available = new ServerSocket(0)) {
@@ -462,6 +467,37 @@ class StudentApiIT {
                     sql(db, "UPDATE student_term_state SET credits=0 WHERE student_id=?", UUID.fromString(STUDENT_ID));
                     db.commit();
                     db.setAutoCommit(true);
+
+                    var timeoutKey = UUID.randomUUID().toString();
+                    var timeoutTrace = UUID.randomUUID();
+                    var releaseEligibility = new CountDownLatch(1);
+                    int beforeTimeout = calls.get();
+                    delayedEligibility.set(releaseEligibility);
+                    try {
+                        long started = System.nanoTime();
+                        var timeout = register(enrollmentAddress, section, timeoutKey, timeoutTrace);
+                        assertEquals("STUDENT_SERVICE_UNAVAILABLE", okStatus(timeout, 503).required("code").asString());
+                        var elapsed = Duration.ofNanos(System.nanoTime() - started);
+                        assertTrue(elapsed.compareTo(Duration.ofSeconds(2)) >= 0
+                                && elapsed.compareTo(Duration.ofSeconds(5)) < 0, elapsed::toString);
+                        assertEquals(beforeTimeout + 2, calls.get(), "Identity and the delayed eligibility request reached Student");
+                    } finally {
+                        delayedEligibility.set(null);
+                        releaseEligibility.countDown();
+                    }
+                    assertEquals(0, number(db, "SELECT count(*) FROM idempotency_requests WHERE idempotency_key=?", timeoutKey));
+                    assertEquals(0, number(db, "SELECT count(*) FROM outbox_events WHERE correlation_id=?", timeoutTrace));
+                    assertEquals(0, number(db, "SELECT used_seats FROM seat_ledger WHERE section_id=?", section));
+                    assertEquals(0, number(db, """
+                            SELECT s.credits FROM student_term_state s JOIN catalog_projection p USING (term_id) WHERE p.section_id=?
+                            """, section));
+                    assertEquals(1, number(db, "SELECT count(*) FROM registrations WHERE section_id=? AND status='CANCELLED'", section));
+                    assertEquals(0, number(db, "SELECT count(*) FROM registrations WHERE section_id=? AND status='ACTIVE'", section));
+                    assertEquals(1, number(db, """
+                            SELECT count(*) FROM enrollment_pair_state WHERE section_id=? AND pair_version=2
+                                AND desired_status='UNENROLLED'
+                            """, section));
+                    assertEquals(1, eligibilityTokens.size(), "Successful, duplicate and delayed preflight share a scoped credential");
 
                     try (var statement = owner.createStatement()) {
                         statement.execute("""
@@ -555,7 +591,9 @@ class StudentApiIT {
             return HTTP.send(request, HttpResponse.BodyHandlers.ofString());
         }
 
-        private HttpServer studentProxy(AtomicBoolean offline, AtomicInteger calls) throws Exception {
+        private HttpServer studentProxy(AtomicBoolean offline, AtomicInteger calls,
+                                        AtomicReference<CountDownLatch> delayedEligibility,
+                                        Set<String> eligibilityTokens) throws Exception {
             var server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             server.createContext("/internal/v1/students/", exchange -> {
                 calls.incrementAndGet();
@@ -563,6 +601,14 @@ class StudentApiIT {
                     if (offline.get()) {
                         exchange.sendResponseHeaders(503, -1);
                         return;
+                    }
+                    if (exchange.getRequestURI().getPath().endsWith("/eligibility")) {
+                        eligibilityTokens.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                        var release = delayedEligibility.get();
+                        if (release != null) {
+                            release.await(10, TimeUnit.SECONDS);
+                            return;
+                        }
                     }
                     var request = HttpRequest.newBuilder(origin.resolve(exchange.getRequestURI()))
                             .header("Authorization", exchange.getRequestHeaders().getFirst("Authorization"))

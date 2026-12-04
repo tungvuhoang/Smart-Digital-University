@@ -18,11 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class FoundationCompose implements AutoCloseable {
+    static final List<String> S1_SERVICES = List.of("student-service", "catalog-service", "enrollment-service", "billing-service");
     private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root")).toAbsolutePath().normalize();
     private static final JsonMapper JSON = new JsonMapper();
     private final Path directory;
     private final List<String> compose;
+    private final String project;
     private final String origin;
+    private final String issuerOrigin;
     private final String brokerProbePassword = secret();
     private KeycloakTokens tokens;
 
@@ -31,20 +34,25 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     FoundationCompose(Path directory, Path realmFixture) throws Exception {
+        this(directory, realmFixture, false);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture, boolean s1) throws Exception {
         this.directory = directory;
         int port;
         try (var available = new ServerSocket(0)) {
             port = available.getLocalPort();
         }
         origin = "https://localhost:" + port;
-        String project = "sdu-s0-smoke-" + UUID.randomUUID();
+        issuerOrigin = s1 ? "https://sdu-s1.test:" + port : origin;
+        project = "sdu-s0-smoke-" + UUID.randomUUID();
         DockerClientFactory.instance().client();
         ResourceReaper.instance().registerLabelsFilterForCleanup(
                 Map.of("com.docker.compose.project", project));
-        Path env = prepareEnvironment(port);
+        Path env = prepareEnvironment(port, s1);
         var command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
                 "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
-                "-f", "infra/compose/compose.yaml", "--profile", "foundation"));
+                "-f", "infra/compose/compose.yaml", "--profile", s1 ? "s1" : "foundation"));
         if (realmFixture != null) {
             var mount = Map.of("type", "bind", "source", realmFixture.toString().replace('\\', '/'),
                     "target", "/opt/sdu/keycloak/sdu-realm.json", "read_only", true);
@@ -62,6 +70,36 @@ final class FoundationCompose implements AutoCloseable {
         assertTrue(services.containsAll(List.of("postgres", "rabbitmq", "keycloak-migrate",
                 "keycloak-grants", "keycloak", "gateway")), () -> "Incomplete foundation: " + services);
         command("up", "--detach", "--wait", "--wait-timeout", "160");
+    }
+
+    void upS1() throws Exception {
+        command("config", "--quiet");
+        var services = command("config", "--services").lines().toList();
+        assertTrue(services.containsAll(S1_SERVICES), () -> "Incomplete S1 profile: " + services);
+        command("up", "--detach", "--wait", "--wait-timeout", "160", "postgres", "rabbitmq", "keycloak");
+        String runtimeImage = Files.readAllLines(ROOT.resolve("infra/images.lock.env")).stream()
+                .filter(line -> line.startsWith("JAVA_RUNTIME_IMAGE="))
+                .map(line -> line.substring("JAVA_RUNTIME_IMAGE=".length())).findFirst().orElseThrow();
+        for (String owner : List.of("student", "catalog", "enrollment", "billing")) {
+            run(List.of("docker", "run", "--rm", "--network", project + "_internal",
+                    "-v", mount(ROOT.resolve("services/student/target/student-service-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
+                    "-v", mount(ROOT.resolve("tests/infrastructure/target/test-classes"), "/s1-classes"),
+                    "-v", mount(ROOT.resolve("services/" + owner + "/src/main/resources/db/migration"), "/s1-migrations"),
+                    "-v", mount(directory.resolve("db/" + owner + "_migration"), "/s1-migration-password"),
+                    runtimeImage, "java", "-Dloader.path=/s1-classes", "-Dloader.main=vn.sdu.infrastructure.S1Flyway",
+                    "-cp", "/flyway-dependencies.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", owner));
+        }
+        command("run", "--rm", "--no-deps", "-T",
+                "-v", mount(ROOT.resolve("infra/keycloak/sdu-realm.json"), "/s1-realm.json"),
+                "-e", "SDU_STUDENT_SEED_ACTOR_ISSUER=" + issuerOrigin + "/realms/sdu",
+                "-e", "SDU_STUDENT_SEED_ACTOR_SUBJECT=compose-s1-fixture", "student-service",
+                "java", "-jar", "/opt/sdu/service.jar", "seed", "/s1-realm.json");
+        command("up", "--detach", "--wait", "--wait-timeout", "160");
+        assertEquals(issuerOrigin + "/realms/sdu", issuer());
+    }
+
+    private static String mount(Path source, String target) {
+        return source.toAbsolutePath().normalize().toString().replace('\\', '/') + ":" + target + ":ro";
     }
 
     String origin() {
@@ -83,7 +121,7 @@ final class FoundationCompose implements AutoCloseable {
     private KeycloakTokens newTokens() throws Exception {
         return new KeycloakTokens(origin, directory.resolve("tls/https.p12"),
                 Files.readString(directory.resolve("runtime/KC_HTTPS_KEY_STORE_PASSWORD")),
-                origin + "/realms/sdu", origin + "/callback");
+                issuerOrigin + "/realms/sdu", origin + "/callback");
     }
 
     String studentToken() throws Exception {
@@ -173,7 +211,7 @@ final class FoundationCompose implements AutoCloseable {
         return parts[1];
     }
 
-    private Path prepareEnvironment(int port) throws Exception {
+    private Path prepareEnvironment(int port, boolean s1) throws Exception {
         Path db = Files.createDirectory(directory.resolve("db"));
         Path rabbit = Files.createDirectory(directory.resolve("rabbit"));
         Path migration = Files.createDirectory(directory.resolve("migration"));
@@ -203,7 +241,7 @@ final class FoundationCompose implements AutoCloseable {
         Files.writeString(gateway.resolve("server.ssl.key-store-password"), tlsPassword);
         String keytool = Path.of(System.getProperty("java.home"), "bin", "keytool").toString();
         run(List.of(keytool, "-genkeypair", "-alias", "sdu", "-keyalg", "RSA", "-dname", "CN=localhost",
-                "-ext", "SAN=dns:localhost,dns:keycloak", "-keystore", tls.resolve("https.p12").toString(),
+                "-ext", "SAN=dns:localhost,dns:keycloak,dns:sdu-s1.test", "-keystore", tls.resolve("https.p12").toString(),
                 "-storepass", tlsPassword, "-validity", "1"));
         run(List.of(keytool, "-exportcert", "-rfc", "-alias", "sdu", "-keystore", tls.resolve("https.p12").toString(),
                 "-storepass", tlsPassword, "-file", tls.resolve("issuer-ca.pem").toString()));
@@ -219,7 +257,10 @@ final class FoundationCompose implements AutoCloseable {
                 setting("SDU_POSTGRES_ADMIN_PASSWORD_FILE", admin),
                 "SDU_HTTPS_PORT=" + port,
                 "SDU_IAM_HOST=keycloak",
-                "SDU_IAM_BASE_URL=" + origin,
+                "SDU_IAM_BASE_URL=" + issuerOrigin,
+                "SDU_IAM_PUBLIC_HOST=" + (s1 ? "sdu-s1.test" : "gateway"),
+                "SDU_GATEWAY_TLS_PORT=" + (s1 ? port : 8443),
+                "SDU_GATEWAY_PROFILES=" + (s1 ? "foundation,s1" : "foundation"),
                 "SDU_WEB_ORIGIN=" + origin));
     }
 

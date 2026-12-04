@@ -130,6 +130,23 @@
                         <sdu.repository.root>${project.basedir}/../..</sdu.repository.root>
                     </systemPropertyVariables>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludes><exclude>**/S1GateTest.java</exclude></excludes>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>s1-acceptance-gate</id>
+                        <phase>verify</phase>
+                        <goals><goal>test</goal></goals>
+                        <configuration>
+                            <includes><include>**/S1GateTest.java</include></includes>
+                            <failIfNoTests>true</failIfNoTests>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

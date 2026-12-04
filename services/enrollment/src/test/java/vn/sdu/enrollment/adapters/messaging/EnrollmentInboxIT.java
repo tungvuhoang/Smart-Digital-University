@@ -813,11 +813,34 @@ class EnrollmentInboxIT {
             var section = term.sections().getFirst();
             var requests = java.util.stream.IntStream.range(0, 100)
                     .mapToObj(ignored -> request(section, UUID.randomUUID())).toList();
-            var results = race(requests);
+            List<String> results;
+            try (var worker = Executors.newSingleThreadExecutor(); var blocker = dataSource.getConnection()) {
+                blocker.setAutoCommit(false);
+                try (var lock = blocker.prepareStatement("SELECT used_seats FROM seat_ledger WHERE section_id=? FOR UPDATE")) {
+                    lock.setObject(1, section.id());
+                    assertTrue(lock.executeQuery().next());
+                }
+                var competing = worker.submit(() -> race(requests));
+                try {
+                    long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+                    while (count("""
+                            SELECT count(*) FROM pg_stat_activity WHERE usename=current_user AND wait_event_type='Lock'
+                                AND query LIKE 'SELECT used_seats FROM seat_ledger WHERE section_id=%FOR UPDATE'
+                            """) < 2) {
+                        assertTrue(System.nanoTime() < deadline, "Contenders must reach the PostgreSQL seat lock");
+                        Thread.sleep(5);
+                    }
+                } finally {
+                    blocker.rollback();
+                }
+                results = competing.get(12, TimeUnit.SECONDS);
+            }
             assertEquals(1, results.stream().filter("201"::equals).count(), results.toString());
             assertEquals(99, results.stream().filter("SECTION_FULL"::equals).count(), results.toString());
             assertEquals(1, count("SELECT used_seats FROM seat_ledger WHERE section_id=?", section.id()));
             assertEquals(1, count("SELECT count(*) FROM registrations WHERE section_id=? AND status='ACTIVE'", section.id()));
+            assertEquals(1, count("SELECT count(*) FROM student_term_state WHERE term_id=?", term.id()));
+            assertEquals(3, count("SELECT credits FROM student_term_state WHERE term_id=?", term.id()));
         }
 
         @Test
@@ -830,10 +853,16 @@ class EnrollmentInboxIT {
                     candidate(UUID.randomUUID(), 3, 6, "12:00:00", "13:00:00")));
             var student = UUID.randomUUID();
             for (var section : term.sections().subList(0, 4)) register(request(section, student));
-            var results = race(term.sections().subList(4, 6).stream().map(section -> request(section, student)).toList());
+            var attempts = term.sections().subList(4, 6).stream().map(section -> request(section, student)).toList();
+            var results = race(attempts);
             assertEquals(1, results.stream().filter("201"::equals).count(), results.toString());
             assertEquals(1, results.stream().filter("CREDIT_LIMIT_EXCEEDED"::equals).count(), results.toString());
             assertEquals(24, count("SELECT credits FROM student_term_state WHERE term_id=? AND student_id=?", term.id(), student));
+            assertEquals(24, count("SELECT sum(credits) FROM registrations WHERE term_id=? AND student_id=? AND status='ACTIVE'",
+                    term.id(), student));
+            for (int attempt = 0; attempt < attempts.size(); attempt++) {
+                assertEffects(attempts.get(attempt), "201".equals(results.get(attempt)) ? 1 : 0);
+            }
         }
 
         @Test

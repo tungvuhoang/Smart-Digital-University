@@ -17,7 +17,7 @@ public final class RequiredTestReports {
         }
     }
 
-    private static void requireSuites(Path module, String suffix, String reportDirectory) throws Exception {
+    static void requireSuites(Path module, String suffix, String reportDirectory) throws Exception {
         Path sources = module.resolve("src/test/java");
         Path reports = module.resolve("target").resolve(reportDirectory);
         try (var files = Files.walk(sources)) {

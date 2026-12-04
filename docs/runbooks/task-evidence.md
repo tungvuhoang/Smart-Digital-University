@@ -1,5 +1,59 @@
 # Bằng chứng thực thi S0/S1
 
+## T-043 — PASS · 2026-12-04
+
+T-001–T-042 có đủ 42 mục PASS mới nhất và ô hoàn tất. Root tiên quyết T-042 đạt 284/284. T-043 đối chiếu 160 AT, ADR, lifecycle, security, DB/migration, contracts, durable audit, metrics và alert. [Traceability và điều kiện bàn giao](s1-acceptance.md)
+
+Phát hiện một thiếu sót hạ tầng S1. Plan §3 yêu cầu profile `s1` có Student, Catalog, Enrollment và Billing fee-policy. Cấu hình gốc chỉ render PostgreSQL, RabbitMQ, Keycloak và Gateway cùng hai bước bootstrap Keycloak. Đã thêm bốn JAR hiện có vào profile nội bộ, mount riêng runtime password/client secret và CA, định tuyến issuer qua Gateway, và dùng Flyway đã khóa với riêng credential migration cho từng DB trước khi seed. Phạm vi Billing là fee policy. [Bootstrap S1](bootstrap.md)
+
+Diff T-043 gồm `infra/compose/compose.yaml`, `ComposeSmokeIT`, `FoundationCompose`, `S1Flyway`, `S1GateTest`, cấu hình Surefire phase verify, helper report guard và các runbook. `S1GateTest.requiredEvidenceAndNoSkippedTests` đọc prerequisite, mirror, báo cáo cần thiết, k6 metrics và trạng thái AT-08/13. Guard báo cáo hiện có kiểm tra mọi XML, gồm báo cáo của gate.
+
+| Kiểm tra | Exit | Kết quả |
+|---|---:|---|
+| `docker compose --env-file infra/images.lock.env --profile s1 -f infra/compose/compose.yaml config --quiet` và `config --services` trước sửa | 0 | YAML hợp lệ với env fixture. Danh sách render thiếu cả bốn domain app S1. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=ComposeSmokeIT#s1ProfileStartsPrivateCoreServices' integration-test failsafe:verify` trước sửa | 1 | 26 unit đạt, một IT fail đúng oracle vì profile thiếu bốn app. 0 error/skip. |
+| Cùng targeted command sau thêm cấu hình | 0 | 26/26 unit, Compose S1 1/1. Apply và validate Flyway bằng từng migration role, seed Student, khởi động bốn JAR với DB/broker/IAM thật, gọi bốn route qua Gateway HTTPS. Rà soát tiếp thu hẹp mount của runner Flyway xuống riêng credential migration đang dùng. |
+| `npm.cmd ci` và `npm.cmd run build` tại `apps/web` | 0 / 0 | TypeScript và Vite build đạt. |
+| Gitleaks 8.24.3 khóa bởi CI với `git --log-opts=--all` và `dir` | 0 / 0 | Quét 16 commit và bản sao diff Batch 4B, 0 finding. |
+| Đối chiếu AT, `fc.exe /b`, `git diff --check` và kiểm kê diff contract/migration | 0 | 160/160 AT có đúng một dòng nhóm. Hai bản Constitution trùng byte. Contract và applied migrations trùng baseline `2ee2a34`. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=ComposeSmokeIT,FoundationSmokeIT,RestartPersistenceIT' verify` | 1 | 26/26 unit, 5/5 IT, 0 skip. Cả hai ca Compose, PostgreSQL/RabbitMQ smoke và restart đạt. `S1GateTest` dừng vì yêu cầu nhầm Surefire report từ module Student, nơi toàn bộ suite hiện hành thuộc Failsafe. Đã chỉnh inventory kiểm tra đúng các suite Student hiện có. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure test-compile surefire:test@s1-acceptance-gate antrun:run@require-smoke-test-results` | 0 | `S1GateTest.requiredEvidenceAndNoSkippedTests` 1/1 và full report guard đạt trên các report đã kiểm chứng. 0 failure/error/skip. |
+| `mvnw.cmd -B -ntp clean verify` | 0 | Reactor 10/10, 286/286 PASS từ 58 XML, gồm 48 unit và 238 IT. 0 failure/error/skip. Failsafe verify, S1GateTest 1/1 và `require-smoke-test-results` đạt. Kết thúc lúc 16:31:12 UTC+07:00 sau 28 phút 49 giây. Exit code được xác nhận từ phiên lệnh đã hoàn tất. |
+
+Sau targeted gate, trạng thái là `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Lượt root đã hoàn tất được dùng lại sau khi đối chiếu exit code, log và XML. S1 **GO**, 0 blocker P0/P1 còn mở. Profile Compose S1 có đủ bốn ứng dụng và đã qua smoke HTTPS. AT-08 và AT-13 giữ PARTIAL với các phần Billing/Camel deferred. [Kết quả và bàn giao S2](s1-acceptance.md)
+
+## T-042 — PASS · 2026-12-04
+
+Baseline `2ee2a34`, working tree sạch trước khi sửa. T-001–T-041 đã PASS, root Batch 4A 280/280. Hai bản Constitution trùng byte, SHA-256 `236105075a8e690cf3b8489ebd3b542f71b9a4dfae62f7fafaeff344349abcf0`. Fast-track Batch 4B yêu cầu root PASS riêng cho T-042 trước khi bắt đầu T-043.
+
+Diff gồm `CoreAcceptanceIT`, `S1Applications`, workload `tests/performance/registrations.js`, oracle `EnrollmentInboxIT.RegistrationIT` và `StudentApiIT.RegistrationEndpointIT`, cùng [báo cáo hiệu năng](performance-s1.md). Thay đổi phục hồi p95 ở `StudentClient` có test riêng `StudentClientTokenReuseTest`. PostgreSQL/RabbitMQ chạy qua Testcontainers, Keycloak qua Compose, Gateway và bốn service qua executable JAR. k6 OSS dùng image khóa theo digest.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `powershell -NoProfile -ExecutionPolicy Bypass -File .specify/scripts/powershell/check-prerequisites.ps1 -Json -RequireTasks -IncludeTasks` | 0 | Lượt gọi script trực tiếp bị PowerShell Execution Policy chặn. Lượt chạy với policy riêng cho tiến trình trả feature `specs/s0-s1` và `tasks.md`. |
+| `docker compose -f infra/compose/compose.yaml config --quiet` khi thiếu fixture env | 1 | Thiếu biến cấu hình và đường dẫn secret. `FoundationCompose.up()` nạp file khóa image và env riêng của fixture, chạy config quiet trước smoke. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreAcceptanceIT,FoundationSmokeIT,ComposeSmokeIT,RestartPersistenceIT' integration-test failsafe:verify` | 1 | 26/26 unit, 4/4 smoke và restart đạt, CoreAcceptanceIT 0/2 với 2 error, 0 skip. Kỳ mở và warm-up 201. Hai lượt dừng trước k6 vì fixture xin token cho username `sdu-test-student-001`, trong khi manifest đặt tên tài khoản đầu là `sdu-test-student`. Đã sửa fixture lấy danh sách ACTIVE trực tiếp từ manifest. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=CoreAcceptanceIT integration-test failsafe:verify` | 1 | 26/26 unit và CoreAcceptanceIT 1/2, 1 failure, 0 skip. k6 Healthy 50 exit 0, 50/50 phản hồi 201, p95 1.946,8 ms. k6 Last seat 100 exit 99, một 201, 94 `SECTION_FULL` và 5 `503 DEPENDENCY_UNAVAILABLE`. Enrollment HTTP metrics ghi đủ 50 và 100 request. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreAcceptanceIT#lastSeat100RequestsExactlyOneCommit,StudentApiIT,FoundationSmokeIT' integration-test failsafe:verify` | 1 | 26/26 unit và 9/10 IT đạt, 0 skip. Ca 100 giữ đúng một hiệu ứng commit và ghi 98 `SECTION_FULL`, một `503 STUDENT_SERVICE_UNAVAILABLE`, 0 lỗi persistence có SQLSTATE tại Enrollment. Bộ lọc `StudentApiIT` chạy 7 ca ở lớp ngoài. Fixture nghiệm thu tăng ngân sách kết nối lên 160 để cô lập sức ép từ số client và tác vụ nền, bật `fsync` và `synchronous_commit`. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreAcceptanceIT,StudentApiIT$RegistrationEndpointIT,StudentApiIT$StudentClientIT,FoundationSmokeIT' integration-test failsafe:verify` | 1 | 26/26 unit, CoreAcceptanceIT 2/2, FoundationSmokeIT 2/2, StudentClientIT 5/5, 0 skip. Hai workload k6 đạt và oracle hiệu ứng PostgreSQL đạt. RegistrationEndpointIT nhận đúng 503 sau khi proxy trì hoãn eligibility, sau đó dừng vì cột `credits` không định danh trong câu SQL oracle. Đã chỉ định cột `s.credits` và giữ kiểm tra credit bằng 0. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=StudentApiIT$RegistrationEndpointIT' integration-test failsafe:verify` | 0 | 26/26 unit và RegistrationEndpointIT 1/1. POST mới với Student eligibility bị giữ ở proxy trả 503 trong giới hạn 2–5 giây. Ghế, credit, registration, pair, idempotency và outbox vẫn theo trạng thái trước lệnh. Replay, kiểm thử commit failure và cancel owner INACTIVE cũng đạt, 0 skip. |
+| `mvnw.cmd -B -ntp -o -pl services/enrollment clean verify` | 0 | 15/15 unit và 85/85 IT, 0 failure/error/skip. `RegistrationIT` 14/14, `ConcurrencyFailureIT` 6/6, `IdempotencyIT` 8/8, `CancellationIT` 7/7, `TermCloseIT` 9/9. PostgreSQL và RabbitMQ thật. |
+| `javac` và JUnit Platform Launcher 1.11.4 trong thư mục build biệt lập | 0 | Biên dịch client và fixture mới. `StudentClientTokenReuseTest` 2/2, 0 skip. Kiểm tra thời lượng buffer, giới hạn 30 giây và phản hồi không có lifetime hợp lệ. Các JAR đang dùng trong lượt root đầu thuộc bản build trước sửa p95. |
+| `mvnw.cmd -B -ntp clean verify` lần 1 | 1 | 281/282 đạt, có một failure, 0 error/skip, sau 28 phút 03 giây. Đã chạy 45 unit và 237 IT. `CoreAcceptanceIT.healthy50ConcurrentRegistrations` không đạt p95. Ca tranh ghế, CoreRecoveryIT 6/6, GatewayIT 11/11, chứng thực Keycloak, smoke, migration và restart đạt. |
+| `mvnw.cmd -B -ntp -o -pl services/enrollment clean verify` sau tối ưu | 0 | 17/17 unit và 85/85 IT, 0 failure/error/skip. Hai unit mới xác minh buffer và thời lượng reuse token. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreAcceptanceIT,StudentApiIT$RegistrationEndpointIT,FoundationSmokeIT' integration-test failsafe:verify` sau tối ưu | 0 | 26/26 unit, 5/5 IT, 0 failure/error/skip. CoreAcceptanceIT 2/2, FoundationSmokeIT 2/2, RegistrationEndpointIT 1/1. Healthy p95 1.533,25 ms, 50/50 201. Last seat 100 trả một 201 và 99 `SECTION_FULL`. 0 lỗi bất ngờ ở cả hai. Endpoint quan sát các lần kiểm tra eligibility dùng cùng credential đã ký và vẫn trả 503 khi Student timeout. |
+| `mvnw.cmd -B -ntp clean verify` lần 2 | 0 | 284/284 PASS từ 57 report, gồm 47 unit và 237 IT. Reactor 10/10, guard `require-smoke-test-results` đạt, 0 failure/error/skip. Kết thúc 15:45:08 UTC+07:00 sau 27 phút 03 giây. `CoreAcceptanceIT` 2/2, p95 healthy 1.527,10 ms, trong ca last-seat có một 201 và 99 `SECTION_FULL`. |
+
+| AT | Oracle core và báo cáo kiểm thử |
+|---|---|
+| AT-01, AT-02 | `CoreAcceptanceIT`, `RegistrationIT.success` và `lastSeat100`. Đối chiếu 201 với row ACTIVE, seat, 3 credits, pair/version, outbox, response idempotency và audit. Fixture PostgreSQL giữ khóa ghế đến khi quan sát được hai waiter. Luồng HTTP/k6 quan sát đủ 100 request đồng thời, một 201 và 99 `SECTION_FULL`. |
+| AT-03, AT-04 | `RegistrationIT.creditRace`, `duplicateSection`, `duplicateCourse`, `scheduleConflict`. Từ 21 credit, hai lệnh tranh nhau và chỉ một đạt 201. Oracle cộng credit trực tiếp từ ACTIVE rows, đối chiếu counter 24, outbox và claim theo từng lệnh. |
+| AT-05, AT-06, AT-07 | `IdempotencyIT.concurrentSameKey`, `lostResponseOriginal`, `differentBody409`, `studentUnavailableRetryOldResult`; `StudentClientIT.timeout503NoWrite` và `RegistrationEndpointIT`. |
+| AT-08, AT-09 | `CancellationIT.successCore`, `doubleDelete`, `cancelledRetryAfterClose`, `TermCloseIT.activeCancelAfterClose`. AT-08 vẫn **PARTIAL**, phần Billing draft reconciliation **DEFERRED TO S2**. |
+| AT-25, AT-112 | Gate targeted sau tối ưu ghi 50/50 phản hồi 201, 0 business rejection, 0 lỗi bất ngờ và p95 toàn hành trình 1.533,25 ms. Hai AT dùng cùng lượt tải. Tải hệ thống đầy đủ thuộc S5. |
+
+Sau mỗi targeted gate đạt và trước root, trạng thái là `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Lượt root đầu ghi 50/50 201 ở ca healthy và p95 2.093,25 ms. Sau tối ưu credential theo scope, cả targeted và root đều đạt ngưỡng. T-042 hoàn tất sau root lần 2. `git diff --check` và `fc.exe /b .specify\memory\constitution.md specs\constitution.md` trả exit 0. [Các số đo và thông số](performance-s1.md)
+
 ## Fast-track Batch 4A — root verification PASS · 2026-12-04
 
 Root `.\mvnw.cmd -B -ntp clean verify` trả exit 0 sau 24 phút 57 giây. Reactor 10/10 module SUCCESS và guard `require-smoke-test-results` đạt. Đối chiếu 55 báo cáo Surefire/Failsafe xác nhận **280/280 PASS** gồm 45 unit và 235 IT, trong đó 113 IT hạ tầng. Có 0 failure, 0 error và 0 skip.

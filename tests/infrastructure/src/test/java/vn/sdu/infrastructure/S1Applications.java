@@ -46,6 +46,10 @@ final class S1Applications implements AutoCloseable {
     }
 
     void start(Path realmFixture) throws Exception {
+        start(realmFixture, null);
+    }
+
+    void start(Path realmFixture, Integer maxConnections) throws Exception {
         foundation = new FoundationCompose(Files.createDirectory(identity), realmFixture);
         Files.createDirectory(passwords);
         for (String owner : List.of("student", "catalog", "enrollment", "billing", "analytics", "integration",
@@ -60,6 +64,10 @@ final class S1Applications implements AutoCloseable {
                         "/docker-entrypoint-initdb.d/10-sdu-bootstrap.sh")
                 .withCopyFileToContainer(MountableFile.forHostPath(passwords), "/run/secrets/sdu-db")
                 .withEnv("SDU_DB_PASSWORD_DIR", "/run/secrets/sdu-db");
+        if (maxConnections != null) {
+            postgres.withCommand("postgres", "-c", "max_connections=" + maxConnections,
+                    "-c", "fsync=on", "-c", "synchronous_commit=on");
+        }
         postgres.start();
         for (String service : List.of("student", "catalog", "enrollment", "billing")) {
             Flyway.configure().dataSource(jdbc(service), service + "_migration", password(service, "migration"))
@@ -115,6 +123,11 @@ final class S1Applications implements AutoCloseable {
 
     List<Path> logs() {
         return applications.stream().map(Application::log).toList();
+    }
+
+    long postgresConnectionRejections() {
+        return postgres.getLogs().lines().filter(line -> line.contains("too many clients already")
+                || line.contains("connection slots are reserved") || line.contains("remaining connection slots")).count();
     }
 
     Connection connection(String service) throws Exception {

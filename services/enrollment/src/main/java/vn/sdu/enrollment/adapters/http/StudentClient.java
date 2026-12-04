@@ -5,6 +5,7 @@ import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,8 @@ public final class StudentClient {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private static final Set<String> IDENTITY_FIELDS = Set.of("studentId", "issuer", "subject");
     private static final Set<String> ELIGIBILITY_FIELDS = Set.of("studentId", "status", "eligible", "statusVersion", "checkedAt");
+    private static final String IDENTITY_SCOPE = "student.identity.read";
+    private static final String REGISTRATION_SCOPE = IDENTITY_SCOPE + " student.eligibility.read";
 
     private final URI studentAddress;
     private final URI tokenEndpoint;
@@ -42,6 +45,7 @@ public final class StudentClient {
     private final String secret;
     private final WebClient student;
     private final WebClient identityProvider;
+    private final Mono<ServiceToken> registrationToken;
 
     public StudentClient(String studentAddress, String issuer, Resource issuerCa, String secret) throws Exception {
         this.studentAddress = address(studentAddress, false);
@@ -55,19 +59,25 @@ public final class StudentClient {
             identityProvider = client(tls);
             student = client("https".equals(this.studentAddress.getScheme()) ? tls : null);
         }
+        // A concurrent burst shares a refresh. Each caller still observes its own preflight deadline.
+        registrationToken = Mono.deferContextual(context -> issueServiceToken(context.get(UUID.class), REGISTRATION_SCOPE))
+                .timeout(Duration.ofSeconds(2))
+                .cache(ServiceToken::reuseFor, error -> Duration.ZERO, () -> Duration.ZERO);
     }
 
     // The resource server verifies the JWT. Invoke after syntax and the committed-result
     // lookup, on a blocking worker, before entering Enrollment's write transaction.
     public Evidence prepare(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
         return lookup(caller, deadline, subject ->
-                serviceToken(correlation, deadline, "student.identity.read student.eligibility.read").flatMap(token ->
-                    identity(subject, correlation, deadline, token).flatMap(id ->
-                            eligibility(id, correlation, deadline, token))));
+                registrationToken.contextWrite(context -> context.put(UUID.class, correlation))
+                        .timeout(deadline.studentTimeout()).map(ServiceToken::value)
+                        .flatMap(token -> identity(subject, correlation, deadline, token)
+                                .flatMap(id -> eligibility(id, correlation, deadline, token))));
     }
 
     public UUID resolveIdentity(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
-        return lookup(caller, deadline, subject -> serviceToken(correlation, deadline, "student.identity.read")
+        return lookup(caller, deadline, subject -> issueServiceToken(correlation, IDENTITY_SCOPE)
+                .timeout(deadline.studentTimeout()).map(ServiceToken::value)
                 .flatMap(token -> identity(subject, correlation, deadline, token)));
     }
 
@@ -100,7 +110,7 @@ public final class StudentClient {
         return subject;
     }
 
-    private Mono<String> serviceToken(UUID correlation, RegistrationDeadline deadline, String scope) {
+    private Mono<ServiceToken> issueServiceToken(UUID correlation, String scope) {
         return identityProvider.post().uri(tokenEndpoint)
                 .header("X-Correlation-Id", correlation.toString())
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
@@ -114,9 +124,19 @@ public final class StudentClient {
                     if (token.isBlank() || !"Bearer".equalsIgnoreCase(text(body, "token_type"))) {
                         throw STUDENT_SERVICE_UNAVAILABLE.reject();
                     }
-                    return token;
-                }).timeout(deadline.studentTimeout());
+                    return new ServiceToken(token, tokenReuseDuration(body.path("expires_in")));
+                });
     }
+
+    static Duration tokenReuseDuration(JsonNode expiresIn) {
+        if (!expiresIn.isIntegralNumber() || !expiresIn.canConvertToLong() || expiresIn.asLong() <= 7) {
+            return Duration.ZERO;
+        }
+        // Reserve the full five-second command budget and two seconds for token transit.
+        return Duration.ofSeconds(Math.min(30, expiresIn.asLong() - 7));
+    }
+
+    private record ServiceToken(String value, Duration reuseFor) {}
 
     private Mono<UUID> identity(String subject, UUID correlation, RegistrationDeadline deadline, String token) {
         String segment = UriUtils.encode(subject, StandardCharsets.UTF_8).replace(".", "%2E");

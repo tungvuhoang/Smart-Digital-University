@@ -1,0 +1,23 @@
+package vn.sdu.infrastructure;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Set;
+import org.flywaydb.core.Flyway;
+
+/** Runs the pinned Flyway in the isolated Compose bootstrap container. */
+public final class S1Flyway {
+    private S1Flyway() {}
+
+    public static void main(String[] arguments) throws Exception {
+        if (arguments.length != 1 || !Set.of("student", "catalog", "enrollment", "billing").contains(arguments[0])) {
+            throw new IllegalArgumentException("Expected one S1 database owner");
+        }
+        String owner = arguments[0];
+        var flyway = Flyway.configure().dataSource("jdbc:postgresql://postgres:5432/" + owner + "_db", owner + "_migration",
+                        Files.readString(Path.of("/s1-migration-password")).strip())
+                .locations("filesystem:/s1-migrations").load();
+        flyway.migrate();
+        flyway.validate();
+    }
+}
