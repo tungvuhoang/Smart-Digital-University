@@ -1,5 +1,61 @@
 # Bằng chứng thực thi S0/S1
 
+## Fast-track Batch 4A — root verification PASS · 2026-12-04
+
+Root `.\mvnw.cmd -B -ntp clean verify` trả exit 0 sau 24 phút 57 giây. Reactor 10/10 module SUCCESS và guard `require-smoke-test-results` đạt. Đối chiếu 55 báo cáo Surefire/Failsafe xác nhận **280/280 PASS** gồm 45 unit và 235 IT, trong đó 113 IT hạ tầng. Có 0 failure, 0 error và 0 skip.
+
+`GatewayIT` 11/11, `CoreRecoveryIT` 6/6, `GatewaySecurityIT` 1/1, `FoundationSmokeIT` 2/2, `ComposeSmokeIT` 1/1 và `RestartPersistenceIT` 1/1. Root lặp lại phép đo `ALERT` với một event ở tuổi 60,220 giây, queue depth `0 → 1 → 0`, messaging `DEGRADED` với readiness `UP`, replay sau repair và khôi phục claim ở lần thử thứ hai. Các suite hồi quy T-039 `CatalogReadIT` 4/4 và `EnrollmentTermClientTest` 3/3 đạt. Hai bản Constitution trùng từng byte. Batch 4A kết thúc tại T-041.
+
+## T-041 — PASS · 2026-12-04
+
+`CoreRecoveryIT` khởi động Student, Catalog, Enrollment và Billing fee-policy cùng PostgreSQL, RabbitMQ và Keycloak thật. Fixture dùng Flyway theo từng DB, topology và quyền RabbitMQ từ bootstrap hiện hành. Bài kiểm thử gửi lệnh tạo, publish, prepare, open và registration qua API thật. Runbook recovery và phép đo tuổi backlog đọc từ dữ liệu outbox thuộc từng service. [Runbook core recovery](core-messaging-recovery.md)
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreRecoveryIT#brokerOutageRegistration' integration-test failsafe:verify` | 1 | 26/26 unit đạt. Fixture đọc DB clock qua JDBC không chỉ định kiểu và cast `Timestamp` thành `OffsetDateTime`. Sửa fixture đọc epoch từ cùng đồng hồ PostgreSQL. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreRecoveryIT#brokerOutageRegistration+readinessIndependent' integration-test failsafe:verify` trước phép đo | 1 | 26/26 unit và readiness đạt. Ca outage xác nhận đăng ký, seat, credit, idempotency và outbox đã commit trong thời gian broker dừng. Ca dừng tại `NoSuchFileException` của phép đo cảnh báo chưa có. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreRecoveryIT,FoundationSmokeIT,ComposeSmokeIT,RestartPersistenceIT' verify` | 1 | 26/26 unit và 7/10 IT đạt, 0 error/skip. CoreRecoveryIT 3/6, smoke và restart Compose 4/4. Backlog báo `ALERT` ở 60,149 giây. AMQP đã báo một message sẵn sàng nhưng lần lấy mẫu tổng depth đầu tiên còn trả 0. Hai ca sau gặp lại message chưa ACK của ca đó. Fixture chờ tổng depth cập nhật với giới hạn thời gian và so byte AMQP với JSON canonical từ archive. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=CoreRecoveryIT' verify` | 1 | 26/26 unit và CoreRecoveryIT 2/6 đạt, 0 skip. Outage và archive replay đạt, depth `0 → 1 → 0` và `ALERT` ở 60,130 giây. Lệnh `await_startup` trả exit 69 ngay sau restart container. Ba ca còn lại gặp broker chưa sẵn sàng qua endpoint trước restart. Fixture chuyển sang chờ xác nhận node và queue durable sẵn sàng rồi đọc mapping cổng hiện tại. |
+| Cùng lệnh sau sửa fixture restart | 0 | 26/26 unit và CoreRecoveryIT 6/6 đạt, 0 failure/error/skip. Guard `require-smoke-test-results` đạt trong 5 phút 45 giây. Docker thực tế cấp lại cổng RabbitMQ, fixture dùng mapping mới và giữ dữ liệu trong chính container đã restart. |
+
+| AT | Hành vi quan sát được |
+|---|---|
+| AT-12, AT-114 phần core | HTTP 201 trong lúc RabbitMQ dừng. Registration ACTIVE, một seat, ba credit, kết quả idempotency và outbox tồn tại trong PostgreSQL. Replay cùng key trả body gốc. Sau phục hồi broker, publisher ghi PUBLISHED cho cùng ID và payload. |
+| AT-13 phần core, AT-156 | Publisher chết sau khi broker nhận message và trước khi ghi PUBLISHED. Lượt khởi động mới thu hồi lease hết hạn, ghi PUBLISHED sau tổng cộng hai lần claim, và RabbitMQ giao hai bản có cùng ID, payload canonical và hash. Một registration và một seat vẫn tồn tại. |
+| AT-76, AT-110 | Broker restart thực tế giữ message durable, kể cả khi Docker cấp lại host port. `RestartPersistenceIT` 1/1 kiểm tra Compose stop/up giữ dòng PostgreSQL và message RabbitMQ trên cùng volume. |
+| AT-148, AT-149 | Fixture chặn claim sau lần validate topology rồi gỡ binding Enrollment. Outbox ghi PUBLISHED vì đích còn lại nhận được. Sau repair và replay, Enrollment ghi inbox và snapshot đúng version/hash. Hai lượt replay lặp giữ đúng một receipt APPLIED và cùng phiên bản vật lý của hàng projection. |
+| AT-157 | Khi broker dừng, outbox health `DEGRADED`, Enrollment readiness `UP` và API availability trả 200. Outbox health trở về `UP` sau khi broker phục hồi. |
+
+Phép đo theo SDD §§28.3–28.4 quan sát một event chưa publish ở tuổi 60,097 giây với `ALERT`, rồi trở về `OK` sau khi publish. Tổng depth `sdu.integration.events.v1` là 0 trước publish, 1 sau enqueue và 0 sau manual ACK từ RabbitMQ thật. Billing fee-policy được configure và freeze qua API trong luồng prepare. Các assertion Billing invoice và ESB downstream thuộc sprint sau. Môi trường Windows, Java 21.0.9, Maven 3.9.11, Docker 29.9.3, Compose 5.7.1, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0.
+
+Sau targeted gate, T-041 có trạng thái `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Root verification của Batch 4A ở trên hoàn tất gate còn lại.
+
+## T-040 — PASS · 2026-12-04
+
+Batch 4A bắt đầu tại `8bd0814` với working tree sạch, T-001–T-039 đã tick và root Batch 3B gần nhất 263/263 PASS. Hai bản Constitution trùng từng byte. Đối chiếu header progress T-039 trên GET nội bộ với SDD §17.6, ADR phê duyệt và hai Enrollment OpenAPI xác nhận cùng tên header, scope `enrollment.term.read`, JSON `Lifecycle` và cách đếm projection khớp manifest. ADR, plan và tasks ghi phạm vi Batch 4A/4B theo phê duyệt ngày 2026-12-04. Cả 43 dòng task và acceptance criteria trùng baseline ở thời điểm đồng bộ.
+
+Diff T-040 gồm Gateway allowlist dùng chung cho routing và phân quyền, cấu hình upstream Compose, `GatewayIT` và fixture chạy bốn service với DB sở hữu riêng. Đối chiếu 19 bộ method, path và owner với OpenAPI S1. Route fee-policy thuộc Billing và availability thuộc Enrollment được đăng ký trước route Catalog. JWT gốc đi tới owner để kiểm tra audience và phân quyền tại service. Gateway loại `X-Student-Id` trước khi chuyển tiếp. Lệnh mutation có response timeout 7 giây và Reactor Netty tắt tự động retry.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=GatewayIT' integration-test failsafe:verify` trước sửa | 1 | 26 unit đạt. GatewayIT 3/9 đạt, 5 failure và 1 error do request S1 nhận 404 từ Gateway thay vì phản hồi có hợp đồng của owner. |
+| `mvnw.cmd -B -ntp -o -pl apps/gateway clean verify` | 0 | 1/1 unit đạt, báo cáo bắt buộc của module đạt. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=GatewayIT,GatewaySecurityIT,FoundationSmokeIT,ComposeSmokeIT' integration-test failsafe:verify` sau sửa | 0 | 26/26 unit và 13/13 IT đạt, gồm GatewayIT 9/9, GatewaySecurityIT 1/1, FoundationSmokeIT 2/2 và ComposeSmokeIT 1/1. `docker compose -f infra/compose/compose.yaml config --quiet` chạy trong fixture trước khi khởi động. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure clean verify` | 1 | 26/26 unit và 96/97 IT đạt. GatewayIT lỗi ở setup do lớp kiểm thử và fixture lệch phiên bản sau khi fixture được sửa trong lúc lượt chạy còn mở. Không có skip. |
+| JUnit Launcher chạy GatewayIT từ thư mục biên dịch riêng | 1 | Lần đầu dừng trước test vì chọn Launcher 1.12.1 thay vì 1.11.4 theo Engine của Maven. |
+| Chẩn đoán lại với Launcher 1.11.4 | 1 | 10/11 IT đạt, không skip. Ca expiry nhận 403 trước hạn vì `azp` của client kiểm thử khác `sdu-web`. |
+| Chẩn đoán lại với client `sdu-web` và TTL 30 giây trong realm kiểm thử | 0 | 11/11 IT đạt, không skip. Cùng token nhận 200 trước hạn và 401 sau hạn. Ba ngưỡng rate limit và actor audit Billing đều đạt. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=GatewayIT' verify` | 0 | 26/26 unit và GatewayIT 11/11 đạt. Guard `require-smoke-test-results` xác nhận đủ báo cáo đã chạy trong Batch 4A. Không có failure, error hoặc skip trong các report hiệu lực. |
+| `docker compose --env-file infra/images.lock.env --env-file <fixture-env> --profile s1 -f infra/compose/compose.yaml config --quiet` | 0 | Xác thực cấu hình với `SDU_GATEWAY_PROFILES=foundation,s1` và bốn origin nội bộ. |
+
+Để bật route S1 qua Compose, cấu hình `SDU_GATEWAY_PROFILES=foundation,s1` và truyền bốn origin nội bộ qua `SDU_GATEWAY_STUDENT_BASE_URL`, `SDU_GATEWAY_CATALOG_BASE_URL`, `SDU_GATEWAY_ENROLLMENT_BASE_URL` và `SDU_GATEWAY_BILLING_BASE_URL`. Các lượt smoke dùng profile foundation. GatewayIT nạp route S1 và chuyển request đến bốn tiến trình service thật.
+
+AT-23 bao gồm sai role 403 và token hết hạn 401. AT-98 dùng JWT ký thật sai audience. AT-99 kiểm tra Gateway từ chối `/internal` và Enrollment kiểm tra scope của service token độc lập. AT-100 kiểm tra body chứa `studentId` trả 400, header giả không đổi Student profile hoặc actor audit. AT-109 kiểm tra log không chứa bearer token, cookie, password hoặc Moodle token của fixture. AT-145 kiểm tra 65.537 byte trả 413, 65.536 byte đi đến validation của owner và request chunked bị chặn theo GatewaySecurityIT. CORS và ba hạn mức 10/30/120 theo principal đều đạt.
+
+Sau targeted gate, T-040 có trạng thái `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Root verification của Batch 4A ở trên hoàn tất gate còn lại.
+
+Môi trường Windows, Java 21.0.9, Maven Wrapper 3.9.11, Docker 29.9.3, Compose 5.7.1, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Kiểm thử dùng hạ tầng thật với cấu hình khóa phiên bản trong repo.
+
 ## Batch 3B — focused pre-commit review · 2026-12-04
 
 - **T-039 manifest progress.** SDD, quyết định của Project Owner, plan và cả hai Enrollment OpenAPI cùng giới hạn phần mở rộng vào header của GET nội bộ hiện có. JSON Lifecycle, scope đọc, POST open/close và event consumer giữ nguyên. Enrollment đọc lifecycle, `expected_section_count` và số mục khớp term/section/version/hash trong một câu SELECT. Khóa chính của manifest và projection ngăn nhân đôi kết quả. Ingest kiểm tra hash chuẩn hóa và ghi snapshot, slots, ledger trong cùng giao dịch. Đọc progress không ghi dữ liệu. Version chỉ tăng khi có chuyển lifecycle, kể cả snapshot cuối làm kỳ chuyển sang READY.

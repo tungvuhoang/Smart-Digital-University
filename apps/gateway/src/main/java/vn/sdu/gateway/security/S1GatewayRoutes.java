@@ -1,0 +1,82 @@
+package vn.sdu.gateway.security;
+
+import java.net.URI;
+import java.util.EnumMap;
+import java.util.List;
+import org.springframework.cloud.gateway.config.HttpClientCustomizer;
+import org.springframework.cloud.gateway.route.RouteLocator;
+import org.springframework.cloud.gateway.route.builder.RouteLocatorBuilder;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
+import org.springframework.http.HttpMethod;
+
+import static org.springframework.http.HttpMethod.*;
+
+@Configuration(proxyBeanMethods = false)
+class S1GatewayRoutes {
+    private static final List<String> STUDENT = List.of("STUDENT");
+    private static final List<String> ACADEMIC = List.of("ACADEMIC_ADMIN");
+    private static final List<String> FINANCE = List.of("FINANCE_ADMIN");
+    private static final List<String> CATALOG_READERS = List.of("STUDENT", "ACADEMIC_ADMIN");
+
+    static final List<PublicRoute> ROUTES = List.of(
+            new PublicRoute("putFeePolicy", Owner.BILLING, PUT, "/api/v1/admin/terms/{id}/fee-policy", FINANCE),
+            new PublicRoute("getAvailability", Owner.ENROLLMENT, GET, "/api/v1/sections/{id}/availability", CATALOG_READERS),
+            new PublicRoute("getMe", Owner.STUDENT, GET, "/api/v1/me", STUDENT),
+            new PublicRoute("createRegistration", Owner.ENROLLMENT, POST, "/api/v1/registrations", STUDENT),
+            new PublicRoute("cancelRegistration", Owner.ENROLLMENT, DELETE, "/api/v1/registrations/{id}", STUDENT),
+            new PublicRoute("listRegistrations", Owner.ENROLLMENT, GET, "/api/v1/registrations/me", STUDENT),
+            new PublicRoute("listTerms", Owner.CATALOG, GET, "/api/v1/terms", CATALOG_READERS),
+            new PublicRoute("listSections", Owner.CATALOG, GET, "/api/v1/sections", CATALOG_READERS),
+            new PublicRoute("createTerm", Owner.CATALOG, POST, "/api/v1/admin/terms", ACADEMIC),
+            new PublicRoute("patchTerm", Owner.CATALOG, PATCH, "/api/v1/admin/terms/{id}", ACADEMIC),
+            new PublicRoute("createCourse", Owner.CATALOG, POST, "/api/v1/admin/courses", ACADEMIC),
+            new PublicRoute("patchCourse", Owner.CATALOG, PATCH, "/api/v1/admin/courses/{id}", ACADEMIC),
+            new PublicRoute("createSection", Owner.CATALOG, POST, "/api/v1/admin/sections", ACADEMIC),
+            new PublicRoute("patchSection", Owner.CATALOG, PATCH, "/api/v1/admin/sections/{id}", ACADEMIC),
+            new PublicRoute("publishSection", Owner.CATALOG, POST, "/api/v1/admin/sections/{id}/publish", ACADEMIC),
+            new PublicRoute("prepareTerm", Owner.CATALOG, POST, "/api/v1/admin/terms/{id}/prepare", ACADEMIC),
+            new PublicRoute("openTerm", Owner.CATALOG, POST, "/api/v1/admin/terms/{id}/open", ACADEMIC),
+            new PublicRoute("closeTerm", Owner.CATALOG, POST, "/api/v1/admin/terms/{id}/close", ACADEMIC),
+            new PublicRoute("getRegistrationStatus", Owner.CATALOG, GET, "/api/v1/admin/terms/{id}/registration-status", ACADEMIC));
+
+    @Bean
+    @Profile("s1")
+    RouteLocator s1Routes(RouteLocatorBuilder builder, Environment environment) {
+        var upstreams = new EnumMap<Owner, URI>(Owner.class);
+        for (Owner owner : Owner.values()) {
+            String key = "SDU_GATEWAY_" + owner.name() + "_BASE_URL";
+            var uri = URI.create(environment.getRequiredProperty(key));
+            if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null
+                    || !(uri.getRawPath().isEmpty() || "/".equals(uri.getRawPath()))
+                    || uri.getUserInfo() != null || uri.getRawQuery() != null || uri.getRawFragment() != null) {
+                throw new IllegalArgumentException(key + " must be an HTTP or HTTPS service origin");
+            }
+            upstreams.put(owner, uri);
+        }
+
+        var routes = builder.routes();
+        for (int index = 0; index < ROUTES.size(); index++) {
+            var route = ROUTES.get(index);
+            int order = index;
+            routes.route(route.id(), spec -> {
+                var target = spec.order(order).method(route.method()).and().path(false, route.path())
+                        .filters(filters -> filters.removeRequestHeader("X-Student-Id"));
+                if (!GET.equals(route.method())) target.metadata("response-timeout", 7_000);
+                return target.uri(upstreams.get(route.owner()));
+            });
+        }
+        return routes.build();
+    }
+
+    @Bean
+    HttpClientCustomizer disableGatewayTransportRetry() {
+        return client -> client.disableRetry(true);
+    }
+
+    enum Owner { STUDENT, CATALOG, ENROLLMENT, BILLING }
+
+    record PublicRoute(String id, Owner owner, HttpMethod method, String path, List<String> roles) {}
+}

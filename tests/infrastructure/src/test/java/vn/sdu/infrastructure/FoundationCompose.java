@@ -27,6 +27,10 @@ final class FoundationCompose implements AutoCloseable {
     private KeycloakTokens tokens;
 
     FoundationCompose(Path directory) throws Exception {
+        this(directory, null);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture) throws Exception {
         this.directory = directory;
         int port;
         try (var available = new ServerSocket(0)) {
@@ -38,9 +42,18 @@ final class FoundationCompose implements AutoCloseable {
         ResourceReaper.instance().registerLabelsFilterForCleanup(
                 Map.of("com.docker.compose.project", project));
         Path env = prepareEnvironment(port);
-        compose = List.of("docker", "compose", "--project-name", project,
+        var command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
                 "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
-                "-f", "infra/compose/compose.yaml", "--profile", "foundation");
+                "-f", "infra/compose/compose.yaml", "--profile", "foundation"));
+        if (realmFixture != null) {
+            var mount = Map.of("type", "bind", "source", realmFixture.toString().replace('\\', '/'),
+                    "target", "/opt/sdu/keycloak/sdu-realm.json", "read_only", true);
+            Path overlay = directory.resolve("realm-fixture.json");
+            JSON.writeValue(overlay.toFile(), Map.of("services", Map.of("keycloak-migrate",
+                    Map.of("volumes", List.of(mount)))));
+            command.addAll(List.of("-f", overlay.toString()));
+        }
+        compose = List.copyOf(command);
     }
 
     void up() throws Exception {

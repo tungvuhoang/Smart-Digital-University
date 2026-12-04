@@ -59,18 +59,14 @@ class GatewaySecurity {
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint((exchange, failure) -> unauthenticated(exchange))
                         .accessDeniedHandler((exchange, failure) -> error(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
-                .authorizeExchange(access -> access
-                        .pathMatchers("/internal", "/internal/**").denyAll()
-                        .pathMatchers("/api/v1/admin/terms/*/fee-policy").hasAuthority("FINANCE_ADMIN")
-                        .pathMatchers("/api/v1/admin/terms", "/api/v1/admin/terms/**",
-                                "/api/v1/admin/courses", "/api/v1/admin/courses/**",
-                                "/api/v1/admin/sections", "/api/v1/admin/sections/**").hasAuthority("ACADEMIC_ADMIN")
-                        .pathMatchers("/api/v1/me", "/api/v1/registrations", "/api/v1/registrations/**")
-                                .hasAuthority("STUDENT")
-                        .pathMatchers("/api/v1/terms", "/api/v1/sections", "/api/v1/sections/*/availability")
-                                .hasAnyAuthority("STUDENT", "ACADEMIC_ADMIN")
-                        .pathMatchers("/api/v1/**").denyAll()
-                        .anyExchange().permitAll())
+                .authorizeExchange(access -> {
+                    access.pathMatchers("/internal", "/internal/**").denyAll();
+                    for (var route : S1GatewayRoutes.ROUTES) {
+                        access.pathMatchers(route.method(), route.path())
+                                .hasAnyAuthority(route.roles().toArray(String[]::new));
+                    }
+                    access.pathMatchers("/api/v1/**").denyAll().anyExchange().permitAll();
+                })
                 .oauth2ResourceServer(resource -> resource
                         .authenticationEntryPoint((exchange, failure) -> unauthenticated(exchange))
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(roles)))

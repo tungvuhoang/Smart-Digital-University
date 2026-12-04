@@ -148,11 +148,15 @@ services:
         condition: service_healthy
     command: [java, -Xms128m, -Xmx384m, -jar, /opt/sdu/gateway.jar]
     environment:
-      SPRING_PROFILES_ACTIVE: foundation
+      SPRING_PROFILES_ACTIVE: ${SDU_GATEWAY_PROFILES:-foundation}
       SPRING_CONFIG_IMPORT: configtree:/run/secrets/sdu-gateway/
       SDU_ISSUER_UPSTREAM: https://${SDU_IAM_HOST:?Set the TLS DNS name for the issuer}:8443
       SDU_IAM_BASE_URL: ${SDU_IAM_BASE_URL:?Set the HTTPS issuer base URL}
       SDU_WEB_ORIGIN: ${SDU_WEB_ORIGIN:?Set the HTTPS web origin}
+      SDU_GATEWAY_STUDENT_BASE_URL: ${SDU_GATEWAY_STUDENT_BASE_URL:-}
+      SDU_GATEWAY_CATALOG_BASE_URL: ${SDU_GATEWAY_CATALOG_BASE_URL:-}
+      SDU_GATEWAY_ENROLLMENT_BASE_URL: ${SDU_GATEWAY_ENROLLMENT_BASE_URL:-}
+      SDU_GATEWAY_BILLING_BASE_URL: ${SDU_GATEWAY_BILLING_BASE_URL:-}
     ports:
       - "${SDU_HTTPS_BIND:-127.0.0.1}:${SDU_HTTPS_PORT:-443}:8443"
     volumes:
