@@ -1,7 +1,7 @@
 # Tasks — S2 Billing
 
-**Inputs** · [Spec](spec.md), [plan](plan.md), [S2 ADR](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [SDD](../../docs/sdd/SDD-v2.0.md), [canonical contracts](../../contracts/), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).  
-**Status** · 18 pending implementation tasks, numbered after T-043. Execution requires a separate Project Owner instruction for each batch.
+**Inputs** · [Spec](spec.md), [plan](plan.md), [S2 ADR](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [SDD](../../docs/sdd/SDD-v2.0.md), [canonical contracts](../../contracts/), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).
+**Status** · Batch 1 verified. 14 implementation tasks remain. Execution requires a separate Project Owner instruction for each batch.
 
 ## Execution and gates
 
@@ -15,10 +15,10 @@ Paths below use `services/billing/src/main/java/vn/sdu/billing/` for Java packag
 
 ## Batch 1 — Inbox, projection and DRAFT (US1, US4)
 
-- [ ] T-044 [US1] Add the additive Billing migration for inbox ordering/fingerprints, term state, projection/tombstones, invoices/lines and durable reconciliation pending. Use the migration paths above and `BillingDraftSchemaIT`. AC fresh and V1-upgrade Flyway validation, frozen V1 fee/audit behavior, Billing runtime grants and cross-DB denial, student-term and line uniqueness, line arithmetic and invoice 0–24 cap independently of projection. Depends on verified S1 T-043.
-- [ ] T-045 [US1] Add the four contract-bound listeners and term/registration projection handling in `adapters/messaging/` and `adapters/persistence/`, with `BillingInboxIT`. AC durable projection and lifecycle recovery before OPEN, CLOSED head monotonic, Cancel-before-Create, full-envelope duplicates and stale/equal-version fingerprints, poison/quarantine, fail-before-commit rollback, redelivery and ACK-after-commit. Test valid early events, concurrent same aggregate and unavailable authority/DB. Depends on T-044.
-- [ ] T-046 [US1] Implement checked draft reconciliation and S2-B01 in `application/` and `adapters/persistence/`, in the real inbox transaction. `BillingDraftIT` asserts exact lines and amount, frozen policy, empty last-cancel draft, no payable invoice on cancel-before-create, and 24 → 30 → 24 using two distinct registration identities. Assert intact lines/totals/amount while pending, a durable and observable marker through restart, exact full replacement on recovery, no duplicate/stale effects and no invoice >24. No quarantine, retry or ACK-before-commit for temporary 30. Depends on T-045.
-- [ ] T-047 [US1] Implement canonical Student and Finance reads through `api/`, `security/BillingSecurity.java`, `adapters/http/` and `adapters/persistence/`. `BillingReadIT` checks authenticated identity, filters, pagination, authoritative absence/unavailability and DRAFT representations. Drive AT-08 full flow in `BillingCancellationIT` through real Enrollment cancellation and RabbitMQ to Billing, including retry, 204, one seat/credit decrement, one Cancel and one exact draft effect. Depends on T-046.
+- [x] T-044 [US1] Add the additive Billing migration for inbox ordering/fingerprints, term state, projection/tombstones, invoices/lines and durable reconciliation pending. Use the migration paths above and `BillingDraftSchemaIT`. AC fresh and V1-upgrade Flyway validation, frozen V1 fee/audit behavior, Billing runtime grants and cross-DB denial, student-term and line uniqueness, line arithmetic and invoice 0–24 cap independently of projection. Depends on verified S1 T-043.
+- [x] T-045 [US1] Add the four contract-bound listeners and term/registration projection handling in `adapters/messaging/` and `adapters/persistence/`, with `BillingInboxIT`. AC durable projection and lifecycle recovery before OPEN, CLOSED head monotonic, Cancel-before-Create, full-envelope duplicates and stale/equal-version fingerprints, poison/quarantine, fail-before-commit rollback, redelivery and ACK-after-commit. Test valid early events, concurrent same aggregate and unavailable authority/DB. Depends on T-044.
+- [x] T-046 [US1] Implement checked draft reconciliation and S2-B01 in `application/` and `adapters/persistence/`, in the real inbox transaction. `BillingDraftIT` asserts exact lines and amount, frozen policy, empty last-cancel draft, no payable invoice on cancel-before-create, and 24 → 30 → 24 using two distinct registration identities. Assert intact lines/totals/amount while pending, a durable and observable marker through restart, exact full replacement on recovery, no duplicate/stale effects and no invoice >24. No quarantine, retry or ACK-before-commit for temporary 30. Depends on T-045.
+- [x] T-047 [US1] Implement canonical Student and Finance reads through `api/`, `security/BillingSecurity.java`, `adapters/http/` and `adapters/persistence/`. `BillingReadIT` checks authenticated identity, filters, pagination, authoritative absence/unavailability and DRAFT representations. Drive AT-08 full flow in `BillingCancellationIT` through real Enrollment cancellation and RabbitMQ to Billing, including retry, 204, one seat/credit decrement, one Cancel and one exact draft effect. Depends on T-046.
 
 ## Batch 2 — Durable run and verified input (US2)
 
@@ -62,4 +62,3 @@ Paths below use `services/billing/src/main/java/vn/sdu/billing/` for Java packag
 `S1/T-043 PASS → Batch 1 (T-044–047) → Batch 2 (T-048–051) → Batch 3 (T-052–055) → Batch 4 (T-056–058) → Batch 5 (T-059–061)`. Each arrow between batches requires a successful root gate and a new owner instruction. The proposed first instruction covers Batch 1. It delivers a testable Billing draft increment with the AT-08 full-flow oracle.
 
 Implementation starts only after owner approval. Approval of this package records scope and prerequisites. Runtime gate results are recorded during implementation.
-

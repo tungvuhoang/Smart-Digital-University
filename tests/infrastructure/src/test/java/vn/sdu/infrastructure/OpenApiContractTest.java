@@ -145,6 +145,29 @@ class OpenApiContractTest {
     }
 
     @Test
+    void studentInvoiceListDistinguishesEmptyPageMissingIdentityAndDependencyFailure() {
+        var doc = document("billing");
+        var get = doc.required("paths").required("/api/v1/invoices/me").required("get");
+        assertEquals(JSON.readTree("[\"STUDENT\"]"), get.required("x-required-roles"));
+        assertTrue(get.required("security").required(0).has("userToken"));
+        var responses = get.required("responses");
+        var errors = java.util.Map.of("401", "invalid access token", "403", "authorization",
+                "404", "RESOURCE_NOT_FOUND", "503", "DEPENDENCY_UNAVAILABLE");
+        errors.forEach((status, detail) -> {
+            var response = responses.required(status);
+            assertTrue(response.required("description").asString().contains(detail));
+            assertEquals("#/components/schemas/Error", response.required("content").required("application/json")
+                    .required("schema").required("$ref").asString());
+        });
+        var content = responses.required("200").required("content").required("application/json");
+        var empty = example(content.required("examples"), "empty");
+        assertEquals(JSON.readTree("""
+                {"items":[],"page":0,"size":20,"totalElements":0,"totalPages":0}
+                """), empty);
+        assertValid(schema(doc, content.required("schema")), empty);
+    }
+
+    @Test
     void internalInvoiceOwnershipDistinguishesPaidTimestamps() {
         var doc = document("billing");
         var content = doc.required("paths").required("/internal/v1/invoices/{id}/ownership").required("get")

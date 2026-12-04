@@ -1,4 +1,76 @@
-# Bằng chứng thực thi S0/S1
+# Bằng chứng thực thi S0/S1 và S2
+
+## S2 Batch 1 — Root verification PASS · 2026-12-05
+
+`mvnw.cmd -B -ntp clean verify` chạy tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 63 XML ghi nhận 301/301 PASS, gồm 49 unit và 252 IT, 0 fail/error/skip. `S1GateTest` và `require-smoke-test-results` đạt. Lượt root mất 38 phút 03 giây, kết thúc 01:35:31 UTC+07:00. Kiểm tra lại SHA-256 của 34 file đầu vào cho thấy chúng khớp manifest của lượt chạy trước khi cập nhật trạng thái nghiệm thu.
+
+Root bao phủ T-044–T-047 và hồi quy S0/S1. `CoreAcceptanceIT` xác nhận 50/50 lượt healthy, p95 1.765,70 ms, và ca tranh ghế cuối đúng 1 thành công, 99 từ chối nghiệp vụ. AT-08 đạt các assertion hủy trong Batch 1. Sprint S2 vẫn có gate riêng T-060/T-061. Log, exit, manifest và thống kê XML lưu tại `logs/s2-batch-1/root-verify.log`, `root-verify.exit.txt`, `root-verify.files.txt` và `root-verify.summary.json`. Dừng sau T-047.
+
+## T-047 — PASS · 2026-12-05
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingReadIT#authoritativeIdentityAbsenceIsDistinctFromAnEmptyInvoicePage' test-compile failsafe:integration-test failsafe:verify` trả exit 1 ở lượt đỏ. JAR T-046 trả 403 cho Student đã ánh xạ vì đường đọc chưa được cung cấp. Một IT fail đúng oracle, 0 error/skip. Log `logs/s2-batch-1/T-047-red.log` và exit sidecar.
+
+Lượt build đầu `mvnw.cmd -B -ntp -o -pl services/billing package` trả exit 1 do overload `NamedParameterJdbcTemplate.query` không suy luận được kiểu lambda. Đã khai báo kiểu `ResultSetExtractor<Page>` rõ ràng trước khi chạy lại. Log `logs/s2-batch-1/T-047-package-1.log`.
+
+Thêm `InvoiceReadController`, `InvoiceReadRepository`, `StudentIdentity`, phân quyền trong `BillingSecurity` và các bộ `BillingReadIT`, `BillingCancellationIT`. Billing tra danh tính theo issuer/subject của JWT đã xác minh bằng service token, rồi chỉ tra invoice từ Billing DB. Query PostgreSQL dùng một snapshot cho count, page và lines. Kiểm thử thật xác minh 200 trang rỗng, 404 thiếu ánh xạ, 503 khi authority lỗi/timeout hoặc DB từ chối đọc, 401/403, ownership, filters, pagination, DRAFT và giới hạn dữ liệu trả về.
+
+Build Billing chạy lại exit 0. `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingReadIT,BillingCancellationIT,FeePolicyIT' integration-test failsafe:verify` exit 0, 27 unit và 12 IT đạt, 0 fail/error/skip. Log `logs/s2-batch-1/T-047-targeted.log` và exit sidecar. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0 và Java 21.0.9.
+
+AT-08 xác minh hai lần DELETE đều 204, seats và credits giảm đúng một lần, Enrollment phát một Cancel và Billing áp dụng đúng một lần để giữ DRAFT rỗng. Luồng thực tế đi qua Catalog, Student, Enrollment, RabbitMQ và Billing. Các nhánh phân quyền, wrong audience, ownership và kiểm tra token trong log cung cấp bằng chứng Billing cho AT-22/23/98/109. Root gate Batch 1 đã đạt và bao phủ các kết quả này.
+
+## T-046 — PASS · 2026-12-05
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingDraftIT#outOfOrderDeliveryPreservesWholeDraftAndReconcilesAfterRestart' test-compile failsafe:integration-test failsafe:verify` trả exit 1 trên JAR T-045. Receipt từ bốn Create đã commit nhưng DRAFT còn thiếu. Một IT fail đúng oracle, 0 error/skip. Log `logs/s2-batch-1/T-046-red.log` và exit sidecar.
+
+Thêm `DraftReconciliation`, `DraftRepository` và `BillingDraftIT`. Receipt, projection, pending và DRAFT đi qua cùng transaction. Với lifecycle seed, term row được tạo dưới advisory lock trước khi khóa registration. Nếu seed cùng một event xung đột, rollback transaction trước khi commit quarantine. Bộ test T-045 chạy lại để xác minh thay đổi này.
+
+`mvnw.cmd -B -ntp -o -pl services/billing package` exit 0. `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingDraftIT,BillingInboxIT' integration-test failsafe:verify` exit 0, 27 unit và 8 IT đạt, 0 fail/error/skip. Log `logs/s2-batch-1/T-046-targeted.log` và exit sidecar. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0 và Java 21.0.9.
+
+S2-B01 đã xác minh 24 → 30 → 24 với hai registration ID khác nhau, pending giữ nguyên timestamp qua restart và qua event không làm giảm credits, DRAFT giữ nguyên từng line và totals trong lúc pending, tập line đầy đủ và chính xác sau recovery. Invoice vẫn có cap 24. Các ca bổ sung xác minh giá FROZEN, số nguyên ở giới hạn cấu hình, last-cancel giữ DRAFT rỗng, AT-69 không tạo invoice và rollback cả receipt/projection khi ghi line lỗi. Gauge đọc count và oldest age từ database. Kiểm thử alert, verified freeze và full AT-08 theo các task đã phân bổ. T-047 đủ điều kiện bắt đầu.
+
+## T-045 — PASS · 2026-12-05
+
+Thêm listener cho bốn Enrollment events, validator lấy JSON Schema canonical, Billing inbox repository, client lifecycle và `BillingInboxIT`. Khóa event → term → registration bằng PostgreSQL. REST dùng Billing service credentials và chạy ngoài transaction. Receipt và projection commit trước manual ACK. Closed head, tombstone, trùng envelope, xung đột phiên bản hiện tại hoặc lịch sử, quarantine, rollback, redelivery và phục hồi khi authority/DB không khả dụng đã được kiểm thử. AT-69, AT-139, AT-140 đạt targeted. Lỗi authority dùng HTTP fixture, vòng message qua PostgreSQL và RabbitMQ thật, lấy token từ Keycloak thật.
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingInboxIT#cancelBeforeCreateAndHistoricalConflictLeaveTombstone' test-compile failsafe:integration-test failsafe:verify` trả exit 1 ở lượt đỏ. PostgreSQL, RabbitMQ và Keycloak khởi động, nhưng Billing chưa có consumer để lưu receipt CLOSED. Một IT fail đúng oracle, 0 error/skip. Log `logs/s2-batch-1/T-045-red.log`.
+
+Lượt targeted đầu sau implementation dùng `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingInboxIT,FoundationSmokeIT' integration-test failsafe:verify`, exit 1. 27 unit đạt, 5/7 IT đạt. Oracle kiểm tra số message của broker quá sớm khi authority trả 503. Lỗi làm ca fail trước khi khôi phục authority, để lại message cũ và làm ca tiếp theo timeout khi đợi queue rỗng sau redelivery. Đã chuyển assertion sang chờ broker báo chính xác message đang unacked, rồi chờ ACK sau khi authority phục hồi. Giữ nguyên các assertion receipt, projection và ACK. Log `logs/s2-batch-1/T-045-targeted-1.log`.
+
+`mvnw.cmd -B -ntp -o -pl services/billing package` exit 0. Lượt rerun cùng targeted command exit 0, 27 unit và 7 IT đạt, 0 fail/error/skip. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0, Java 21.0.9. Log `logs/s2-batch-1/T-045-targeted-2.log` và exit sidecar. T-046 đủ điều kiện bắt đầu.
+
+## T-044 — PASS · 2026-12-05
+
+Thêm `V2__billing_draft.sql` cho Billing và bản reference trùng byte. V2 tạo inbox và chỉ mục fingerprint, quarantine, term state, projection/tombstone, DRAFT invoice/line và pending reconciliation. `BillingDraftSchemaIT` xác minh migration mới và nâng cấp V1, dữ liệu fee/audit V1, unique student-term và registration trên mỗi invoice, phép tính line, cap 0–24 độc lập với projection và quyền runtime. `DatabaseIsolationIT` yêu cầu thêm đúng một migration reference cho Billing và xác minh AT-102. `FeePolicyIT` chạy hồi quy AT-56/133. Migration V1 giữ nguyên.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingDraftSchemaIT' integration-test failsafe:verify` trước V2 | 1 | 27 unit đạt, 2 IT fail vì thiếu V2 trên fresh và upgrade, 0 error/skip. |
+| `mvnw.cmd -B -ntp -o -pl services/billing package` | 0 | Build JAR Billing. Suite Billing được chạy qua Failsafe trong infrastructure. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingDraftSchemaIT,DatabaseIsolationIT,FeePolicyIT,FoundationSmokeIT' integration-test failsafe:verify` | 0 | 27 unit và 16 IT đạt, 0 fail/error/skip. Log `logs/s2-batch-1/T-044-targeted.log` và exit sidecar. |
+
+Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. T-044 xác minh schema và quyền runtime. T-045–T-047 xác minh hành vi inbox, DRAFT và AT-08. Root gate Batch 1 đã đạt và bao phủ các kết quả này.
+
+## S2 Batch 1 · Phê duyệt S2-B03 · 2026-12-05
+
+Project Owner đã phê duyệt phản hồi `404 RESOURCE_NOT_FOUND` khi Student xác nhận không có ánh xạ, `200` với trang rỗng cho Student đã ánh xạ, và `503 DEPENDENCY_UNAVAILABLE` khi dependency lỗi hoặc timeout. Đã đồng bộ SDD §16.9, Billing OpenAPI, spec và plan S2. [S2-B03](../adr/sdd-v2.0-s2-billing-decisions.md#s2-b03--student-invoice-list-identity-outcomes)
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dtest=OpenApiContractTest#studentInvoiceListDistinguishesEmptyPageMissingIdentityAndDependencyFailure' test` trả exit 1 trước khi đồng bộ OpenAPI, một ca fail ở mô tả lỗi, 0 skip. `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dtest=OpenApiContractTest,EventContractTest' test` sau khi đồng bộ trả exit 0, 14/14, 0 fail/error/skip. `git diff --check` trả exit 0. Gate runtime của T-047 sẽ kiểm tra các phản hồi từ ứng dụng thực tế.
+
+## S2 Batch 1 · T-047 — BLOCKED · 2026-12-05
+
+Baseline `78b8f5c`, working tree sạch trước khi sửa. T-043 đã PASS với root S1 286/286. Hai bản Constitution cùng SHA-256 `236105075a8e690cf3b8489ebd3b542f71b9a4dfae62f7fafaeff344349abcf0`.
+
+T-047 yêu cầu `BillingReadIT` kiểm tra trường hợp Student xác nhận không có ánh xạ danh tính và phân biệt với lỗi không truy cập được dịch vụ. Plan mục **API outcomes and state rules** quy định `404 RESOURCE_NOT_FOUND` khi không tìm thấy chủ thể. Student OpenAPI và SDD §17.1 quy định Student trả `404` cho danh tính không tồn tại. Billing OpenAPI `GET /api/v1/invoices/me` chỉ khai báo `200`, `400`, `401`, `403`, `429`, `500` và `503`. Các nguồn chưa thống nhất về phản hồi Billing tương ứng. [T-047](../../specs/001-s2-billing/tasks.md#batch-1--inbox-projection-and-draft-us1-us4) · [Plan](../../specs/001-s2-billing/plan.md#api-outcomes-and-state-rules) · [Student OpenAPI](../../contracts/openapi/student-v1.yaml) · [Billing OpenAPI](../../contracts/openapi/billing-v1.yaml)
+
+Quyết định cần Project Owner phê duyệt là xác nhận phản hồi public khi không có ánh xạ Student và đồng bộ nguồn quy phạm. Cách khớp plan hiện tại là bổ sung `404 RESOURCE_NOT_FOUND` vào Billing OpenAPI cho `GET /api/v1/invoices/me`, giữ `503` cho lỗi dependency. Dừng batch ở bước đối chiếu nguồn theo chỉ thị thực thi. T-044–T-047 giữ ô mở. Diff chỉ ghi bằng chứng và dọn trailing whitespace, dòng trống cuối file ở ba tài liệu S2 cùng ADR S2.
+
+| Kiểm tra | Exit | Kết quả |
+|---|---:|---|
+| `git diff-tree --check 78b8f5c^ 78b8f5c` | 1 | Baseline có bốn dòng trailing whitespace và bốn file có dòng trống cuối file. |
+| `git diff --check 78b8f5c^` sau dọn whitespace | 0 | Không còn lỗi whitespace trong phạm vi commit S2 và các thay đổi hiện tại. |
+| `docker info --format '{{.ServerVersion}}'` | 1 → 0 | Sandbox từ chối truy cập named pipe. Lượt kiểm tra được cấp quyền xác nhận Docker Engine 29.9.3. Java 21.0.9. |
+
+Chưa khởi chạy targeted verification, PostgreSQL/RabbitMQ Testcontainers hoặc root `clean verify`. Chưa có log root S2 hay assertion AT mới, gồm AT-08 phần Billing và AT-69/139/140. Bằng chứng AT-08 phần Enrollment vẫn thuộc S1.
 
 ## T-043 — PASS · 2026-12-04
 

@@ -383,6 +383,13 @@ paths:
                     size: 20
                     totalElements: 1
                     totalPages: 1
+                empty:
+                  value:
+                    items: []
+                    page: 0
+                    size: 20
+                    totalElements: 0
+                    totalPages: 0
         "400":
           description: "Invalid request"
           content:
@@ -401,6 +408,12 @@ paths:
             "application/json":
               schema:
                 $ref: "#/components/schemas/Error"
+        "404":
+          description: "RESOURCE_NOT_FOUND when Student confirms no identity mapping for the authenticated caller"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           description: "Rate limit exceeded"
           content:
@@ -414,7 +427,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: "Dependency unavailable"
+          description: "DEPENDENCY_UNAVAILABLE when a required dependency, including Student identity lookup, is unavailable or times out"
           content:
             "application/json":
               schema:

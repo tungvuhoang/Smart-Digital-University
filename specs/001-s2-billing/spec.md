@@ -1,7 +1,7 @@
 # Feature Specification — S2 Billing
 
-**Status** · Ready for Project Owner implementation approval  
-**Baseline** · `ec0e054`, 2026-12-04, S0/S1 GO, T-001–T-043 PASS.  
+**Status** · Ready for Project Owner implementation approval
+**Baseline** · `ec0e054`, 2026-12-04, S0/S1 GO, T-001–T-043 PASS.
 **Authority** · [SDD v2.0](../../docs/sdd/SDD-v2.0.md), [Constitution](../../.specify/memory/constitution.md), [S2 decisions](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [approved corrections](../../docs/adr/sdd-v2.0-corrections.md), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).
 
 ## User Scenarios & Testing
@@ -11,6 +11,7 @@
 1. Given a frozen fee policy and a valid registration, when Billing receives the Enrollment event, then the student can read their own DRAFT and its exact lines, credits and VND amount. Finance can list invoices for the term.
 2. Given an ACTIVE registration with a draft line, when the student cancels before closing, then Enrollment returns 204, decrements seats and credits once, emits one Cancel, and Billing reconciles the draft once. Cancel of the last active line leaves an empty zero-value DRAFT. Cancel-before-Create retains a tombstone and prevents stale resurrection.
 3. Given a 24-credit DRAFT, when Create for a replacement 6-credit registration arrives before Cancel, then projection becomes 30, the last valid DRAFT remains intact, pending survives restart and is observable. Once Cancel arrives, projection returns to 24 and the full DRAFT matches the current registration IDs and amounts. Redelivery and stale events produce no duplicate effect.
+4. For the student invoice list, confirmed absence of a Student identity mapping returns `404 RESOURCE_NOT_FOUND`. A mapped student without matching invoices receives an empty `200` page. Dependency unavailability or timeout returns `503 DEPENDENCY_UNAVAILABLE`. Existing authentication, role and ownership checks apply.
 
 ### US2 — Finance finalizes a closed term and can recover interruptions (P1)
 
@@ -64,4 +65,3 @@ Student-term DRAFT and its invoice lines, frozen fee policy, enrollment projecti
 ## Assumptions and scope
 
 S1 supplies frozen fee policy and fee snapshot evidence, immutable section/closure, and stable snapshot count/hash/cursor. S2 covers the Billing REST and event surfaces in the [canonical contracts](../../contracts/openapi/billing-v1.yaml). The public Accounting sync-status endpoint, Camel delivery and external ledger assertions belong to S3. Analytics alert resolution for AT-59 and alert absence for AT-144 belong to S4. Whole-system restore and release checks remain assigned by the SDD roadmap.
-

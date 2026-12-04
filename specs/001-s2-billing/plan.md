@@ -1,6 +1,6 @@
 # Implementation Plan — S2 Billing
 
-**Baseline** · S1 GO at `ec0e054`.  
+**Baseline** · S1 GO at `ec0e054`.
 **Inputs** · [Specification](spec.md), [S2 approval](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [S0/S1 plan](../s0-s1/plan.md), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).
 
 ## Summary
@@ -48,7 +48,7 @@ Use the fields and constraints in SDD §§10.7, 10.11–14 plus S2-B01. Local st
 | Shared | 400 INVALID_REQUEST for malformed IDs, filters/body or present invalid key, 401 UNAUTHENTICATED/INVALID_TOKEN, 403 FORBIDDEN for wrong role or scope, 404 RESOURCE_NOT_FOUND for missing or unauthorized owner lookup, 413 REQUEST_TOO_LARGE and 429 RATE_LIMIT_EXCEEDED where the existing Gateway contract applies. Infrastructure errors use 503 DEPENDENCY_UNAVAILABLE or CONCURRENT_UPDATE_RETRY for transient local contention and existing integrity mapping where applicable. No synthetic success. |
 | Finalization | 202 unique accepted run, 409 TERM_NOT_CLOSED for authoritative non-CLOSED, 409 SNAPSHOT_CONFLICT for incompatible closure/expected metadata, 422 INVALID_BUSINESS_CONFIGURATION for missing or invalid frozen policy/due date, 404 for absent term/run as appropriate. GET uses canonical progress and nullable error/completion fields. Snapshot authority returns 400 INVALID_CURSOR or 409 SNAPSHOT_CONFLICT per C-08. These stop issuance and produce durable failure evidence. |
 | Payment | 201 for valid ISSUED payment or successful replay, 400 MISSING_IDEMPOTENCY_KEY when absent, 409 INVOICE_NOT_ISSUED for DRAFT/VOID, PAYMENT_ALREADY_RECORDED for PAID with another identity, IDEMPOTENCY_KEY_REUSED for hash mismatch, REQUEST_IN_PROGRESS for claim deadline. The validated body is exactly an empty JSON object. Safe monetary arithmetic and persistent credit check apply. |
-| Invoices | New → DRAFT → ISSUED → PAID, or DRAFT → VOID. Issuance requires positive active credits and amount, verified closure and frozen policy. Protect ISSUED/PAID identity, closure, fee source, lines, amount, credits and due date. VOID and PAID are terminal. Student read is owned by resolved identity. Finance uses required term filter on admin list; consistent paging as in §16.5. |
+| Invoices | New → DRAFT → ISSUED → PAID, or DRAFT → VOID. Issuance requires positive active credits and amount, verified closure and frozen policy. Protect ISSUED/PAID identity, closure, fee source, lines, amount, credits and due date. VOID and PAID are terminal. Student read is owned by resolved identity. S2-B03 distinguishes confirmed missing identity (`404 RESOURCE_NOT_FOUND`), mapped student with no matching invoices (`200` empty page), and dependency failure or timeout (`503 DEPENDENCY_UNAVAILABLE`). Finance uses required term filter on admin list; consistent paging as in §16.5. |
 
 ## Verification and acceptance
 
@@ -57,4 +57,3 @@ Use the [task acceptance matrix](tasks.md#acceptance-matrix) and test paths as t
 ## Complexity Tracking and readiness
 
 Durable draft reconciliation is the approved storage addition. Preserve approved business state machines and use the existing contract and infrastructure artifacts. Candidate file names in [tasks](tasks.md) guide placement and can be reconciled with the code at the start of each task. Batch 3 includes the Billing outbox before issuance; the same publisher then carries payment in Batch 4. The approved five batch boundaries are retained. The feature package is ready for review when all FR/SC requirements map to implementation and verification tasks, the approved decisions are traced, and the contracts validate. Runtime acceptance requires later implementation evidence.
-

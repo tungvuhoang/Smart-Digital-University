@@ -49,6 +49,10 @@ class BillingSecurity {
                         .accessDeniedHandler((exchange, failure) ->
                                 BillingHttp.writeError(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(routes -> routes
+                        .pathMatchers(HttpMethod.GET, "/api/v1/invoices/me")
+                        .access(access(jwt -> hasRole(jwt, "STUDENT")))
+                        .pathMatchers(HttpMethod.GET, "/api/v1/admin/invoices")
+                        .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.PUT, "/api/v1/admin/terms/*/fee-policy")
                         .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.GET, "/internal/v1/terms/*/fee-policy")
@@ -94,9 +98,13 @@ class BillingSecurity {
     }
 
     private static boolean financeAdmin(Jwt jwt) {
+        return hasRole(jwt, "FINANCE_ADMIN");
+    }
+
+    private static boolean hasRole(Jwt jwt, String role) {
         Map<String, Object> realm = jwt.getClaimAsMap("realm_access");
         return "sdu-web".equals(jwt.getClaimAsString("azp")) && realm != null
-                && realm.get("roles") instanceof List<?> roles && roles.contains("FINANCE_ADMIN");
+                && realm.get("roles") instanceof List<?> roles && roles.contains(role);
     }
 
     private static ReactiveAuthorizationManager<AuthorizationContext> service(String scope) {

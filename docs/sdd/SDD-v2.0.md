@@ -3579,6 +3579,8 @@ Enrollment does not read Integration database.
 
 Role: STUDENT.
 
+Use Student's authoritative mapping for the verified JWT issuer and subject. Return `404 RESOURCE_NOT_FOUND` when Student confirms no mapping, `200` with an empty page when a mapped student has no matching invoices, and `503 DEPENDENCY_UNAVAILABLE` when a required dependency is unavailable or times out. Preserve the existing `401` and `403` rules and expose only the mapped student's invoices. See [S2-B03](../adr/sdd-v2.0-s2-billing-decisions.md#s2-b03--student-invoice-list-identity-outcomes).
+
 Optional filters:
 
 - termId.

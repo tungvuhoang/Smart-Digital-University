@@ -18,9 +18,16 @@ Verification includes 24 → 30 → 24 on delivery of Create before Cancel, Canc
 
 The canonical Billing OpenAPI requires a case-sensitive `Idempotency-Key` header on simulated payment, with pattern `^[A-Za-z0-9\_.:-]{1,128}$` per SDD §14.1. Check missing, empty, whitespace, invalid characters and lengths 128 and 129. Preserve the existing error registry, identity, canonical request hash, transaction, successful replay and retention rules.
 
+## S2-B03 — Student invoice-list identity outcomes
+
+**Accepted** · 2026-12-05 · Decision owner SDU Project Owner
+
+`GET /api/v1/invoices/me` resolves the authenticated Student's identity with the existing Student authority. When Student confirms that the verified issuer and subject have no identity mapping, Billing returns `404 RESOURCE_NOT_FOUND`. A mapped student with no matching invoices receives `200` with an empty page. An unavailable or timed-out dependency returns `503 DEPENDENCY_UNAVAILABLE`.
+
+The existing authentication and role checks determine `401` and `403`. Billing uses only the authoritative student ID to read its own invoice storage. Responses must avoid disclosure of other students' identities or invoices.
+
 ## Traceability
 
 - [SDD v2.0](../sdd/SDD-v2.0.md) §§10.7, 14, 15, 16.9, 20 and 32
 - [Canonical Billing OpenAPI](../../contracts/openapi/billing-v1.yaml)
 - [S2 specification](../../specs/001-s2-billing/spec.md), [plan](../../specs/001-s2-billing/plan.md), [tasks](../../specs/001-s2-billing/tasks.md)
-

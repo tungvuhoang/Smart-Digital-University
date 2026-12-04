@@ -28,6 +28,10 @@
             <artifactId>spring-jdbc</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.springframework.amqp</groupId>
+            <artifactId>spring-rabbit</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
@@ -38,6 +42,19 @@
         </dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>${maven.multiModuleProjectDirectory}/contracts/json-schema</directory>
+                <targetPath>event-schemas</targetPath>
+                <includes>
+                    <include>term-registration-opened-v1.json</include>
+                    <include>term-registration-closed-v1.json</include>
+                    <include>enrollment-created-v1.json</include>
+                    <include>enrollment-cancelled-v1.json</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
