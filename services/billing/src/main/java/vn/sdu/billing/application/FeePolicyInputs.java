@@ -20,6 +20,10 @@ final class FeePolicyInputs {
 
     private FeePolicyInputs() {}
 
+    static void emptyObject(byte[] raw) {
+        decode(raw, Set.of());
+    }
+
     static long price(byte[] raw) {
         var fields = decode(raw, Set.of("unitPriceVnd", "currency"));
         var price = integer(fields.get("unitPriceVnd"));

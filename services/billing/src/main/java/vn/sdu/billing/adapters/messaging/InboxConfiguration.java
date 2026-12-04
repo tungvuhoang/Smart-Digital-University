@@ -1,6 +1,7 @@
 package vn.sdu.billing.adapters.messaging;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.sql.DataSource;
@@ -11,13 +12,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
-import vn.sdu.billing.adapters.http.BillingServiceClient;
 import vn.sdu.billing.adapters.http.EnrollmentAuthority;
 import vn.sdu.billing.adapters.persistence.BillingInboxRepository;
 import vn.sdu.billing.adapters.persistence.DraftRepository;
+import vn.sdu.billing.adapters.persistence.SnapshotRepository;
 import vn.sdu.billing.application.DraftReconciliation;
 
 @Configuration(proxyBeanMethods = false)
@@ -40,16 +40,14 @@ class InboxConfiguration {
 
     @Bean
     SimpleMessageListenerContainer billingInboxContainer(CachingConnectionFactory billingInboxConnectionFactory,
-            DataSource dataSource, MeterRegistry metrics, @Value("${SDU_BILLING_ENROLLMENT_BASE_URL}") String enrollment,
-            @Value("${SDU_BILLING_ISSUER}") String issuer, @Value("${SDU_BILLING_ISSUER_CA}") Resource ca,
-            @Value("${SDU_BILLING_CLIENT_SECRET_FILE}") Path secret) throws Exception {
+            DataSource dataSource, MeterRegistry metrics, EnrollmentAuthority enrollment) throws IOException {
         var jdbc = new JdbcTemplate(dataSource);
         var repository = new BillingInboxRepository(jdbc);
         var drafts = new DraftRepository(jdbc);
         metrics.gauge("sdu.billing.draft.reconciliation.pending", drafts, DraftRepository::pendingCount);
         metrics.gauge("sdu.billing.draft.reconciliation.oldest.seconds", drafts, DraftRepository::oldestPendingSeconds);
-        var client = new BillingServiceClient(issuer, ca, Files.readString(secret).strip());
-        var processor = new InboxProcessor(repository, new DraftReconciliation(drafts, repository), new EnrollmentAuthority(client, enrollment),
+        var processor = new InboxProcessor(repository, new DraftReconciliation(drafts, repository),
+                new SnapshotRepository(jdbc), enrollment,
                 new InboxEventValidator(), new JdbcTransactionManager(dataSource), metrics);
         var listener = new SimpleMessageListenerContainer(billingInboxConnectionFactory);
         listener.setQueueNames(InboxEventValidator.QUEUE);

@@ -21,12 +21,21 @@ public record EnrollmentLifecycle(UUID termId, String status, long version, Inst
     }
 
     public static EnrollmentLifecycle fromAuthority(JsonNode body, UUID term) {
+        var result = fromLifecycleResponse(body, term);
+        if (!List.of("OPEN", "CLOSED").contains(result.status())) {
+            throw new IllegalArgumentException("Enrollment lifecycle cannot seed Billing");
+        }
+        return result;
+    }
+
+    public static EnrollmentLifecycle fromLifecycleResponse(JsonNode body, UUID term) {
         if (!body.isObject() || !Set.copyOf(body.propertyNames()).equals(FIELDS)) {
             throw new IllegalArgumentException("Invalid Enrollment lifecycle shape");
         }
         var result = read(body, "version");
-        if (!term.equals(result.termId()) || !List.of("OPEN", "CLOSED").contains(result.status())) {
-            throw new IllegalArgumentException("Enrollment lifecycle cannot seed Billing");
+        if (!term.equals(result.termId())
+                || !List.of("PREPARING", "READY", "OPEN", "CLOSED").contains(result.status())) {
+            throw new IllegalArgumentException("Invalid Enrollment lifecycle identity or status");
         }
         return result;
     }
@@ -36,9 +45,22 @@ public record EnrollmentLifecycle(UUID termId, String status, long version, Inst
         var count = body.required("registrationCount");
         var hash = body.required("snapshotHash");
         var closed = body.required("closedAt");
+        Instant closeAt = timestamp(body.required("registrationCloseAt"));
+        Instant dueAt;
+        try {
+            dueAt = timestamp(body.required("paymentDueAt"));
+        } catch (IllegalArgumentException | java.time.DateTimeException malformed) {
+            throw new InvalidDueDate();
+        }
+        if (!closeAt.isBefore(dueAt)) throw new InvalidDueDate();
+        return validated(body, versionField, closeAt, dueAt, closure, count, hash, closed);
+    }
+
+    private static EnrollmentLifecycle validated(JsonNode body, String versionField, Instant closeAt,
+            Instant dueAt, JsonNode closure, JsonNode count, JsonNode hash, JsonNode closed) {
         var result = new EnrollmentLifecycle(uuid(body.required("termId")), body.required("status").asString(),
                 integer(body.required(versionField), 1), timestamp(body.required("registrationOpenAt")),
-                timestamp(body.required("registrationCloseAt")), timestamp(body.required("paymentDueAt")),
+                closeAt, dueAt,
                 uuid(body.required("feePolicyId")), closure.isNull() ? null : uuid(closure),
                 count.isNull() ? null : integer(count, 0), hash.isNull() ? null : hash.asString(),
                 closed.isNull() ? null : timestamp(closed));
@@ -46,12 +68,18 @@ public record EnrollmentLifecycle(UUID termId, String status, long version, Inst
                 && result.snapshotHash.matches("[0-9a-f]{64}") && result.closedAt != null
                 && !result.closedAt.isBefore(result.closeAt);
         boolean noClosure = closure.isNull() && count.isNull() && hash.isNull() && closed.isNull();
-        if (!result.openAt.isBefore(result.closeAt) || !result.closeAt.isBefore(result.dueAt)
-                || (result.status.equals("CLOSED") ? !completeClosure : !noClosure)) {
+        if (!result.openAt.isBefore(result.closeAt)) {
             throw new IllegalArgumentException("Inconsistent Enrollment lifecycle");
+        }
+        if (result.status.equals("CLOSED") ? !completeClosure : !noClosure) {
+            throw new InvalidClosure();
         }
         return result;
     }
+
+    public static final class InvalidDueDate extends IllegalArgumentException {}
+
+    public static final class InvalidClosure extends IllegalArgumentException {}
 
     public static EnrollmentLifecycle persisted(String json) {
         return read(JSON.readTree(json), "version");

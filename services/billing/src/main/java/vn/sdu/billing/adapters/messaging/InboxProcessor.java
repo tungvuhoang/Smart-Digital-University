@@ -11,24 +11,29 @@ import vn.sdu.billing.adapters.http.EnrollmentAuthority;
 import vn.sdu.billing.adapters.persistence.BillingInboxRepository;
 import vn.sdu.billing.adapters.persistence.BillingInboxRepository.Registration;
 import vn.sdu.billing.adapters.persistence.BillingInboxRepository.Term;
+import vn.sdu.billing.adapters.persistence.SnapshotRepository;
 import vn.sdu.billing.application.DraftReconciliation;
 import vn.sdu.billing.domain.EnrollmentLifecycle;
+import vn.sdu.billing.domain.FinalSnapshotPage.Row;
 
 import static vn.sdu.billing.adapters.messaging.InboxEventValidator.QUEUE;
 
 final class InboxProcessor {
     private final BillingInboxRepository repository;
     private final DraftReconciliation drafts;
+    private final SnapshotRepository snapshots;
     private final EnrollmentAuthority authority;
     private final InboxEventValidator validator;
     private final TransactionTemplate transactions;
     private final Counter duplicates;
     private final Counter quarantines;
 
-    InboxProcessor(BillingInboxRepository repository, DraftReconciliation drafts, EnrollmentAuthority authority, InboxEventValidator validator,
+    InboxProcessor(BillingInboxRepository repository, DraftReconciliation drafts, SnapshotRepository snapshots,
+                   EnrollmentAuthority authority, InboxEventValidator validator,
                    PlatformTransactionManager transactionManager, MeterRegistry metrics) {
         this.repository = repository;
         this.drafts = drafts;
+        this.snapshots = snapshots;
         this.authority = authority;
         this.validator = validator;
         transactions = new TransactionTemplate(transactionManager);
@@ -113,9 +118,29 @@ final class InboxProcessor {
         repository.receipt(QUEUE, event, outcome(ordering));
         if (ordering > 0) {
             repository.project(incoming, event.dataHash());
-            drafts.reconcile(term, incoming);
+            if ("VERIFIED".equals(term.snapshotStatus())) {
+                compareVerifiedSnapshot(event, term.lifecycle().closureId(), incoming);
+            } else {
+                drafts.reconcile(term, incoming);
+            }
         }
         return Result.PROCESSED;
+    }
+
+    private void compareVerifiedSnapshot(InboxEvent event, UUID closure, Registration incoming) {
+        var authoritative = snapshots.row(closure, incoming.id());
+        if ("CANCELLED".equals(incoming.status())) {
+            if (authoritative != null) {
+                repository.snapshotDiscrepancy(event, closure, "CANCELLED_REGISTRATION_IN_SNAPSHOT");
+            }
+            return;
+        }
+        var projected = new Row(incoming.id(), incoming.student(), incoming.term(), incoming.section(),
+                incoming.course(), incoming.code(), incoming.credits());
+        if (!projected.equals(authoritative)) {
+            repository.snapshotDiscrepancy(event, closure,
+                    authoritative == null ? "ACTIVE_REGISTRATION_MISSING" : "ACTIVE_REGISTRATION_MISMATCH");
+        }
     }
 
     private boolean matchesPolicy(EnrollmentLifecycle term, Long price) {

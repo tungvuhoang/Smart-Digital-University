@@ -95,6 +95,17 @@ public final class BillingInboxRepository {
                 registration.code(), registration.credits(), registration.status(), registration.version(), dataHash);
     }
 
+    public void snapshotDiscrepancy(InboxEvent event, UUID closure, String reason) {
+        jdbc.update("""
+                INSERT INTO audit_records(audit_id,actor_issuer,actor_subject,action,resource_id,correlation_id,
+                    outcome,reason,metadata)
+                VALUES (?,'urn:sdu:billing','billing-inbox','FINALIZATION_SNAPSHOT_DISCREPANCY',?,?,
+                    'DISCREPANCY',?,jsonb_build_object('termId',?::uuid,'closureId',?::uuid,'eventId',?::uuid,
+                        'eventType',?::text,'eventVersion',?::bigint))
+                """, UUID.randomUUID(), event.aggregateId(), event.correlationId(), reason, event.termId(), closure,
+                event.eventId(), event.type(), event.version());
+    }
+
     public record Term(EnrollmentLifecycle lifecycle, String snapshotStatus) {}
 
     public record FrozenFee(UUID id, long unitPrice) {}

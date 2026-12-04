@@ -12,7 +12,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import vn.sdu.billing.adapters.persistence.FeePolicyRepository;
+import vn.sdu.billing.adapters.persistence.BillingInboxRepository;
+import vn.sdu.billing.adapters.persistence.FinalizationRepository;
 import vn.sdu.billing.application.FeePolicyCommands;
+import vn.sdu.billing.application.FinalizationRequests;
 
 @SpringBootApplication
 public class BillingApplication {
@@ -34,5 +37,12 @@ public class BillingApplication {
     FeePolicyCommands feePolicyCommands(DriverManagerDataSource dataSource) {
         return new FeePolicyCommands(new FeePolicyRepository(new JdbcTemplate(dataSource)),
                 new JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    FinalizationRequests finalizationRequests(DriverManagerDataSource dataSource) {
+        var jdbc = new JdbcTemplate(dataSource);
+        return new FinalizationRequests(new FinalizationRepository(jdbc), new BillingInboxRepository(jdbc),
+                new FeePolicyRepository(jdbc), new JdbcTransactionManager(dataSource));
     }
 }

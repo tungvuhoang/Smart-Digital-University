@@ -125,7 +125,11 @@ class DatabaseIsolationIT {
                         .validateMigrationNaming(true)
                         .cleanDisabled(true)
                         .load();
-                int migrations = List.of("catalog", "enrollment", "billing").contains(owner) ? 2 : 1;
+                int migrations = switch (owner) {
+                    case "billing" -> 3;
+                    case "catalog", "enrollment" -> 2;
+                    default -> 1;
+                };
                 assertEquals(migrations, flyway.migrate().migrationsExecuted, owner);
                 flyway.validate();
                 assertEquals(0, flyway.migrate().migrationsExecuted, owner);

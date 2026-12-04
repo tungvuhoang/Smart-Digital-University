@@ -1,5 +1,54 @@
 # Bằng chứng thực thi S0/S1 và S2
 
+## S2 Batch 2 — Root verification PASS · 2026-12-05
+
+`mvnw.cmd -B -ntp clean verify` chạy tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 67 báo cáo XML ghi nhận 312/312 PASS, gồm 49 unit và 263 IT, 0 fail/error/skip. Bốn suite mới bao phủ 11 IT, gồm `BillingFinalizationSchemaIT` 1/1, `BillingFinalizationRequestIT` 3/3, `BillingSnapshotIT` 5/5 và `BillingInputFreezeIT` 2/2. `S1GateTest` và `require-smoke-test-results` đạt. Maven báo thời gian 46 phút 12 giây, kết thúc 03:09:16 UTC+07:00. Log, exit code và tổng hợp XML lưu tại `logs/s2-batch-2/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.
+
+AT-48/53/129–131 đạt theo các oracle Batch 2. AT-10 và AT-60 được xác minh đến barrier, bao gồm closure, count/hash, work set, rollback và race với inbox. AT-08 vẫn đạt qua `BillingCancellationIT`. `CoreAcceptanceIT` đạt 50/50 lượt healthy với p95 round trip 1.868,65 ms và ca tranh ghế cuối có đúng 1 thành công, 99 từ chối nghiệp vụ. Đã xác minh S2-B01 qua các lượt pending, rollback, VERIFIED, late Create/Cancel và bằng chứng discrepancy. Các assertion về issuance, VOID, payment và hoàn tất sprint theo các task đã phân bổ sau Batch 2. T-048–T-051 PASS. Dừng tại T-051.
+
+## T-051 — PASS · 2026-12-05
+
+Trong `SnapshotLoader` và `FinalizationRepository`, freeze giữ khóa term rồi current run. Cùng transaction ghi page cuối, xác minh hash/count, materialize hợp snapshot students và DRAFT students, lưu lịch sử pending đã supersede, ghi audit và đặt VERIFIED. `InboxProcessor` và `BillingInboxRepository` tiếp tục nhận projection sau VERIFIED và ghi discrepancy theo registration, closure, event và correlation. Đã kiểm tra mọi dòng, tổng, số tiền và version của DRAFT giữ nguyên qua race và qua late Create/Cancel.
+
+- Lượt đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingInputFreezeIT#rollsBackVerifiedSnapshotAndWorkSetTogetherOnAFailedFreezeWrite' test-compile failsafe:integration-test failsafe:verify` exit 1. 1 IT fail đúng oracle vì bản T-050 chưa ghi work set trong freeze, 0 error/skip.
+- `mvnw.cmd -B -ntp -o -pl services/billing package` ban đầu exit 0 nhưng dùng bytecode cũ trong target. Lượt integration-test/failsafe:verify sau đó exit 1 với 3 lỗi startup từ BeforeAll. Log ứng dụng xác nhận `Unresolved compilation problems` từ bytecode đã đóng gói dù Maven báo class up-to-date. Giữ `T-051-package-1.log`, `T-051-targeted-1.log` và `T-051-targeted-billing-startup.log`.
+- `mvnw.cmd -B -ntp -o -pl services/billing clean package` exit 0, biên dịch lại 30 nguồn Java bằng javac.
+- `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingInputFreezeIT,BillingSnapshotIT,BillingDraftIT' '-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS' clean integration-test failsafe:verify` exit 0. 27 unit và 10 IT đạt, 0 fail/error/skip, thời gian 6 phút 25 giây. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0, Enrollment thật, Java 21.0.9 và Windows. Log và exit code trong `logs/s2-batch-2/`.
+
+Các ca xác minh rollback cả snapshot và work set khi ghi work set lỗi, retry trên cùng run, audit giữ timestamp pending gốc, ACK sau commit, late event có discrepancy và không sửa DRAFT, và khóa term được chia sẻ giữa inbox và freeze. S2-B01 vẫn đạt. AT-60 đã kiểm tra race đến barrier, AT-10/49–52/127–128/155 còn các assertion downstream tại các task được phân bổ. Root verify chung của S2 Batch 2 đã đạt.
+
+## T-050 — PASS · 2026-12-05
+
+Thêm `SnapshotLoader`, `FinalSnapshotPage`, `SnapshotRepository` và truy vấn claim, checkpoint, trạng thái trong `FinalizationRepository`. Sử dụng lease theo clock PostgreSQL và claim token. Gọi Enrollment bên ngoài transaction, sau đó kiểm tra claim/cursor dưới khóa term rồi ghi rows và checkpoint cùng transaction. Hash SHA-256 từ JSON canonical theo thứ tự registrationId. Kiểm tra count, term/closure, row identity, credits, frozen fee math và invariants theo student/section trước VERIFIED. Lỗi snapshot không commit page lỗi hoặc authorize issuance.
+
+- Lượt đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingSnapshotIT#deduplicatesIdenticalRowsAndCountsEachRegistrationOnce' test-compile failsafe:integration-test failsafe:verify` exit 1 vì run chưa thể tiến tới SNAPSHOT_VERIFIED, 1 IT fail, 0 error/skip.
+- Lượt đầu `mvnw.cmd -B -ntp -o -pl services/billing package` exit 1 do overload JdbcTemplate.query chưa xác định kiểu. Khai báo ResultSetExtractor<Digest>, build lại exit 0. Log lượt đầu `T-050-package-1.log`.
+- `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingSnapshotIT,BillingFinalizationRequestIT' integration-test failsafe:verify` exit 0. 27 unit và 8 IT đạt, 0 fail/error/skip. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0, Enrollment thật, Java 21.0.9 và Windows. Log và exit code trong `logs/s2-batch-2/`.
+
+AT-129–131 được xác minh qua cursor bị authority từ chối, registrationId xung đột và phục hồi cursor đã commit sau 503 rồi kill/restart. Kiểm tra thêm claim stale, hash và thứ tự, credits vượt 24, row lặp giống hệt, digest rỗng từ Enrollment tự đóng kỳ, và chưa phát sinh invoice. AT-10/127 mới xác minh prerequisite/snapshot. T-051 đủ điều kiện bắt đầu theo Fast-track.
+
+## T-049 — PASS · 2026-12-05
+
+Thêm `FinalizationController`, `FinalizationRequests` và `FinalizationRepository`, nối với role FINANCE_ADMIN và Enrollment client dùng chung với inbox. Đọc lifecycle trước khi mở transaction. Kiểm tra CLOSED, closure, count/hash, FROZEN policy và due date, rồi khóa term khi tìm hoặc tạo run. Request dùng business idempotency theo term và closure. Run và audit thành công commit cùng nhau trước khi trả 202. GET đọc các trường tiến độ theo Billing OpenAPI. Audit lỗi làm rollback run và term state mới.
+
+- Lượt đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingFinalizationRequestIT#validatesAuthoritativeClosureConfigurationBeforeCreatingAnything' test-compile failsafe:integration-test failsafe:verify` exit 1. Baseline trả 403 khi oracle yêu cầu 409, 1 IT fail, 0 error/skip.
+- Lượt đầu `mvnw.cmd -B -ntp -o -pl services/billing package` exit 1 vì thiếu khai báo IOException trong bean inbox. Sửa khai báo, build lại exit 0. Log lượt đầu `T-049-package-1.log`.
+- `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingFinalizationRequestIT,BillingInboxIT' integration-test failsafe:verify` exit 0. 27 unit và 8 IT đạt, 0 fail/error/skip. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0, Java 21.0.9 và Windows. Log và exit code trong `logs/s2-batch-2/`.
+
+Xác minh AT-48 và AT-53, điều kiện đầu vào AT-10, kiểm soát quyền, lỗi authority, xung đột closure, shape status và rollback audit. Không phát sinh invoice trong các ca submit. T-050 đủ điều kiện bắt đầu theo Fast-track.
+
+## T-048 — PASS · 2026-12-05
+
+Thêm `V3__billing_finalization.sql` và bản reference trùng byte. `BillingFinalizationSchemaIT` kiểm tra nâng cấp V2 → V3, một run mỗi term và closure, snapshot khóa theo closure và registration, FK theo term và closure, cursor và count, uniqueness của work set, quyền runtime tối thiểu và snapshot bất biến sau VERIFIED. Cập nhật số migration phải đạt trong `BillingDraftSchemaIT` và `DatabaseIsolationIT` để bao phủ V3. V1 và V2 giữ nguyên.
+
+| Lệnh | Exit | Kết quả |
+|---|---:|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure '-Dit.test=BillingFinalizationSchemaIT' test-compile failsafe:integration-test failsafe:verify` | 1 | Lượt đỏ có 1 IT fail vì chưa có V3, 0 error/skip. |
+| `mvnw.cmd -B -ntp -o -pl services/billing,tests/infrastructure '-Dit.test=BillingFinalizationSchemaIT,BillingDraftSchemaIT,DatabaseIsolationIT,FeePolicyIT,FoundationSmokeIT' integration-test failsafe:verify` | 0 | 27 unit và 17 IT đạt, 0 fail/error/skip. |
+| `git diff --check` | 0 | Không có lỗi whitespace. |
+
+Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Hồi quy AT-56/133 và AT-102 đạt. Các AT finalization ở T-048 mới có bằng chứng schema, chờ các task runtime. Log và exit code nằm trong `logs/s2-batch-2/`. T-049 đủ điều kiện bắt đầu theo Fast-track.
+
 ## S2 Batch 1 — Root verification PASS · 2026-12-05
 
 `mvnw.cmd -B -ntp clean verify` chạy tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 63 XML ghi nhận 301/301 PASS, gồm 49 unit và 252 IT, 0 fail/error/skip. `S1GateTest` và `require-smoke-test-results` đạt. Lượt root mất 38 phút 03 giây, kết thúc 01:35:31 UTC+07:00. Kiểm tra lại SHA-256 của 34 file đầu vào cho thấy chúng khớp manifest của lượt chạy trước khi cập nhật trạng thái nghiệm thu.
