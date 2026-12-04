@@ -1872,7 +1872,9 @@ Payment fields are immutable.
 | payload_hash | CHAR(64) | NOT NULL |
 | updated_at | TIMESTAMPTZ | NOT NULL |
 
-Cancellation tombstones are retained.
+Cancellation tombstones are retained. Out-of-order events for different registrations can temporarily make the sum of projected ACTIVE credits for a student and term exceed 24. The Enrollment and invoice credit constraints still apply.
+
+Billing durably tracks pending draft reconciliation per student and term in its own database. See [S2 Billing decisions](../adr/sdd-v2.0-s2-billing-decisions.md).
 
 ### billing_term_state
 
@@ -2944,8 +2946,8 @@ Other lifecycle commands use natural business idempotency or durable job uniquen
 Header constraints:
 
 - Length between 1 and 128.
-- Allowed characters: letters, digits, hyphen, underscore, period and colon.
-- Case sensitive.
+- Allowed characters: ASCII letters, digits, hyphen, underscore, period and colon.
+- Case sensitive. For simulated payment the canonical header pattern is `^[A-Za-z0-9\_.:-]{1,128}$`.
 
 Clients SHOULD use random UUIDs.
 
@@ -3044,12 +3046,14 @@ Consumer transaction:
 4. Insert or update projection.
 5. Preserve CANCELLED tombstones.
 6. If final snapshot is VERIFIED, do not modify DRAFT data from asynchronous enrollment events.
-7. Otherwise create or locate the student-term invoice when required.
-8. Lock invoice row.
-9. If invoice is DRAFT, reconcile the affected line.
-10. Recalculate total credits and amount.
+7. Before creating or changing an invoice, check whether the projected student-term ACTIVE set fits the invoice limits.
+8. If credits temporarily exceed 24, record durable pending atomically with inbox and projection. Preserve the entire last valid DRAFT, including the absence of an invoice. This condition alone is neither quarantine nor a retryable message failure.
+9. Otherwise create or locate the student-term invoice when required and lock its row.
+10. For a DRAFT, reconcile the affected line and compute totals. If reconciliation is pending for that student and term, rebuild the complete DRAFT from the current projection and resolve pending in the same transaction.
 11. Commit.
 12. ACK.
+
+Pending reconciliation survives restart, is observable with operational alerting, and means the last valid DRAFT may differ from the current projection. The verified final snapshot supersedes the projection and any pending draft work.
 
 Cancel arriving before Create does not create a payable invoice.
 
@@ -3125,8 +3129,8 @@ In a local transaction:
 
 1. Lock billing_term_state.
 2. Set snapshot_status VERIFIED.
-3. Stop asynchronous Enrollment events from modifying invoice drafts.
-4. Construct finalization_students.
+3. Stop asynchronous Enrollment events from modifying invoice drafts and supersede pending draft reconciliation for the term.
+4. Construct finalization_students from the verified snapshot and existing DRAFT invoices.
 5. Commit.
 
 The verified authoritative snapshot supersedes incomplete or stale draft projections.
@@ -3167,7 +3171,7 @@ After snapshot verification:
 
 - Inbox processing continues.
 - Registration projection may advance to a newer valid version.
-- Invoice lines MUST NOT change.
+- Asynchronous Enrollment events MUST NOT change invoice lines, totals or amounts.
 - ISSUED invoices MUST NOT return to DRAFT.
 - VOID invoices MUST NOT become payable.
 - PAID invoices MUST NOT change amount.
@@ -3619,7 +3623,7 @@ VOID invoices contain zero payable amount and no payable lines.
 
 Role: FINANCE_ADMIN.
 
-Required header: Idempotency-Key.
+Required header: Idempotency-Key. Apply the case-sensitive syntax in §14.1 and the canonical Billing OpenAPI.
 
 Request:
 
@@ -7612,6 +7616,7 @@ Gate:
 - Billing and payment edge cases pass.
 - No mutation of issued invoices.
 - Finalization resumes after crashes.
+- Pending DRAFT reconciliation survives out-of-order delivery and restart, and the verified snapshot supersedes pending work without weakening invoice limits.
 
 Integration portions of AT-13 are completed during S3.
 
