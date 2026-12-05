@@ -168,6 +168,31 @@ class OpenApiContractTest {
     }
 
     @Test
+    void simulatedPaymentRequiresACaseSensitiveBoundedKeyAndAnEmptyObject() {
+        var doc = document("billing");
+        var post = doc.required("paths").required("/api/v1/invoices/{id}/simulate-payment").required("post");
+        var key = post.required("parameters").valueStream()
+                .filter(parameter -> "Idempotency-Key".equals(parameter.path("name").asString()))
+                .findFirst().orElseThrow();
+        assertEquals("header", key.required("in").asString());
+        assertTrue(key.required("required").asBoolean());
+        assertTrue(key.required("description").asString().contains("Case-sensitive"));
+        var keySchema = schema(doc, key.required("schema"));
+        for (String value : java.util.List.of("A", "a", "Ab_.:-0", "A".repeat(128))) {
+            assertValid(keySchema, JSON.valueToTree(value));
+        }
+        for (String value : java.util.List.of("", " ", "a/b", "a b", "é", "A".repeat(129))) {
+            assertInvalid(keySchema, JSON.valueToTree(value));
+        }
+        var request = post.required("requestBody");
+        assertTrue(request.required("required").asBoolean());
+        var body = schema(doc, request.required("content").required("application/json").required("schema"));
+        assertValid(body, JSON.readTree("{}"));
+        assertInvalid(body, JSON.readTree("{\"amountVnd\":1}"));
+        assertInvalid(body, JSON.readTree("{\"studentId\":null}"));
+    }
+
+    @Test
     void internalInvoiceOwnershipDistinguishesPaidTimestamps() {
         var doc = document("billing");
         var content = doc.required("paths").required("/internal/v1/invoices/{id}/ownership").required("get")

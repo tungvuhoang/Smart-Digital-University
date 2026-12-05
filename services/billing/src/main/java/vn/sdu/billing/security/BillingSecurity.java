@@ -53,6 +53,8 @@ class BillingSecurity {
                         .access(access(jwt -> hasRole(jwt, "STUDENT")))
                         .pathMatchers(HttpMethod.GET, "/api/v1/admin/invoices")
                         .access(access(BillingSecurity::financeAdmin))
+                        .pathMatchers(HttpMethod.POST, "/api/v1/invoices/*/simulate-payment")
+                        .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.POST, "/api/v1/admin/terms/*/finalize-invoices")
                         .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.GET, "/api/v1/admin/terms/*/finalization-status")
@@ -60,9 +62,11 @@ class BillingSecurity {
                         .pathMatchers(HttpMethod.PUT, "/api/v1/admin/terms/*/fee-policy")
                         .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.GET, "/internal/v1/terms/*/fee-policy")
-                        .access(service("billing.fee-policy.read"))
+                        .access(service("catalog", "billing.fee-policy.read"))
                         .pathMatchers(HttpMethod.POST, "/internal/v1/terms/*/fee-policy/freeze")
-                        .access(service("billing.fee-policy.freeze"))
+                        .access(service("catalog", "billing.fee-policy.freeze"))
+                        .pathMatchers(HttpMethod.GET, "/internal/v1/invoices/*/ownership")
+                        .access(service("integration", "billing.ownership.read"))
                         .pathMatchers(HttpMethod.GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll()
                         .anyExchange().denyAll())
                 .oauth2ResourceServer(resource -> resource
@@ -111,11 +115,11 @@ class BillingSecurity {
                 && realm.get("roles") instanceof List<?> roles && roles.contains(role);
     }
 
-    private static ReactiveAuthorizationManager<AuthorizationContext> service(String scope) {
+    private static ReactiveAuthorizationManager<AuthorizationContext> service(String authorizedClient, String scope) {
         return access(jwt -> {
             String client = jwt.getClaimAsString("azp");
             String scopes = jwt.getClaimAsString("scope");
-            return "catalog".equals(client) && scopes != null
+            return authorizedClient.equals(client) && scopes != null
                     && List.of(scopes.split(" ")).contains(scope);
         });
     }

@@ -10,12 +10,14 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import vn.sdu.billing.adapters.http.StudentIdentity;
 import vn.sdu.billing.adapters.persistence.InvoiceReadRepository;
+import vn.sdu.billing.adapters.persistence.InvoiceReadRepository.Ownership;
 import vn.sdu.billing.adapters.persistence.InvoiceReadRepository.Page;
 import vn.sdu.billing.application.BillingFailure;
 
@@ -47,6 +49,19 @@ final class InvoiceReadController {
         var filter = filter(exchange, true);
         return Mono.fromSupplier(() -> invoices.list(null, filter.term(), filter.status(), filter.page(), filter.size()))
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @GetMapping("/internal/v1/invoices/{id}/ownership")
+    Mono<Ownership> ownership(@PathVariable("id") String invoiceId) {
+        UUID id = BillingHttp.uuid(invoiceId);
+        return Mono.fromSupplier(() -> {
+            var ownership = invoices.ownership(id);
+            if (ownership == null) throw BillingFailure.RESOURCE_NOT_FOUND.rejection();
+            if ("PAID".equals(ownership.status()) != (ownership.paymentId() != null)) {
+                throw BillingFailure.RESOURCE_INTEGRITY_BLOCKED.rejection();
+            }
+            return ownership;
+        }).subscribeOn(Schedulers.boundedElastic());
     }
 
     private static Filter filter(ServerWebExchange exchange, boolean termRequired) {

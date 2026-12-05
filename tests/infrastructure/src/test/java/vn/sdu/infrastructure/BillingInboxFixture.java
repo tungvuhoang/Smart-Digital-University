@@ -6,6 +6,7 @@ import java.sql.ResultSet;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -115,7 +116,7 @@ final class BillingInboxFixture implements AutoCloseable {
         }
     }
 
-    static UUID id(ObjectNode data, String field) {
+    static UUID id(JsonNode data, String field) {
         return UUID.fromString(data.required(field).asString());
     }
 

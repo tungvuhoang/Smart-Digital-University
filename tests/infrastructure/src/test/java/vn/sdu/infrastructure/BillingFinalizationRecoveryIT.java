@@ -92,7 +92,8 @@ class BillingFinalizationRecoveryIT {
     void restartsAfterCommittedSubsetAndReclaimsExpiredProcessingLease() throws Exception {
         UUID term = UUID.randomUUID();
         UUID first = new UUID(0, 1), second = new UUID(0, 2);
-        UUID run = freeze(term, List.of(registration(term, first, 3), registration(term, second, 4)));
+        var firstRegistration = registration(term, first, 3);
+        UUID run = freeze(term, List.of(firstRegistration, registration(term, second, 4)));
         fixture.execute("CREATE SEQUENCE paused_issuance");
         fixture.execute("GRANT USAGE ON SEQUENCE paused_issuance TO billing_runtime");
         fixture.execute("""
@@ -126,6 +127,14 @@ class BillingFinalizationRecoveryIT {
             fixture.execute("DROP FUNCTION pause_second_issuance()");
             fixture.execute("DROP SEQUENCE paused_issuance");
         }
+        var issued = JSON.readTree(assertInstanceOf(String.class, firstEffects));
+        UUID firstInvoice = id(issued.required("event").required("data"), "invoiceId");
+        var payment = expect(BillingPaymentIT.pay(billing, firstInvoice, finance, UUID.randomUUID().toString(), "{}"), 201);
+        var paid = JSON.readTree(assertInstanceOf(String.class, issuedEffects(run, first)));
+        assertEquals("PAID", paid.required("invoice").required("status").asString());
+        for (String field : List.of("line", "event", "audit")) assertEquals(issued.required(field), paid.required(field));
+        assertEquals(issued.required("invoice").required("amount_vnd"), paid.required("invoice").required("amount_vnd"));
+
         // Leave a future lease to give the replacement process a deterministic opportunity to contend.
         fixture.execute("UPDATE billing_finalization_runs SET lease_until=clock_timestamp()+interval '1 minute' WHERE run_id=?", run);
         try (var worker = issue()) {
@@ -133,7 +142,10 @@ class BillingFinalizationRecoveryIT {
             assertNull(issuedEffects(run, second));
             fixture.execute("UPDATE billing_finalization_runs SET lease_until=clock_timestamp()-interval '1 second' WHERE run_id=?", run);
             awaitStatus(run, "SUCCESS");
-            assertEquals(firstEffects, issuedEffects(run, first));
+            consume(event(CANCEL, cancel(firstRegistration)));
+            assertEquals(paid, JSON.readTree(assertInstanceOf(String.class, issuedEffects(run, first))));
+            assertEquals(1, fixture.number("SELECT count(*) FROM payments WHERE invoice_id=? AND payment_id=?",
+                    firstInvoice, id(payment, "paymentId")));
             assertNotNull(issuedEffects(run, second));
             assertEquals(2, fixture.number("SELECT issued_invoice_count FROM billing_finalization_runs WHERE run_id=?", run));
             assertEquals(2, fixture.number("SELECT count(*) FROM outbox_events WHERE correlation_id=?", run));
@@ -290,7 +302,7 @@ class BillingFinalizationRecoveryIT {
         return fixture.scalar("""
                 SELECT jsonb_build_object('invoice',to_jsonb(i),'line',to_jsonb(l),'event',o.payload,'audit',to_jsonb(a))::text
                 FROM finalization_students s JOIN invoices i USING (invoice_id) JOIN invoice_lines l USING (invoice_id)
-                JOIN outbox_events o ON o.aggregate_id=i.invoice_id
+                JOIN outbox_events o ON o.aggregate_id=i.invoice_id AND o.event_type='InvoiceIssued.v1'
                 JOIN audit_records a ON a.resource_id=i.invoice_id AND a.action='FINALIZATION_INVOICE_ISSUED'
                 WHERE s.run_id=? AND s.student_id=? AND s.status='ISSUED'
                 """, run, student);

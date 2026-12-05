@@ -1,5 +1,47 @@
 # Bằng chứng thực thi S0/S1 và S2
 
+## S2 Batch 4 — Root verification PASS · 2026-12-06
+
+`mvnw.cmd -B -ntp clean verify` chạy lại từ root, exit 0. Reactor 10/10 module đạt. Đối chiếu 74 báo cáo XML ghi nhận 339/339 pass, gồm 50 unit và 289 IT, 0 fail/error/skip. DatabaseIsolationIT 4/4, BillingPaymentSchemaIT 1/1, BillingPaymentIT 7/7, BillingOwnershipIT 3/3, S1GateTest và require-smoke-test-results đều đạt. Maven báo 57 phút 22 giây và kết thúc 00:17:11 UTC+07:00. Log, exit code và XML ở `logs/s2-batch-4/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.
+
+T-056, T-057 và T-058 đã đạt các gate riêng và root gate. AT-12 và AT-13 phần Billing được kiểm tra qua phục hồi broker và hồi quy messaging. AT-59 có bằng chứng cho việc thanh toán quá hạn. Analytics của AT-59 thuộc S4 và Accounting thật của AT-158 thuộc S3. Dừng tại T-058.
+
+## S2 Batch 4 — Lần root verification đầu · 2026-12-05
+
+`mvnw.cmd -B -ntp clean verify` chạy 57 phút 40 giây, exit 1. XML ghi 339 test, 337 pass, 1 failure, 1 error, 0 skip. `DatabaseIsolationIT.flywayMigratesAndValidatesReferenceSchemas` vẫn đếm 5 migration Billing sau khi V6 đã được áp dụng. `S1GateTest` từ chối report vì lỗi đó. Các log và XML của lần đầu được lưu dưới tiền tố `logs/s2-batch-4/root-verify-first`.
+
+T-056 đồng bộ số đếm reference migrations Billing từ 5 lên 6. Test tiếp tục yêu cầu đúng số migration được áp dụng, Flyway validate, migrate lần hai áp dụng 0 migration và cách ly quyền runtime. Lượt recheck incremental gặp class test cũ có lỗi `LockedImages cannot be resolved` và dừng trước các assertion. `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=DatabaseIsolationIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean test-compile failsafe:integration-test failsafe:verify` exit 0, 4/4 pass, 0 fail/error/skip trên PostgreSQL 16.11. Lưu log và XML dưới tiền tố `T-056-isolation-stale-build` và `T-056-isolation-rerun`. Root gate chạy lại đầy đủ từ đầu.
+
+
+## T-058 — PASS · 2026-12-06
+
+InvoiceReadController, InvoiceReadRepository và BillingSecurity thêm GET InvoiceOwnership với một query trên Billing DB và chỉ chấp nhận Integration client đã xác minh, đúng audience và scope billing.ownership.read. Cả paymentId và paidAt được trả về, null trước khi thanh toán. updatedAt lấy từ invoices.updated_at và mọi timestamp dùng UTC. BillingOwnershipIT kiểm tra DRAFT/ISSUED/VOID và PAID, giá trị từ DB, chữ ký giả, sai audience, sai scope, user token, sai client có scope hợp lệ, 400/404 và lỗi đọc local 503.
+
+- Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingOwnershipIT#returnsAuthoritativeIdentityStateAndTimestampsBeforeAndAfterPayment" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" test-compile failsafe:integration-test failsafe:verify` exit 1 với 403 thay cho 200.
+- `mvnw.cmd -B -ntp -o -pl services/billing verify` exit 0. `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingOwnershipIT,BillingReadIT,FeePolicyIT,FoundationSmokeIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean integration-test failsafe:verify` exit 0. 28 unit và 16 IT pass, 0 fail/error/skip. Ownership 3/3.
+
+Phần Billing của AT-23, AT-98 và AT-99 đạt. Read suite kiểm tra hồi quy cách ly dữ liệu invoice của Student. Windows, Java 21.0.9, Docker 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Log và XML tại `logs/s2-batch-4/`. Targeted gate đạt ngày 2026-12-05 với trạng thái IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING. Root verification chung của Batch 4 đã đạt.
+
+
+## T-057 — PASS · 2026-12-06
+
+Billing API, security, command, repository và outbox ghi payment mô phỏng bằng số tiền đã phát hành. Claim khóa trước invoice, có giới hạn chờ. Payment, PAID/version/paidAt, response gốc, audit và PaymentRecorded.v1 cùng transaction. Mỗi payment lưu định danh bất biến và phát event qua publisher hiện có. Contract test xác minh biên của S2-B02. BillingPaymentIT chạy hai Finance Admin thật, replay đúng status, byte body và Content-Type, rollback khi audit hoặc outbox lỗi, phục hồi event khi RabbitMQ hoạt động lại, chặn DRAFT/VOID và xác minh số tiền, lines bất biến. BillingFinalizationRecoveryIT giữ nguyên hóa đơn PAID khi worker restart và khi nhận Cancel muộn.
+
+- Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingPaymentIT#paysOverdueInvoiceAndReplaysOriginalResponseWhileKeepingIssuedFieldsAndEvent" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" test-compile failsafe:integration-test failsafe:verify` exit 1 với 403 thay cho 201. Lần biên dịch trước đó exit 1 do kiểu helper JSON và tham số tạo schema, đã sửa và chạy lại ca đỏ.
+- `mvnw.cmd -B -ntp -o -pl services/billing verify` exit 0. `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingPaymentIT,BillingPaymentSchemaIT,BillingFinalizationRecoveryIT,BillingIssuanceIT,BillingOutboxIT,FoundationSmokeIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean integration-test failsafe:verify` exit 0. 28 unit và 23 IT pass, 0 fail/error/skip. Payment 7/7, OpenAPI 11/11, finalization recovery 5/5.
+
+AT-11, 50, 54, 55, 58, 155, phần payment của AT-59 và phần publish phục hồi của AT-12 đạt targeted. Phần Analytics của AT-59 sang S4, Accounting thật của AT-158 sang S3. Windows, Java 21.0.9, Docker 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Log và XML tại `logs/s2-batch-4/`. Targeted gate đạt ngày 2026-12-05 với trạng thái IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING. Root verification chung của Batch 4 đã đạt.
+
+
+## T-056 — PASS · 2026-12-06
+
+Migration Billing V6 và bản SQL tham chiếu thêm payment bất biến, FK invoice unique, claim theo issuer/subject/method/concrete path/key phân biệt hoa thường, response gốc giữ suốt MVP và deferred check khi commit. Billing runtime chỉ được đọc/ghi theo quyền đã cấp, không sửa hoặc xóa payment. `BillingPaymentSchemaIT` xác minh nâng cấp V5 trên invoice ISSUED, deferred rollback/reclaim, identity và dữ liệu replay. Hai suite migration hiện có tiếp tục chạy qua toàn bộ migration và kiểm tra các invariant cũ.
+
+- Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingPaymentSchemaIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" test-compile failsafe:integration-test failsafe:verify` exit 1, một assertion fail đúng vì chưa có V6.
+- `mvnw.cmd -B -ntp -o -pl services/billing verify` exit 0. `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingPaymentSchemaIT,BillingDraftSchemaIT,BillingFinalizationSchemaIT,FeePolicyIT,FoundationSmokeIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean integration-test failsafe:verify` exit 0, 27 unit + 14 IT pass, 0 fail/error/skip.
+
+Storage được kiểm tra cho AT-11/54/55. T-057 xác minh HTTP và cạnh tranh thực. Migration/schema và isolation được kiểm tra trong suite liên quan. Windows, Java 21.0.9, Docker 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Log và XML tại `logs/s2-batch-4/`. Targeted gate đạt ngày 2026-12-05 với trạng thái IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING. Root verification chung của Batch 4 đã đạt.
+
 ## S2 Batch 3B — Root verification PASS · 2026-12-05
 
 `mvnw.cmd -B -ntp clean verify` chạy một lần tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 71 báo cáo XML ghi nhận 327/327 PASS, gồm 49 unit và 278 IT, 0 fail/error/skip. `BillingFinalizationRecoveryIT` 5/5, `BillingMessagingRecoveryIT` 2/2, `S1GateTest` và `require-smoke-test-results` đều đạt. Maven báo 53 phút 18 giây, kết thúc 21:41:26 UTC+07:00. Log, exit code và tổng hợp XML lần lượt ở `logs/s2-batch-3b/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.

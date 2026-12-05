@@ -20,6 +20,18 @@ public final class InvoiceReadRepository {
         jdbc = new NamedParameterJdbcTemplate(dataSource);
     }
 
+    public Ownership ownership(UUID invoiceId) {
+        return jdbc.query("""
+                SELECT i.invoice_id,i.student_id,i.term_id,i.status,p.payment_id,i.updated_at,i.paid_at
+                FROM invoices i LEFT JOIN payments p ON p.invoice_id=i.invoice_id
+                WHERE i.invoice_id=:invoiceId
+                """, new MapSqlParameterSource("invoiceId", invoiceId), (row, index) ->
+                new Ownership(row.getObject("invoice_id", UUID.class), row.getObject("student_id", UUID.class),
+                        row.getObject("term_id", UUID.class), row.getString("status"),
+                        row.getObject("payment_id", UUID.class), utc(row, "updated_at"), utc(row, "paid_at")))
+                .stream().findFirst().orElse(null);
+    }
+
     public Page list(UUID student, UUID term, String status, long page, int size) {
         var parameters = new MapSqlParameterSource().addValue("student", student).addValue("term", term)
                 .addValue("status", status).addValue("offset", Math.multiplyExact(page, size)).addValue("size", size);
@@ -74,6 +86,9 @@ public final class InvoiceReadRepository {
     }
 
     public record Page(List<Invoice> items, long page, int size, long totalElements, long totalPages) {}
+
+    public record Ownership(UUID invoiceId, UUID studentId, UUID termId, String status,
+                            UUID paymentId, String updatedAt, String paidAt) {}
 
     public record Invoice(UUID invoiceId, UUID studentId, UUID termId, String status, String currency, int totalCredits,
                           long amountVnd, String dueAt, String issuedAt, String paidAt, long version, List<Line> lines) {}

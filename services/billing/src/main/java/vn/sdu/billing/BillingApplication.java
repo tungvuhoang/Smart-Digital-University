@@ -11,11 +11,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import vn.sdu.billing.adapters.messaging.PaymentRecordedOutbox;
 import vn.sdu.billing.adapters.persistence.FeePolicyRepository;
 import vn.sdu.billing.adapters.persistence.BillingInboxRepository;
 import vn.sdu.billing.adapters.persistence.FinalizationRepository;
+import vn.sdu.billing.adapters.persistence.PaymentRepository;
 import vn.sdu.billing.application.FeePolicyCommands;
 import vn.sdu.billing.application.FinalizationRequests;
+import vn.sdu.billing.application.PaymentCommands;
 
 @SpringBootApplication
 public class BillingApplication {
@@ -43,6 +46,13 @@ public class BillingApplication {
     FinalizationRequests finalizationRequests(DriverManagerDataSource dataSource) {
         var jdbc = new JdbcTemplate(dataSource);
         return new FinalizationRequests(new FinalizationRepository(jdbc), new BillingInboxRepository(jdbc),
+                new FeePolicyRepository(jdbc), new JdbcTransactionManager(dataSource));
+    }
+
+    @Bean
+    PaymentCommands paymentCommands(DriverManagerDataSource dataSource) {
+        var jdbc = new JdbcTemplate(dataSource);
+        return new PaymentCommands(new PaymentRepository(jdbc), new PaymentRecordedOutbox(jdbc),
                 new FeePolicyRepository(jdbc), new JdbcTransactionManager(dataSource));
     }
 }
