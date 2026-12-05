@@ -1,5 +1,33 @@
 # Bằng chứng thực thi S0/S1 và S2
 
+## S2 Batch 3B — Root verification PASS · 2026-12-05
+
+`mvnw.cmd -B -ntp clean verify` chạy một lần tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 71 báo cáo XML ghi nhận 327/327 PASS, gồm 49 unit và 278 IT, 0 fail/error/skip. `BillingFinalizationRecoveryIT` 5/5, `BillingMessagingRecoveryIT` 2/2, `S1GateTest` và `require-smoke-test-results` đều đạt. Maven báo 53 phút 18 giây, kết thúc 21:41:26 UTC+07:00. Log, exit code và tổng hợp XML lần lượt ở `logs/s2-batch-3b/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.
+
+T-054 và T-055 đạt targeted trước root với trạng thái `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING`. Root gate này hoàn tất cả hai task. AT-10 completion và AT-12/13 phần Billing đạt trong Batch 3B. AT-50/155 có PAID thuộc T-057, wiring Compose thuộc T-059, và các assertion toàn luồng của S2 thuộc T-060/T-061. Phần Camel của AT-13 thuộc S3 và alert của AT-144 thuộc S4. Dừng tại T-055.
+
+## T-055 — PASS · 2026-12-05
+
+`BillingMessagingRecoveryIT` xác minh issuance commit khi RabbitMQ dừng và readiness vẫn HTTP 200. Chặn cập nhật PUBLISHED trong test tại PostgreSQL sau confirm dương, dừng publisher, khởi động lại cùng broker volume và thu hồi claim đã được fixture đặt tới hạn. Hai delivery có cùng event ID, correlation ID và byte payload canonical theo archive hash. PostgreSQL chỉ có một invoice, một line theo snapshot, một issuance audit và một outbox row.
+
+Ca thứ hai dùng Enrollment, Student, Catalog, Keycloak, Billing, PostgreSQL và RabbitMQ thật. Gỡ binding Billing sau khi Enrollment đã kiểm tra topology, giữ các đích còn lại, sửa binding rồi replay từ Enrollment archive. Ngắt tiến trình Billing khi ACK đã được tạo sau commit nhưng chưa chuyển tới broker. Broker redeliver sau restart của consumer. Replay thêm một lần giữ nguyên receipt, projection, DRAFT và line. Metrics JMX của ứng dụng xác nhận pending/tuổi outbox, thu hồi lease, hai duplicate và không có lỗi xử lý trong consumer phục hồi. Runbook ghi cách bật hai Billing worker và bàn giao Compose cho T-059.
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingMessagingRecoveryIT,BillingOutboxIT,BillingInboxIT,RabbitTopologyIT,FoundationSmokeIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean integration-test failsafe:verify` exit 0. 27 unit và 18 IT đạt, 0 fail/error/skip. Log, exit code và tổng hợp XML tại `logs/s2-batch-3b/`. Môi trường Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0.
+
+AT-12/13 phần Billing, AT-67/76, AT-148–149 và AT-156–157 đạt targeted. AT-61–65/66/68–73/75/159 đạt qua hồi quy liên quan. AT-74 có bằng chứng chung từ topology suite. Root verification chung của Batch 3B đã đạt.
+
+## T-054 — PASS · 2026-12-05
+
+Batch 3B được duyệt từ HEAD `4ae15b7`, working tree sạch, Batch 3A đã PASS root 320/320. Hai bản Constitution cùng SHA-256. Môi trường Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0.
+
+`InvoiceFinalizer` và `FinalizationRepository` ghi claim/lease, outcome, lỗi, backoff và hoàn tất run vào Billing DB. Thứ tự khóa term → run → student → invoice → lines được giữ. Resume dùng work set, snapshot VERIFIED và policy FROZEN đã lưu. Invoice, event và audit outcome vẫn cùng transaction. Hoàn tất có kiểm tra outcome và audit atomically. `BillingFinalizationRecoveryIT` kiểm tra process kill sau commit một phần, claim hết hạn và token cũ, rollback khi audit lỗi, retry trên cùng run, chặn thiếu outcome, audited remediation và SUCCESS rỗng. Quy trình remediation ở `core-messaging-recovery.md`.
+
+- Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingFinalizationRecoveryIT#completesEmptyRunAndLateCancelBeforeCreateCannotCreatePayableInvoice" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" test-compile failsafe:integration-test failsafe:verify` exit 1. Một IT fail vì run rỗng không đạt SUCCESS.
+- `mvnw.cmd -B -ntp -o -pl services/billing clean verify` exit 0. Module Billing đóng gói thành công.
+- `mvnw.cmd -B -ntp -o -pl tests/infrastructure "-Dit.test=BillingFinalizationRecoveryIT,BillingIssuanceIT,BillingFinalizationRequestIT,BillingSnapshotIT,BillingInputFreezeIT,BillingFinalizationSchemaIT,FoundationSmokeIT" "-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS" clean integration-test failsafe:verify` exit 0. 27 unit và 23 IT đạt, 0 fail/error/skip. Log, exit code và tổng hợp XML tại `logs/s2-batch-3b/`.
+
+AT-10 phần completion, AT-52, AT-127–128 đạt targeted. AT-49/51/57/60 và S2-B01 vẫn đạt trong suite hồi quy, gồm immutable ISSUED, exact lines/amount, VOID không phát event và rollback audit/outbox. Root verification chung của Batch 3B đã đạt.
+
 ## S2 Batch 3A — Root verification PASS · 2026-12-05
 
 `mvnw.cmd -B -ntp clean verify` chạy tại root, exit 0. Reactor 10/10 module đạt. Đối chiếu 69 báo cáo XML ghi nhận 320/320 PASS, gồm 49 unit và 271 IT, 0 fail/error/skip. `BillingOutboxIT` 3/3, `BillingIssuanceIT` 5/5, `S1GateTest` và `require-smoke-test-results` đều đạt. Maven báo 46 phút 59 giây, kết thúc 14:25:03 UTC+07:00. Log, exit code và tổng hợp XML lưu tại `logs/s2-batch-3a/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.

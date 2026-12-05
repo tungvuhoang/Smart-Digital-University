@@ -1,7 +1,7 @@
 # Tasks — S2 Billing
 
 **Inputs** · [Spec](spec.md), [plan](plan.md), [S2 ADR](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [SDD](../../docs/sdd/SDD-v2.0.md), [canonical contracts](../../contracts/), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).
-**Status** · Batches 1, 2 and 3A verified. Execution requires a separate Project Owner instruction for each batch.
+**Status** · Batches 1, 2, 3A and 3B verified. Execution requires a separate Project Owner instruction for each batch.
 
 ## Execution and gates
 
@@ -35,8 +35,8 @@ Paths below use `services/billing/src/main/java/vn/sdu/billing/` for Java packag
 
 Requires Batch 3A PASS and a separate Project Owner execution instruction.
 
-- [ ] T-054 [US2] Implement durable progress, failure and completion in `application/` and `adapters/persistence/`. Verify restart after a committed subset, lease fencing, retry/backoff on the same run, audited remediation process for nonretryable failures and complete/empty SUCCESS with `BillingFinalizationRecoveryIT` and `docs/runbooks/core-messaging-recovery.md`. Depends on T-053.
-- [ ] T-055 [US4] Exercise Billing publication and redelivery through `BillingMessagingRecoveryIT` in the infrastructure suite. Assert an issuance commits during broker outage, event ID/body retained and replayed after recovery, positive-confirm crash before mark allows stable duplicates, and Enrollment redelivery leaves Billing local effects idempotent. Include durable volume restart, missing-binding archive recovery and scoped app-derived metrics. Depends on T-054.
+- [x] T-054 [US2] Implement durable progress, failure and completion in `application/` and `adapters/persistence/`. Verify restart after a committed subset, lease fencing, retry/backoff on the same run, audited remediation process for nonretryable failures and complete/empty SUCCESS with `BillingFinalizationRecoveryIT` and `docs/runbooks/core-messaging-recovery.md`. Depends on T-053.
+- [x] T-055 [US4] Exercise Billing publication and redelivery through `BillingMessagingRecoveryIT` in the infrastructure suite. Assert an issuance commits during broker outage, event ID/body retained and replayed after recovery, positive-confirm crash before mark allows stable duplicates, and Enrollment redelivery leaves Billing local effects idempotent. Include durable volume restart, missing-binding archive recovery and scoped app-derived metrics. Depends on T-054.
 
 ## Batch 4 — Payment and invoice ownership (US3)
 

@@ -81,20 +81,92 @@ public final class FinalizationRepository {
 
     public UUID nextIssuanceTerm() {
         return jdbc.queryForList("""
-                SELECT term_id FROM billing_finalization_runs r
-                WHERE r.status IN ('SNAPSHOT_VERIFIED','PROCESSING') AND r.claim_token IS NULL
-                    AND EXISTS (SELECT 1 FROM finalization_students s WHERE s.run_id=r.run_id AND s.status='PENDING')
+                SELECT r.term_id FROM billing_finalization_runs r JOIN billing_term_state t ON t.term_id=r.term_id
+                WHERE t.snapshot_status='VERIFIED' AND (
+                    r.status IN ('PENDING','SNAPSHOT_VERIFIED')
+                    OR (r.status='PROCESSING' AND (r.lease_until IS NULL OR r.lease_until<=clock_timestamp()))
+                    OR (r.status='FAILED_RETRYABLE' AND r.updated_at<=clock_timestamp()-interval '2 seconds')
+                )
                 ORDER BY r.updated_at,r.run_id LIMIT 1
                 """, UUID.class).stream().findFirst().orElse(null);
     }
 
-    public IssuanceRun lockIssuanceRun(UUID term) {
+    public IssuanceRun claimIssuance(UUID term, UUID token) {
+        int resumed = jdbc.update("""
+                UPDATE billing_finalization_runs SET status='PENDING',updated_at=clock_timestamp()
+                WHERE term_id=? AND status='FAILED_RETRYABLE'
+                    AND updated_at<=clock_timestamp()-interval '2 seconds'
+                """, term);
+        if (resumed == 1) setTermProgress(term, "PENDING", "VERIFIED");
+
+        // Traverse the snapshot phases from the durable checkpoint, with the verified input still frozen.
+        int loading = jdbc.update("""
+                UPDATE billing_finalization_runs SET status='LOADING_SNAPSHOT'
+                WHERE term_id=? AND status='PENDING' AND claim_token IS NULL
+                """, term);
+        if (loading == 1) {
+            jdbc.update("UPDATE billing_finalization_runs SET status='SNAPSHOT_VERIFIED' WHERE term_id=?", term);
+        }
+        var claim = jdbc.query("""
+                UPDATE billing_finalization_runs SET status='PROCESSING',claim_token=?,
+                    lease_until=clock_timestamp()+interval '10 seconds',updated_at=clock_timestamp()
+                WHERE term_id=? AND (
+                    (status='SNAPSHOT_VERIFIED' AND claim_token IS NULL)
+                    OR (status='PROCESSING' AND (lease_until IS NULL OR lease_until<=clock_timestamp()))
+                )
+                RETURNING run_id,closure_id
+                """, (row, index) -> new IssuanceRun(row.getObject(1, UUID.class), term,
+                        row.getObject(2, UUID.class), token), token, term).stream().findFirst().orElse(null);
+        if (claim != null) setTermProgress(term, "PROCESSING", "VERIFIED");
+        return claim;
+    }
+
+    public boolean locksCurrentIssuance(IssuanceRun claim) {
+        // Read the lease after acquiring the row lock so a lock wait cannot make an expired claim current.
         return jdbc.query("""
-                SELECT run_id,closure_id FROM billing_finalization_runs
-                WHERE term_id=? AND status IN ('SNAPSHOT_VERIFIED','PROCESSING') AND claim_token IS NULL
-                FOR UPDATE
-                """, (row, index) -> new IssuanceRun(row.getObject(1, UUID.class), row.getObject(2, UUID.class)), term)
-                .stream().findFirst().orElse(null);
+                SELECT run_id FROM billing_finalization_runs
+                WHERE run_id=? AND status='PROCESSING' AND claim_token=? FOR UPDATE
+                """, (row, index) -> row.getObject(1, UUID.class), claim.id(), claim.token()).size() == 1
+                && Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT lease_until>clock_timestamp() FROM billing_finalization_runs WHERE run_id=?
+                        """, Boolean.class, claim.id()));
+    }
+
+    public void releaseIssuance(IssuanceRun claim) {
+        jdbc.update("""
+                UPDATE billing_finalization_runs SET claim_token=NULL,lease_until=NULL,last_error_code=NULL,
+                    updated_at=clock_timestamp() WHERE run_id=?
+                """, claim.id());
+    }
+
+    public boolean requiredOutcomesComplete(IssuanceRun claim) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT
+                    NOT EXISTS (SELECT 1 FROM finalization_students WHERE run_id=? AND status='PENDING')
+                    AND NOT EXISTS (
+                        SELECT 1 FROM final_registration_snapshot f WHERE f.closure_id=?
+                        AND NOT EXISTS (
+                            SELECT 1 FROM finalization_students s
+                            WHERE s.run_id=? AND s.student_id=f.student_id AND s.status='ISSUED'
+                        )
+                    )
+                    AND NOT EXISTS (SELECT 1 FROM invoices WHERE term_id=? AND status='DRAFT')
+                """, Boolean.class, claim.id(), claim.closure(), claim.id(), claim.term()));
+    }
+
+    public void completeIssuance(IssuanceRun claim) {
+        jdbc.update("""
+                UPDATE billing_finalization_runs SET status='SUCCESS',claim_token=NULL,lease_until=NULL,
+                    last_error_code=NULL,updated_at=clock_timestamp(),completed_at=clock_timestamp()
+                WHERE run_id=?
+                """, claim.id());
+        setTermProgress(claim.term(), "SUCCESS", "VERIFIED");
+        auditRun(claim.id(), claim.term(), claim.closure(), "invoice-finalizer",
+                "FINALIZATION_COMPLETED", "SUCCESS", null);
+    }
+
+    public void failIssuance(IssuanceRun claim, String code, boolean retryable) {
+        failRun(claim.id(), claim.term(), claim.closure(), "invoice-finalizer", "VERIFIED", code, retryable);
     }
 
     public UUID lockPendingStudent(UUID run) {
@@ -104,7 +176,7 @@ public final class FinalizationRepository {
                 """, UUID.class, run).stream().findFirst().orElse(null);
     }
 
-    public void recordStudentOutcome(IssuanceRun run, UUID term, UUID student, UUID invoice, Outcome outcome) {
+    public void recordStudentOutcome(IssuanceRun run, UUID student, UUID invoice, Outcome outcome) {
         int updated = jdbc.update("""
                 UPDATE finalization_students SET status=?,invoice_id=?,updated_at=clock_timestamp()
                 WHERE run_id=? AND student_id=? AND status='PENDING'
@@ -112,14 +184,10 @@ public final class FinalizationRepository {
         if (updated != 1) throw new IllegalStateException("Billing student outcome was not recorded");
         jdbc.update("""
                 UPDATE billing_finalization_runs
-                SET status='PROCESSING',issued_invoice_count=issued_invoice_count+?,
+                SET issued_invoice_count=issued_invoice_count+?,
                     void_invoice_count=void_invoice_count+?,updated_at=clock_timestamp()
                 WHERE run_id=?
                 """, outcome == Outcome.ISSUED ? 1 : 0, outcome == Outcome.VOID ? 1 : 0, run.id());
-        jdbc.update("""
-                UPDATE billing_term_state SET finalization_status='PROCESSING'
-                WHERE term_id=? AND finalization_status='SNAPSHOT_VERIFIED'
-                """, term);
     }
 
     public void auditStudentOutcome(IssuanceRun run, UUID term, UUID student, UUID invoice, Outcome outcome) {
@@ -185,13 +253,27 @@ public final class FinalizationRepository {
     }
 
     public void failed(Claim claim, String code, boolean retryable) {
+        failRun(claim.runId(), claim.termId(), claim.closureId(), "snapshot-loader", "LOADING", code, retryable);
+    }
+
+    private void failRun(UUID run, UUID term, UUID closure, String actor, String snapshotStatus,
+            String code, boolean retryable) {
         String status = retryable ? "FAILED_RETRYABLE" : "FAILED_NONRETRYABLE";
+        auditRun(run, term, closure, actor, "FINALIZATION_FAILED", status, code);
         jdbc.update("""
                 UPDATE billing_finalization_runs
                 SET status=?,claim_token=NULL,lease_until=NULL,last_error_code=?,updated_at=clock_timestamp()
                 WHERE run_id=?
-                """, status, code, claim.runId());
-        setTermProgress(claim.termId(), status, "LOADING");
+                """, status, code, run);
+        setTermProgress(term, status, snapshotStatus);
+    }
+
+    private void auditRun(UUID run, UUID term, UUID closure, String actor, String action, String outcome, String reason) {
+        jdbc.update("""
+                INSERT INTO audit_records(audit_id,actor_issuer,actor_subject,action,resource_id,correlation_id,
+                    outcome,reason,metadata)
+                VALUES (?,'urn:sdu:billing',?,?,?,?,?,?,jsonb_build_object('termId',?::uuid,'closureId',?::uuid))
+                """, UUID.randomUUID(), actor, action, run, run, outcome, reason, term, closure);
     }
 
     private void setTermProgress(UUID term, String status, String snapshotStatus) {
@@ -217,7 +299,7 @@ public final class FinalizationRepository {
     public record Claim(UUID runId, UUID termId, UUID closureId, int expectedCount, String expectedHash,
                         int loaded, String cursor, UUID token) {}
 
-    public record IssuanceRun(UUID id, UUID closure) {}
+    public record IssuanceRun(UUID id, UUID term, UUID closure, UUID token) {}
 
     public enum Outcome {
         ISSUED("FINALIZATION_INVOICE_ISSUED"),

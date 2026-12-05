@@ -22,4 +22,21 @@ During broker recovery, inspect the owning publisher and the broker's queue dept
 
 After a broker restart, retain the broker volumes and confirm durable messages are still present. After a publisher restart, allow the expired claim to be recovered by the normal lease and fencing protocol. Verify the original event ID and payload when it is delivered again.
 
-S1 recovery covers Student, Catalog, Enrollment and Billing fee-policy preparation. Billing invoice and ESB downstream effects are deferred to their implementation sprints. [SDD §§19–20, 28 and 31](../sdd/SDD-v2.0.md)
+## Billing finalization recovery
+
+Use the finance finalization-status endpoint to identify the run, loaded registration count, invoice counts, latest error and completion time. A replacement worker can reclaim a processing lease after ten seconds on the database clock. A recorded retryable failure becomes eligible after two seconds. Both paths use the same run and preserve the committed student outcomes. For a VERIFIED term, the worker resumes from the existing work set without calling Enrollment again. It records SUCCESS only when the durable outcomes cover the verified students and no DRAFT or pending student remains. Empty runs use the same completion check.
+
+For FAILED_NONRETRYABLE, capture the run and closure IDs, failure audit, snapshot hash and count, frozen fee policy and due date, and any mismatch between the work set, invoices and outbox. Obtain explicit Project Owner approval for the diagnosed repair and record the approval in the incident evidence. The authorized operator executes the reviewed repair in the Billing database using the maintenance identity.
+
+1. Lock the Billing term, then its existing run. Recheck that the run is FAILED_NONRETRYABLE, has no active claim and still matches the investigated closure and failure.
+2. Revalidate the source evidence and apply only the approved repair. For a missing unprocessed student row, establish from the verified snapshot that the student belongs to the work set and check for existing invoice or issuance effects before restoring the missing PENDING row. Preserve all completed outcomes, the VERIFIED snapshot, frozen policy and invoice records. For an unverified snapshot, validate the saved checkpoint against the authoritative closure before resuming. If the evidence remains inconsistent, leave the run blocked.
+3. Within the repair transaction, insert the `FINALIZATION_REMEDIATED` audit using the verified operator identity, run ID, incident correlation ID, reason, approval reference and repair details. Set the existing run and term finalization status to PENDING in the same transaction after revalidation. Preserve the original failure audit and snapshot status. Roll back if any mandatory check or audit write fails.
+4. Observe normal worker recovery. Verify unchanged issuance effects for completed students, newly completed outcomes for repaired work, and the final run audit and counters. Record the result in the incident evidence.
+
+## Billing worker deployment
+
+Set `SDU_BILLING_ISSUANCE_ENABLED=true` and `SDU_BILLING_OUTBOX_ENABLED=true` in the Billing process environment. Each worker is opt-in. The snapshot loader is enabled by default and uses Billing's existing Enrollment URL and service credential. The publisher requires the RabbitMQ host and port, Billing RabbitMQ password file, management URI and read-only observer password file. The Billing inbox also requires `SDU_BILLING_INBOX_ENABLED=true` for Enrollment event delivery.
+
+The current Compose `billing-service` entry carries the S1 settings. T-059 owns passing the S2 settings, mounting the existing secrets, and verifying Compose configuration and real deployment smoke. At handoff, provision the central RabbitMQ definitions and verify that Billing sees healthy topology, can verify an Enrollment snapshot with its scoped credential, and drains its persisted outbox while core readiness is reported separately. Neither flag activates merely by setting a variable on the Compose host unless that variable is passed into the Billing service.
+
+S1 recovery covers Student, Catalog, Enrollment and Billing fee-policy preparation. S2 adds Billing invoice finalization and messaging recovery. ESB downstream effects are verified in S3. [SDD §§9.8, 15.5, 19–20, 28 and 31](../sdd/SDD-v2.0.md)

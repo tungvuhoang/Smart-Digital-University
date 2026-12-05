@@ -5,6 +5,7 @@ import javax.sql.DataSource;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.scheduling.annotation.EnableScheduling;
@@ -48,44 +49,89 @@ class InvoiceFinalizer {
 
     @Scheduled(fixedDelay = 500)
     void finalizeNextStudent() {
+        IssuanceRun claim;
         try {
-            transaction.executeWithoutResult(status -> reconcileNext());
+            claim = transaction.execute(status -> claim());
         } catch (DataAccessException | TransactionException failure) {
-            LOG.log(System.Logger.Level.WARNING, "Billing issuance transaction failed: {0}",
+            LOG.log(System.Logger.Level.WARNING, "Billing could not claim issuance: {0}",
                     failure.getClass().getSimpleName());
+            return;
+        }
+        if (claim == null) return;
+        try {
+            transaction.executeWithoutResult(status -> reconcileNext(claim));
+        } catch (BillingFailure.Rejected rejection) {
+            recordFailure(claim, rejection.code(), false);
+        } catch (ArithmeticException invalidAmount) {
+            recordFailure(claim, BillingFailure.SNAPSHOT_CONFLICT.name(), false);
+        } catch (DataAccessException | TransactionException failure) {
+            var code = failure instanceof PessimisticLockingFailureException
+                    ? BillingFailure.CONCURRENT_UPDATE_RETRY : BillingFailure.DEPENDENCY_UNAVAILABLE;
+            LOG.log(System.Logger.Level.WARNING, "Billing issuance transaction failed runId={0}, type={1}",
+                    claim.id(), failure.getClass().getSimpleName());
+            recordFailure(claim, code.name(), true);
         }
     }
 
-    private void reconcileNext() {
+    private IssuanceRun claim() {
         terms.limits();
         UUID termId = runs.nextIssuanceTerm();
-        if (termId == null) return;
+        if (termId == null) return null;
         var lockedTerm = terms.lockTerm(termId);
-        if (lockedTerm == null || !"VERIFIED".equals(lockedTerm.snapshotStatus())) return;
-        var run = runs.lockIssuanceRun(termId);
-        if (run == null) return;
-        var term = lockedTerm.lifecycle();
-        if (!"CLOSED".equals(term.status()) || !run.closure().equals(term.closureId())) {
-            throw new IllegalStateException("Billing issuance closure disagrees with verified term input");
-        }
-        UUID student = runs.lockPendingStudent(run.id());
-        if (student != null) reconcileStudent(run, term, student);
+        if (lockedTerm == null || !"VERIFIED".equals(lockedTerm.snapshotStatus())) return null;
+        return runs.claimIssuance(termId, UUID.randomUUID());
     }
 
-    private void reconcileStudent(IssuanceRun run, EnrollmentLifecycle term, UUID student) {
-        var existing = drafts.lockInvoice(term.termId(), student);
+    private void reconcileNext(IssuanceRun run) {
+        terms.limits();
+        var lockedTerm = terms.lockTerm(run.term());
+        if (!runs.locksCurrentIssuance(run)) return;
+        var term = lockedTerm.lifecycle();
+        if (!"VERIFIED".equals(lockedTerm.snapshotStatus()) || !"CLOSED".equals(term.status())
+                || !run.closure().equals(term.closureId())) {
+            throw BillingFailure.SNAPSHOT_CONFLICT.rejection();
+        }
         var policy = terms.frozenFee(term.termId());
-        if (policy == null || !policy.id().equals(term.feePolicyId())
-                || (existing != null && (!"DRAFT".equals(existing.status())
-                || !policy.id().equals(existing.policy()) || !term.dueAt().equals(existing.dueAt())))) {
-            throw new IllegalStateException("Billing issuance does not have compatible frozen invoice inputs");
+        if (policy == null || !policy.id().equals(term.feePolicyId())) {
+            throw BillingFailure.INVALID_BUSINESS_CONFIGURATION.rejection();
+        }
+
+        UUID student = runs.lockPendingStudent(run.id());
+        if (student == null) {
+            if (!runs.requiredOutcomesComplete(run)) throw BillingFailure.SNAPSHOT_CONFLICT.rejection();
+            runs.completeIssuance(run);
+            return;
+        }
+        reconcileStudent(run, term, student, policy);
+        runs.releaseIssuance(run);
+    }
+
+    private void recordFailure(IssuanceRun run, String code, boolean retryable) {
+        try {
+            transaction.executeWithoutResult(status -> {
+                terms.limits();
+                terms.lockTerm(run.term());
+                if (runs.locksCurrentIssuance(run)) runs.failIssuance(run, code, retryable);
+            });
+        } catch (DataAccessException | TransactionException failure) {
+            LOG.log(System.Logger.Level.WARNING, "Billing could not record issuance failure runId={0}, code={1}",
+                    run.id(), code);
+        }
+    }
+
+    private void reconcileStudent(IssuanceRun run, EnrollmentLifecycle term, UUID student,
+            BillingInboxRepository.FrozenFee policy) {
+        var existing = drafts.lockInvoice(term.termId(), student);
+        if (existing != null && (!"DRAFT".equals(existing.status())
+                || !policy.id().equals(existing.policy()) || !term.dueAt().equals(existing.dueAt()))) {
+            throw BillingFailure.SNAPSHOT_CONFLICT.rejection();
         }
         var expected = snapshots.invoiceLines(run.closure(), student).stream()
                 .map(line -> new PricedLine(line, policy.id(), policy.unitPrice(),
                         Math.multiplyExact(line.credits(), policy.unitPrice())))
                 .toList();
         if (expected.isEmpty() && existing == null) {
-            runs.recordStudentOutcome(run, term.termId(), student, null, Outcome.NO_INVOICE);
+            runs.recordStudentOutcome(run, student, null, Outcome.NO_INVOICE);
             runs.auditStudentOutcome(run, term.termId(), student, null, Outcome.NO_INVOICE);
             return;
         }
@@ -97,7 +143,7 @@ class InvoiceFinalizer {
             amount = Math.addExact(amount, line.amount());
         }
         if (credits > 24 || amount > MAX_SAFE_VND) {
-            throw new IllegalStateException("Verified snapshot exceeds Billing invoice limits");
+            throw BillingFailure.SNAPSHOT_CONFLICT.rejection();
         }
 
         UUID invoice = existing == null ? drafts.createInvoice(term.termId(), student, policy.id(), term.dueAt())
@@ -108,13 +154,13 @@ class InvoiceFinalizer {
                 drafts.insertLine(invoice, line.policy(), line.line(), line.unitPrice(), line.amount());
             }
             if (!drafts.lockLines(invoice).equals(expected)) {
-                throw new IllegalStateException("Reconciled invoice lines disagree with verified snapshot");
+                throw BillingFailure.SNAPSHOT_CONFLICT.rejection();
             }
         }
 
         var transition = drafts.finalizeInvoice(invoice, run.closure(), credits, amount);
         var outcome = credits > 0 ? Outcome.ISSUED : Outcome.VOID;
-        runs.recordStudentOutcome(run, term.termId(), student, invoice, outcome);
+        runs.recordStudentOutcome(run, student, invoice, outcome);
         if (outcome == Outcome.ISSUED) {
             outbox.enqueue(invoice, student, term, transition, credits, amount, run.id());
         }
