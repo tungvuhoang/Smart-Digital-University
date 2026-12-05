@@ -5,7 +5,7 @@
 
 ## Summary
 
-Deliver the Billing read and write paths over the existing contracts, from Enrollment events to drafts, closure-authoritative reconciliation, simulated payment and event publication. Use five sequential Fast-track batches. The discovery, data and verification decisions below reference the approved ADRs, SDD and canonical contracts directly.
+Deliver the Billing read and write paths over the existing contracts, from Enrollment events to drafts, closure-authoritative reconciliation, simulated payment and event publication. Execute Fast-track batches in order: 1, 2, 3A, 3B, 4 and 5. The discovery, data and verification decisions below reference the approved ADRs, SDD and canonical contracts directly.
 
 ## Technical Context and Constitution Check
 
@@ -56,4 +56,4 @@ Use the [task acceptance matrix](tasks.md#acceptance-matrix) and test paths as t
 
 ## Complexity Tracking and readiness
 
-Durable draft reconciliation is the approved storage addition. Preserve approved business state machines and use the existing contract and infrastructure artifacts. Candidate file names in [tasks](tasks.md) guide placement and can be reconciled with the code at the start of each task. Batch 3 includes the Billing outbox before issuance; the same publisher then carries payment in Batch 4. The approved five batch boundaries are retained. The feature package is ready for review when all FR/SC requirements map to implementation and verification tasks, the approved decisions are traced, and the contracts validate. Runtime acceptance requires later implementation evidence.
+Durable draft reconciliation is the approved storage addition. Preserve approved business state machines and use the existing contract and infrastructure artifacts. Candidate file names in [tasks](tasks.md) guide placement and can be reconciled with the code at the start of each task. Batch 3A (T-052–T-053) adds the Billing outbox before issuance. Batch 3B (T-054–T-055) covers finalization recovery and messaging verification. Starting Batch 3B requires root PASS for Batch 3A and a separate Project Owner execution instruction for Batch 3B. Batch 4 requires both Batch 3A and Batch 3B PASS and reuses the publisher for payment. The feature package is ready for review when all FR/SC requirements map to implementation and verification tasks, the approved decisions are traced, and the contracts validate. Runtime acceptance requires later implementation evidence.

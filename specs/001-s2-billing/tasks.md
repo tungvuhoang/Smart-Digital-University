@@ -1,7 +1,7 @@
 # Tasks — S2 Billing
 
 **Inputs** · [Spec](spec.md), [plan](plan.md), [S2 ADR](../../docs/adr/sdd-v2.0-s2-billing-decisions.md), [SDD](../../docs/sdd/SDD-v2.0.md), [canonical contracts](../../contracts/), [S1 acceptance](../../docs/runbooks/s1-acceptance.md).
-**Status** · Batch 1 verified. 14 implementation tasks remain. Execution requires a separate Project Owner instruction for each batch.
+**Status** · Batches 1, 2 and 3A verified. Execution requires a separate Project Owner instruction for each batch.
 
 ## Execution and gates
 
@@ -27,10 +27,14 @@ Paths below use `services/billing/src/main/java/vn/sdu/billing/` for Java packag
 - [x] T-050 [US2] Implement claim, fenced resumable page load and exact verification in `application/`, `adapters/http/` and `adapters/persistence/`. `BillingSnapshotIT` covers wrong closure/cursor, repeated identical and conflicting rows, invalid count/hash/order/credits, empty digest, persisted checkpoint restart, stale claims and no issuance or VERIFIED on partial input. Exercise the real S1 snapshot endpoint and controlled response faults. Depends on T-049.
 - [x] T-051 [US2] Implement atomic freeze, durable student union and late-event barrier in `application/`, `adapters/messaging/` and `adapters/persistence/`. `BillingInputFreezeIT` covers valid freeze with pending, union of snapshot students and existing drafts, no duplicate work after retry, historical evidence, late Create/Cancel and a deterministic event/freeze race. Assert term lock, no projection-driven draft change once VERIFIED and discrepancy evidence. Depends on T-050.
 
-## Batch 3 — Outbox, reconciliation and issuance (US2, US4)
+## Batch 3A — Outbox, reconciliation and issuance (US2, US4)
 
-- [ ] T-052 [US4] Add Billing outbox migration, publisher and topology/readiness checks in `adapters/messaging/` and `src/main/resources/application.yaml` within Billing. `BillingOutboxIT` verifies archive, confirm/mandatory return, binding drift, timeout, lease reclaim and stale confirm fencing using real RabbitMQ. Preserve existing queue definitions and semantics. Depends on Batch 2 PASS.
-- [ ] T-053 [US2] Implement exact per-student reconciliation, VOID/NO_INVOICE/ISSUED, immutable issued fields and atomic InvoiceIssued with outcome/audit in `application/`, `adapters/persistence/` and additive migrations as required. `BillingIssuanceIT` asserts matching row contents, equal totals with different IDs, correct money, last-cancel VOID, finalization with pending, race with inbox under term lock, no event for VOID and rollback of all effects on audit/outbox failure. Depends on T-052.
+- [x] T-052 [US4] Add Billing outbox migration, publisher and topology/readiness checks in `adapters/messaging/` and `src/main/resources/application.yaml` within Billing. `BillingOutboxIT` verifies archive, confirm/mandatory return, binding drift, timeout, lease reclaim and stale confirm fencing using real RabbitMQ. Preserve existing queue definitions and semantics. Depends on Batch 2 PASS.
+- [x] T-053 [US2] Implement exact per-student reconciliation, VOID/NO_INVOICE/ISSUED, immutable issued fields and atomic InvoiceIssued with outcome/audit in `application/`, `adapters/persistence/` and additive migrations as required. `BillingIssuanceIT` asserts matching row contents, equal totals with different IDs, correct money, last-cancel VOID, finalization with pending, race with inbox under term lock, no event for VOID and rollback of all effects on audit/outbox failure. Depends on T-052.
+## Batch 3B — Finalization and messaging recovery (US2, US4)
+
+Requires Batch 3A PASS and a separate Project Owner execution instruction.
+
 - [ ] T-054 [US2] Implement durable progress, failure and completion in `application/` and `adapters/persistence/`. Verify restart after a committed subset, lease fencing, retry/backoff on the same run, audited remediation process for nonretryable failures and complete/empty SUCCESS with `BillingFinalizationRecoveryIT` and `docs/runbooks/core-messaging-recovery.md`. Depends on T-053.
 - [ ] T-055 [US4] Exercise Billing publication and redelivery through `BillingMessagingRecoveryIT` in the infrastructure suite. Assert an issuance commits during broker outage, event ID/body retained and replayed after recovery, positive-confirm crash before mark allows stable duplicates, and Enrollment redelivery leaves Billing local effects idempotent. Include durable volume restart, missing-binding archive recovery and scoped app-derived metrics. Depends on T-054.
 
@@ -57,8 +61,8 @@ Paths below use `services/billing/src/main/java/vn/sdu/billing/` for Java packag
 | FR-008, FR-001 · SC-004 | T-045, T-052, T-055, T-057, T-060 | AT-12 Billing core/outbox, AT-13 Billing consumer and repeat publication. Billing coverage for AT-61–68, AT-70–76, AT-148–149, AT-156–157 and AT-159 with retained stable IDs and post-commit ACK. Camel portion of AT-13 deferred to S3. |
 | FR-007, FR-009 · SC-005 | T-044, T-047, T-049, T-053, T-056–T-061 | Billing-relevant AT-22–23, AT-98–99, AT-102, AT-109–110 and AT-145. Verify contract and migration validation, trusted audits and bare DB failure without false success, operational pending/issuance health and S1 regressions. |
 
-## Dependencies and first implementation batch
+## Batch dependencies
 
-`S1/T-043 PASS → Batch 1 (T-044–047) → Batch 2 (T-048–051) → Batch 3 (T-052–055) → Batch 4 (T-056–058) → Batch 5 (T-059–061)`. Each arrow between batches requires a successful root gate and a new owner instruction. The proposed first instruction covers Batch 1. It delivers a testable Billing draft increment with the AT-08 full-flow oracle.
+`S1/T-043 PASS → Batch 1 (T-044–047) → Batch 2 (T-048–051) → Batch 3A (T-052–053) → Batch 3B (T-054–055) → Batch 4 (T-056–058) → Batch 5 (T-059–061)`. Each arrow between batches requires a successful root gate and a new owner instruction. Batch 3 PASS requires both Batch 3A and Batch 3B PASS.
 
 Implementation starts only after owner approval. Approval of this package records scope and prerequisites. Runtime gate results are recorded during implementation.

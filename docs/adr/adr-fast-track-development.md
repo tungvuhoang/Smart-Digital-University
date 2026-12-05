@@ -21,6 +21,15 @@ On 2026-12-04 the Project Owner split Batch 4 into 4A and 4B. Batch 4A ends afte
 
 The Project Owner must separately instruct execution of each batch. Execute its tasks sequentially and in dependency order. Read relevant normative sources once per authorized batch and supplement the reading when an individual task or new evidence requires it. Stop at specification conflicts or missing required sources or approvals under AGENTS.md §1.
 
+On 2026-12-05 the Project Owner split S2 Billing Batch 3 into two execution batches.
+
+| S2 batch | Tasks in execution order |
+|---|---|
+| 3A | T-052–T-053 |
+| 3B | T-054–T-055 |
+
+Run root verification at the end of each batch. Batch 3A requires S2 Batch 2 PASS. Batch 3B requires verified completion of Batch 3A and a separate execution instruction. The S2 Batch 3 PASS prerequisite for Batch 4 requires both 3A and 3B to pass.
+
 ## Verification and completion
 
 1. Keep test-first execution, applicable red/green checks, targeted tests, relevant module verification and real infrastructure checks for each task. Keep the smoke suite for docs/config. Use full verification whenever existing quality gates cannot validate a targeted run. Infrastructure checks use real services. Test skips, weakened assertions, gate bypasses and H2 or mock substitution for required infrastructure remain prohibited.
@@ -35,4 +44,5 @@ ADR-01–10, NV-01–24, AT-01–160, every acceptance criterion, security, tran
 - [AGENTS.md](../../AGENTS.md)
 - [Constitution](../../.specify/memory/constitution.md) and [byte-identical mirror](../../specs/constitution.md)
 - [S0–S1 plan](../../specs/s0-s1/plan.md) and [tasks](../../specs/s0-s1/tasks.md)
+- [S2 Billing plan](../../specs/001-s2-billing/plan.md) and [tasks](../../specs/001-s2-billing/tasks.md)
 - [Verification evidence](../runbooks/task-evidence.md)

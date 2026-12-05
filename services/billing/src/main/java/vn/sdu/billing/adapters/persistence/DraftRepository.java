@@ -1,6 +1,9 @@
 package vn.sdu.billing.adapters.persistence;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -23,8 +26,7 @@ public final class DraftRepository {
         return jdbc.query("""
                 SELECT registration_id,section_id,course_id,course_code,credits FROM enrollment_projection
                 WHERE term_id=? AND student_id=? AND status='ACTIVE' ORDER BY registration_id
-                """, (row, index) -> new Line(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
-                row.getObject(3, UUID.class), row.getString(4), row.getInt(5)), term, student);
+                """, (row, index) -> mapLine(row), term, student);
     }
 
     public void markPending(UUID term, UUID student) {
@@ -99,7 +101,36 @@ public final class DraftRepository {
                 """, credits, amount, created ? 0 : 1, invoice);
     }
 
+    public List<PricedLine> lockLines(UUID invoice) {
+        return jdbc.query("""
+                SELECT registration_id,section_id,course_id,course_code,credits,fee_policy_id,
+                    unit_price_vnd,line_amount_vnd FROM invoice_lines
+                WHERE invoice_id=? ORDER BY registration_id FOR UPDATE
+                """, (row, index) -> new PricedLine(mapLine(row), row.getObject(6, UUID.class), row.getLong(7),
+                row.getLong(8)), invoice);
+    }
+
+    public Transition finalizeInvoice(UUID invoice, UUID closure, int credits, long amount) {
+        return jdbc.query("""
+                UPDATE invoices SET closure_id=?,status=?,total_credits=?,amount_vnd=?,version=version+1,
+                    issued_at=CASE WHEN ?>0 THEN decided_at END,voided_at=CASE WHEN ?=0 THEN decided_at END,
+                    updated_at=decided_at
+                FROM (SELECT clock_timestamp() AS decided_at) ts
+                WHERE invoice_id=? AND status='DRAFT'
+                RETURNING version,updated_at
+                """, (row, index) -> new Transition(row.getLong(1), row.getObject(2, OffsetDateTime.class).toInstant()),
+                closure, credits > 0 ? "ISSUED" : "VOID", credits, amount, credits, credits, invoice)
+                .stream().findFirst().orElseThrow(() -> new IllegalStateException("Billing invoice draft was not finalized"));
+    }
+
+    static Line mapLine(ResultSet row) throws SQLException {
+        return new Line(row.getObject(1, UUID.class), row.getObject(2, UUID.class), row.getObject(3, UUID.class),
+                row.getString(4), row.getInt(5));
+    }
+
     public record Invoice(UUID id, String status, UUID policy, Instant dueAt) {}
     public record Line(UUID registrationId, UUID sectionId, UUID courseId, String courseCode, int credits) {}
     public record Amount(int credits, long amount) {}
+    public record PricedLine(Line line, UUID policy, long unitPrice, long amount) {}
+    public record Transition(long version, Instant at) {}
 }

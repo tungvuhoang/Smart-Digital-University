@@ -2,7 +2,7 @@
 
 **Accepted** · 2026-12-04 · Decision owner SDU Project Owner
 
-These decisions apply to Billing S2 under ADR-04, ADR-05 and ADR-07 and preserve NV-03, NV-08–11 and NV-16–19. Sprint preparation and five proposed batch boundaries are approved. Each batch still requires a separate execution instruction under the [Fast-track Development ADR](adr-fast-track-development.md).
+These decisions apply to Billing S2 under ADR-04, ADR-05 and ADR-07 and preserve NV-03, NV-08–11 and NV-16–19. The Project Owner approved sprint preparation and the original batch boundaries. On 2026-12-05 the Project Owner split Batch 3 into 3A (T-052–T-053) and 3B (T-054–T-055). Each execution batch requires its own instruction and root gate under the [Fast-track Development ADR](adr-fast-track-development.md).
 
 ## S2-B01 — Out-of-order enrollment events
 

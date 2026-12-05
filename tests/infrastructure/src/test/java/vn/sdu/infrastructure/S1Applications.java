@@ -228,5 +228,10 @@ final class S1Applications implements AutoCloseable {
         }
     }
 
-    record Application(URI origin, Process process, Path log) {}
+    record Application(URI origin, Process process, Path log) implements AutoCloseable {
+        @Override
+        public void close() throws Exception {
+            stop(process);
+        }
+    }
 }

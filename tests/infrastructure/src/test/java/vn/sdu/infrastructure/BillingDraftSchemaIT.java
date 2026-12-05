@@ -44,7 +44,7 @@ class BillingDraftSchemaIT {
                         VALUES (?,'fixture','finance','FEE_POLICY_FREEZE',?,?,'SUCCESS')
                         """, audit, policy, UUID.randomUUID()));
             }
-            assertMigrated(postgres, 2);
+            assertMigrated(postgres, 4);
             try (var db = connect(postgres, "billing_db", "billing_migration")) {
                 assertEquals(1, count(db, """
                         SELECT count(*) FROM term_fee_policies WHERE fee_policy_id=? AND term_id=?
@@ -64,7 +64,7 @@ class BillingDraftSchemaIT {
     void freshSchemaEnforcesInvoiceBoundsAndRuntimeIsolation() throws Exception {
         try (var postgres = postgres()) {
             postgres.start();
-            assertMigrated(postgres, 3);
+            assertMigrated(postgres, 5);
             assertEquals(-1, Files.mismatch(MIGRATIONS.resolve(V2), ROOT.resolve("reference-migrations/billing").resolve(V2)));
             assertState("42501", () -> connect(postgres, "enrollment_db", "billing_runtime").close());
             try (var db = connect(postgres, "billing_db", "billing_runtime")) {

@@ -4,6 +4,10 @@ spring:
   http:
     codecs:
       max-in-memory-size: 64KB
+  task:
+    scheduling:
+      pool:
+        size: 2
 management:
   endpoints:
     web:
@@ -13,3 +17,5 @@ management:
     health:
       probes:
         enabled: true
+      status:
+        order: down,out-of-service,degraded,unknown,up

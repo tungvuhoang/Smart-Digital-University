@@ -6,11 +6,13 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.ResultSetExtractor;
 import tools.jackson.core.json.JsonWriteFeature;
 import tools.jackson.databind.json.JsonMapper;
+import vn.sdu.billing.adapters.persistence.DraftRepository.Line;
 import vn.sdu.billing.domain.FinalSnapshotPage.Row;
 
 public final class SnapshotRepository {
@@ -35,6 +37,13 @@ public final class SnapshotRepository {
                 SELECT registration_id,student_id,term_id,section_id,course_id,course_code,credits
                 FROM final_registration_snapshot WHERE closure_id=? AND registration_id=?
                 """, (rows, index) -> map(rows), closure, registration).stream().findFirst().orElse(null);
+    }
+
+    public List<Line> invoiceLines(UUID closure, UUID student) {
+        return jdbc.query("""
+                SELECT registration_id,section_id,course_id,course_code,credits
+                FROM final_registration_snapshot WHERE closure_id=? AND student_id=? ORDER BY registration_id
+                """, (row, index) -> DraftRepository.mapLine(row), closure, student);
     }
 
     public void insert(UUID closure, Row row) {

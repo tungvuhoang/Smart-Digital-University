@@ -79,6 +79,59 @@ public final class FinalizationRepository {
                 """, UUID.class, claim.runId(), claim.token(), claim.cursor(), claim.loaded()).isEmpty();
     }
 
+    public UUID nextIssuanceTerm() {
+        return jdbc.queryForList("""
+                SELECT term_id FROM billing_finalization_runs r
+                WHERE r.status IN ('SNAPSHOT_VERIFIED','PROCESSING') AND r.claim_token IS NULL
+                    AND EXISTS (SELECT 1 FROM finalization_students s WHERE s.run_id=r.run_id AND s.status='PENDING')
+                ORDER BY r.updated_at,r.run_id LIMIT 1
+                """, UUID.class).stream().findFirst().orElse(null);
+    }
+
+    public IssuanceRun lockIssuanceRun(UUID term) {
+        return jdbc.query("""
+                SELECT run_id,closure_id FROM billing_finalization_runs
+                WHERE term_id=? AND status IN ('SNAPSHOT_VERIFIED','PROCESSING') AND claim_token IS NULL
+                FOR UPDATE
+                """, (row, index) -> new IssuanceRun(row.getObject(1, UUID.class), row.getObject(2, UUID.class)), term)
+                .stream().findFirst().orElse(null);
+    }
+
+    public UUID lockPendingStudent(UUID run) {
+        return jdbc.queryForList("""
+                SELECT student_id FROM finalization_students WHERE run_id=? AND status='PENDING'
+                ORDER BY student_id LIMIT 1 FOR UPDATE
+                """, UUID.class, run).stream().findFirst().orElse(null);
+    }
+
+    public void recordStudentOutcome(IssuanceRun run, UUID term, UUID student, UUID invoice, Outcome outcome) {
+        int updated = jdbc.update("""
+                UPDATE finalization_students SET status=?,invoice_id=?,updated_at=clock_timestamp()
+                WHERE run_id=? AND student_id=? AND status='PENDING'
+                """, outcome.name(), invoice, run.id(), student);
+        if (updated != 1) throw new IllegalStateException("Billing student outcome was not recorded");
+        jdbc.update("""
+                UPDATE billing_finalization_runs
+                SET status='PROCESSING',issued_invoice_count=issued_invoice_count+?,
+                    void_invoice_count=void_invoice_count+?,updated_at=clock_timestamp()
+                WHERE run_id=?
+                """, outcome == Outcome.ISSUED ? 1 : 0, outcome == Outcome.VOID ? 1 : 0, run.id());
+        jdbc.update("""
+                UPDATE billing_term_state SET finalization_status='PROCESSING'
+                WHERE term_id=? AND finalization_status='SNAPSHOT_VERIFIED'
+                """, term);
+    }
+
+    public void auditStudentOutcome(IssuanceRun run, UUID term, UUID student, UUID invoice, Outcome outcome) {
+        int inserted = jdbc.update("""
+                INSERT INTO audit_records(audit_id,actor_issuer,actor_subject,action,resource_id,correlation_id,outcome,metadata)
+                VALUES (?,'urn:sdu:billing','invoice-finalizer',?,?,?,'SUCCESS',
+                    jsonb_build_object('runId',?::uuid,'termId',?::uuid,'closureId',?::uuid,'studentId',?::uuid))
+                """, UUID.randomUUID(), outcome.action, invoice == null ? run.id() : invoice, run.id(),
+                run.id(), term, run.closure(), student);
+        if (inserted != 1) throw new IllegalStateException("Billing issuance audit was not recorded");
+    }
+
     public void checkpoint(Claim claim, int count, String cursor) {
         completePage(claim, count, cursor, "LOADING_SNAPSHOT");
     }
@@ -163,4 +216,18 @@ public final class FinalizationRepository {
 
     public record Claim(UUID runId, UUID termId, UUID closureId, int expectedCount, String expectedHash,
                         int loaded, String cursor, UUID token) {}
+
+    public record IssuanceRun(UUID id, UUID closure) {}
+
+    public enum Outcome {
+        ISSUED("FINALIZATION_INVOICE_ISSUED"),
+        VOID("FINALIZATION_INVOICE_VOIDED"),
+        NO_INVOICE("FINALIZATION_STUDENT_NO_INVOICE");
+
+        private final String action;
+
+        Outcome(String action) {
+            this.action = action;
+        }
+    }
 }

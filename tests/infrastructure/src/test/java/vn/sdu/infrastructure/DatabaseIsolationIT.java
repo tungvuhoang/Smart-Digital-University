@@ -126,7 +126,7 @@ class DatabaseIsolationIT {
                         .cleanDisabled(true)
                         .load();
                 int migrations = switch (owner) {
-                    case "billing" -> 3;
+                    case "billing" -> 5;
                     case "catalog", "enrollment" -> 2;
                     default -> 1;
                 };

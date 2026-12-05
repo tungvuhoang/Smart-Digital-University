@@ -40,8 +40,12 @@ class BillingFinalizationSchemaIT {
                 insertTerm(db, term, closure);
             }
 
-            assertMigrated(postgres, 1);
+            assertMigrated(postgres, 3);
             assertEquals(-1, Files.mismatch(MIGRATIONS.resolve(V3), ROOT.resolve("reference-migrations/billing").resolve(V3)));
+            for (String migration : List.of("V4__billing_outbox.sql", "V5__billing_invoice_issuance.sql")) {
+                assertEquals(-1, Files.mismatch(MIGRATIONS.resolve(migration),
+                        ROOT.resolve("reference-migrations/billing").resolve(migration)));
+            }
             assertState("42501", () -> connect(postgres, "enrollment_db", "billing_runtime").close());
 
             UUID run = UUID.randomUUID();

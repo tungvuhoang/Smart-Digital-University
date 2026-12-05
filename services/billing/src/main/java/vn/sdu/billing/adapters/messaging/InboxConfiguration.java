@@ -8,6 +8,7 @@ import javax.sql.DataSource;
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -39,7 +40,8 @@ class InboxConfiguration {
     }
 
     @Bean
-    SimpleMessageListenerContainer billingInboxContainer(CachingConnectionFactory billingInboxConnectionFactory,
+    SimpleMessageListenerContainer billingInboxContainer(
+            @Qualifier("billingInboxConnectionFactory") CachingConnectionFactory billingInboxConnectionFactory,
             DataSource dataSource, MeterRegistry metrics, EnrollmentAuthority enrollment) throws IOException {
         var jdbc = new JdbcTemplate(dataSource);
         var repository = new BillingInboxRepository(jdbc);
