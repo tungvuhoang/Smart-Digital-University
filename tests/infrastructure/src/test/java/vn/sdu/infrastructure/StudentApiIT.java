@@ -15,6 +15,7 @@ import java.sql.DriverManager;
 import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -576,6 +577,7 @@ class StudentApiIT {
             assertEquals(trace.toString(), cancelled.headers().firstValue("X-Correlation-Id").orElseThrow());
             assertEquals(204, cancel(address, id, token, UUID.randomUUID()).statusCode());
             assertEquals(1, number(db, "SELECT count(*) FROM registrations WHERE registration_id=? AND status='CANCELLED'", id));
+            verifyOwnershipTimestamp(address, db, id, "CANCELLED", 2, "cancelled_at");
             assertEquals(0, number(db, "SELECT used_seats FROM seat_ledger WHERE section_id=?", section));
             assertEquals(1, number(db, """
                     SELECT count(*) FROM audit_records WHERE resource_id=? AND action='REGISTRATION_CANCEL'
@@ -697,11 +699,37 @@ class StudentApiIT {
 
             var ownership = "/internal/v1/registrations/" + registration + "/ownership";
             var integration = foundation.serviceToken("integration", "enrollment.ownership.read");
-            assertEquals(STUDENT_ID, okStatus(enrollmentRead(address, ownership, integration), 200)
-                    .required("studentId").asString());
+            var currentOwnership = okStatus(enrollmentRead(address, ownership, integration), 200);
+            assertEquals(STUDENT_ID, currentOwnership.required("studentId").asString());
+            assertEquals("ACTIVE", currentOwnership.required("status").asString());
+            assertEquals(item.required("enrollmentPairVersion"), currentOwnership.required("enrollmentPairVersion"));
+            assertEquals(item.required("registeredAt"), currentOwnership.required("updatedAt"));
             assertEquals(403, enrollmentRead(address, ownership, other).statusCode());
+            var wrongScope = foundation.serviceToken("billing", "enrollment.term.read");
+            assertEquals(403, enrollmentRead(address, ownership, wrongScope).statusCode());
+            var anonymous = HttpRequest.newBuilder(address.resolve(ownership)).GET().build();
+            assertEquals(401, HTTP.send(anonymous, HttpResponse.BodyHandlers.discarding()).statusCode());
             assertEquals(404, enrollmentRead(address, "/internal/v1/registrations/" + UUID.randomUUID()
                     + "/ownership", integration).statusCode());
+        }
+
+        private void verifyOwnershipTimestamp(URI address, Connection db, UUID id,
+                                              String status, int version, String timestampColumn) throws Exception {
+            var integration = foundation.serviceToken("integration", "enrollment.ownership.read");
+            var response = okStatus(enrollmentRead(address,
+                    "/internal/v1/registrations/" + id + "/ownership", integration), 200);
+            assertEquals(status, response.required("status").asString());
+            assertEquals(version, response.required("enrollmentPairVersion").asInt());
+            try (var query = db.prepareStatement("""
+                    SELECT registered_at,cancelled_at FROM registrations WHERE registration_id=?
+                    """)) {
+                query.setObject(1, id);
+                try (var rows = query.executeQuery()) {
+                    assertTrue(rows.next());
+                    assertEquals(rows.getObject(timestampColumn, OffsetDateTime.class).toInstant().toString(),
+                            response.required("updatedAt").asString());
+                }
+            }
         }
 
         private HttpResponse<String> enrollmentRead(URI address, String path, String token) throws Exception {

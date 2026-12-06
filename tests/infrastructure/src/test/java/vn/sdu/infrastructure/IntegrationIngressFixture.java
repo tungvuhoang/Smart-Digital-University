@@ -1,0 +1,136 @@
+package vn.sdu.infrastructure;
+
+import com.rabbitmq.client.AMQP;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import org.flywaydb.core.Flyway;
+import org.testcontainers.containers.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+final class IntegrationIngressFixture implements AutoCloseable {
+    static final String INGRESS = "sdu.integration.events.v1";
+    static final String DLQ = "sdu.integration.dlq.v1";
+    static final String CREATED = "university.enrollment.created.v1";
+    static final String CANCELLED = "university.enrollment.cancelled.v1";
+    static final String PAYMENT = "university.billing.payment-recorded.v1";
+    private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root"));
+    private static final JsonMapper JSON = new JsonMapper();
+    private final Path directory;
+    private final BillingSchemaDatabase database;
+    final CoreRecoveryBroker rabbit;
+    private PostgreSQLContainer<?> postgres;
+    private Process esb;
+    private Path output;
+    private String url;
+
+    IntegrationIngressFixture(Path directory) {
+        this.directory = directory;
+        database = new BillingSchemaDatabase(directory);
+        rabbit = new CoreRecoveryBroker(directory.resolve("broker"));
+    }
+
+    void start() throws Exception {
+        postgres = database.postgres();
+        postgres.start();
+        url = "jdbc:postgresql://%s:%d/integration_db".formatted(postgres.getHost(), postgres.getMappedPort(5432));
+        Flyway.configure().dataSource(url, "integration_migration",
+                        Files.readString(directory.resolve("integration_migration")))
+                .locations("filesystem:" + ROOT.resolve("integrations/camel-esb/src/main/resources/db/migration"))
+                .failOnMissingLocations(true).load().migrate();
+        rabbit.start();
+    }
+
+    void launch() throws Exception {
+        output = directory.resolve("esb.log");
+        var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        var jar = ROOT.resolve("integrations/camel-esb/target/camel-esb-0.1.0-SNAPSHOT.jar");
+        var command = new ProcessBuilder(java, "-Xmx256m", "-jar", jar.toString(), "--server.port=0")
+                .redirectErrorStream(true).redirectOutput(output.toFile());
+        command.environment().putAll(rabbit.environment("integration"));
+        command.environment().putAll(Map.of("SDU_INTEGRATION_JDBC_URL", url,
+                "SDU_INTEGRATION_DB_PASSWORD_FILE", directory.resolve("integration_runtime").toString(),
+                "SDU_INTEGRATION_INBOX_ENABLED", "true"));
+        esb = command.start();
+        BillingInboxFixture.await("packaged Camel ESB startup", () -> {
+            if (!esb.isAlive()) throw new AssertionError(Files.readString(output));
+            return Files.readString(output).contains("Started IntegrationApplication");
+        });
+    }
+
+    static ObjectNode event(String name) {
+        return (ObjectNode) JSON.readTree(ROOT.resolve("contracts/examples/" + name + "-v1.json").toFile());
+    }
+
+    void publish(String route, ObjectNode event) throws Exception {
+        var properties = new AMQP.BasicProperties.Builder().deliveryMode(2).contentType("application/json")
+                .contentEncoding("UTF-8").type(event.required("eventType").asString())
+                .messageId(event.required("eventId").asString())
+                .correlationId(event.required("correlationId").asString()).build();
+        try (var connection = rabbit.connect(); var channel = connection.createChannel()) {
+            rabbit.replay(channel, route, properties, JSON.writeValueAsBytes(event));
+        }
+    }
+
+    Connection connect() throws Exception {
+        return database.connect(postgres, "integration_db", "integration_migration");
+    }
+
+    void execute(String sql) throws Exception {
+        try (var connection = connect(); var statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    Object scalar(String sql, Object... args) throws Exception {
+        try (var db = connect(); var statement = db.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) statement.setObject(i + 1, args[i]);
+            try (var rows = statement.executeQuery()) {
+                return rows.next() ? rows.getObject(1) : null;
+            }
+        }
+    }
+
+    void awaitReceipt(ObjectNode event, String outcome) throws Exception {
+        var id = BillingInboxFixture.id(event, "eventId");
+        BillingInboxFixture.await("receipt " + id,
+                () -> outcome.equals(scalar("SELECT outcome FROM inbox_events WHERE event_id=?", id)));
+        assertEquals(1L, scalar("SELECT count(*) FROM inbox_events WHERE event_id=?", id));
+    }
+
+    void awaitDead(ObjectNode event, String code) throws Exception {
+        var id = BillingInboxFixture.id(event, "eventId");
+        BillingInboxFixture.await("dead message " + code,
+                () -> code.equals(scalar("SELECT error_code FROM dead_messages WHERE event_id=? AND error_code=?",
+                        id, code)));
+    }
+
+    void awaitDeliveryFailures(int expected) throws Exception {
+        BillingInboxFixture.await("consumer observes the persistence failure", () -> {
+            try (var lines = Files.lines(output)) {
+                return lines.filter(line -> line.contains("Integration delivery delayed")).count() >= expected;
+            }
+        });
+    }
+
+    @Override
+    public void close() throws Exception {
+        try {
+            if (esb != null) {
+                esb.destroy();
+                if (!esb.waitFor(5, TimeUnit.SECONDS)) esb.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+            }
+        } finally {
+            try {
+                rabbit.close();
+            } finally {
+                if (postgres != null) postgres.stop();
+            }
+        }
+    }
+}

@@ -65,10 +65,13 @@ public class EnrollmentReadRepository {
 
     public Optional<Ownership> ownership(UUID registration) {
         return jdbc.query("""
-                SELECT student_id,section_id,term_id,status,enrollment_pair_version FROM registrations
+                SELECT student_id,section_id,term_id,status,enrollment_pair_version,
+                    CASE WHEN status='CANCELLED' THEN cancelled_at ELSE registered_at END AS updated_at
+                FROM registrations
                 WHERE registration_id=?
                 """, (row, index) -> new Ownership(registration, uuid(row, "student_id"), uuid(row, "section_id"),
-                uuid(row, "term_id"), row.getString("status"), row.getLong("enrollment_pair_version")),
+                uuid(row, "term_id"), row.getString("status"), row.getLong("enrollment_pair_version"),
+                instant(row, "updated_at")),
                 registration).stream().findFirst();
     }
 
@@ -104,7 +107,7 @@ public class EnrollmentReadRepository {
     public record RegistrationPage(List<Registration> items, long page, int size, long totalElements, long totalPages) {}
 
     public record Ownership(UUID registrationId, UUID studentId, UUID sectionId, UUID termId, String status,
-                            long enrollmentPairVersion) {}
+                            long enrollmentPairVersion, String updatedAt) {}
 
     public record SnapshotRow(UUID registrationId, UUID studentId, UUID termId, UUID sectionId, UUID courseId,
                               String courseCode, int credits) {}

@@ -1,4 +1,34 @@
-# Bằng chứng thực thi S0/S1 và S2
+# Bằng chứng thực thi SDU
+
+## S3 Batch 1 — PASS · 2026-12-06
+
+T-062–T-064 đạt toàn bộ gate áp dụng. Root `.\mvnw.cmd -B -ntp clean verify` exit 0, reactor 10/10, **348/348 PASS** từ 80 báo cáo XML, gồm 52 unit và 296 IT. Failure/error/skip đều bằng 0. S0GateTest, S1GateTest, S2GateTest và `require-smoke-test-results` đều đạt. Lượt root kết thúc 21:32:52 (UTC+07:00). Log, exit code và thống kê XML tại `logs/s3-batch-1/root-verify.*`.
+
+JDK 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. Maven đã chạy lại IntegrationSchemaIT 1/1, IntegrationInboxIT 2/2, IntegrationDlqIT 1/1 và Enrollment provider regression. Hai bản Constitution 2.3.0 trùng từng byte. Không có blocker mở trong batch. Dừng sau T-064.
+
+## T-064 — PASS · 2026-12-06
+
+Diff gồm hai Camel route, validation/canonical SHA-256, Inbox/desired-state/status outbox repository và integration tests. Rabbit bootstrap cấp read cho riêng Integration ingress và DLQ. Transaction local gồm inbox, khóa version, target state, task và status outbox. DLQ ghi metadata rồi ACK. Khóa PostgreSQL và tài khoản runtime đều thuộc Integration. Không thay đổi Enrollment/Billing write path, canonical contract hay migration đã áp dụng.
+
+- `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=IntegrationInboxIT#storesOnlyCurrentPairAndImmutablePaymentAndQuarantinesConflicts' clean test-compile failsafe:integration-test failsafe:verify` exit 1, 1 failure đúng vì ESB chưa ingest Cancel, 0 error/skip.
+- `mvnw.cmd -B -ntp -pl integrations/camel-esb verify` exit 0. `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=IntegrationInboxIT,IntegrationDlqIT,IntegrationSchemaIT,RabbitTopologyIT,FoundationSmokeIT clean integration-test failsafe:verify` exit 0, 29 unit và 12 IT qua, 0 failure/error/skip.
+- `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=IntegrationInboxIT clean test-compile failsafe:integration-test failsafe:verify` exit 0, 2/2 qua. Oracle bổ sung chứng minh PostgreSQL từ chối kết nối runtime thì delivery vẫn unacknowledged, và lỗi insert outbox rollback inbox/target/task. Sau phục hồi, commit mới cho phép ACK.
+- AT-16 và AT-83 phần desired state, AT-68/70–74 với DB/RabbitMQ thật. Hồi quy topology, tombstone, duplicate/equal, stale known-version conflict, schema/version invalid và Accounting paymentId. Bằng chứng này không bao gồm publisher crash/confirm của T-065 hay acceptance Moodle/SOAP. Log, exit code và XML summary tại `logs/s3-batch-1/`.
+
+## T-063 — PASS · 2026-12-06
+
+Diff gồm `EnrollmentReadRepository` và `StudentApiIT`. Provider lấy updatedAt theo trạng thái từ registered_at/cancelled_at đã commit, giữ nguyên scope nội bộ và contract lịch sử. Ca đỏ `mvnw.cmd -B -ntp -pl tests/infrastructure '-Dit.test=StudentApiIT$RegistrationEndpointIT' clean test-compile failsafe:integration-test failsafe:verify` exit 1, 1 error đúng vì thiếu updatedAt. Lượt incremental trước đó gặp class test cũ và đã chạy lại từ clean.
+
+- `mvnw.cmd -B -ntp -pl services/enrollment verify` exit 0, 102/102 qua, 0 failure/error/skip.
+- `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=StudentApiIT,FoundationSmokeIT clean integration-test failsafe:verify` exit 0, 29 unit và 15 IT qua, 0 failure/error/skip. OpenAPI 12/12. PostgreSQL, RabbitMQ, Keycloak thật. Provider hồi quy hai timestamp UTC, pair version, 401 thiếu token, 403 sai scope/loại token và 404 khi không tồn tại. Đây là bằng chứng S3-D02 phần provider, với hồi quy access liên quan AT-23/99. Sync-status và AT-101 vẫn thuộc T-071. Log, exit code và XML dưới tiền tố `logs/s3-batch-1/t063-*`.
+
+## T-062 — PASS · 2026-12-06
+
+Baseline `8c3063a`, Constitution 2.3.0. Diff gồm POM, runtime Camel và migration mới trong `integrations/camel-esb/`, cùng `IntegrationSchemaIT`. Không đổi migration đã áp dụng. Kiểm chứng ADR-03/04, schema §10.9, quyền database độc lập, mapping bất biến và giữ nguyên topology RabbitMQ.
+
+- `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=IntegrationSchemaIT test-compile failsafe:integration-test failsafe:verify` exit 1. Ca đỏ chạy trên PostgreSQL 16.11 và dừng đúng vì chưa có thư mục migration.
+- `mvnw.cmd -B -ntp -pl integrations/camel-esb,tests/infrastructure verify` đã build JAR ESB và chạy 29 unit qua. Dừng lượt infrastructure rộng để dùng lại targeted invocation đã nghiệm thu ở S2 và tránh lặp toàn bộ suite trước root checkpoint.
+- `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=IntegrationSchemaIT,DatabaseIsolationIT,FoundationSmokeIT clean integration-test failsafe:verify` exit 0. 29 unit và 7 IT qua, 0 failure/error/skip. Camel 4.22.2 khởi động từ JAR, Flyway validate và chạy lại không áp dụng migration, PostgreSQL từ chối truy cập chéo và DDL runtime, smoke dùng PostgreSQL 16.11/RabbitMQ 4.1.4. Các AT RabbitMQ/ESB end-to-end chờ T-064 trở đi. Log, exit code và XML summary dưới `logs/s3-batch-1/`.
 
 ## T-061 — PASS · 2026-12-06
 

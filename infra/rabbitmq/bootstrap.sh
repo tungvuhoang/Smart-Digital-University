@@ -35,7 +35,10 @@ for identity in "${identities[@]}"; do
         catalog) allowed_keys='^university\.catalog\.(section-published|term-prepared)\.v1$' ;;
         enrollment) allowed_keys='^university\.enrollment\.(term-ready|term-opened|term-closed|created|cancelled)\.v1$' ;;
         billing) allowed_keys='^university\.billing\.(invoice-issued|payment-recorded)\.v1$' ;;
-        integration) allowed_keys='^university\.integration\.status-changed\.v1$' ;;
+        integration)
+            allowed_keys='^university\.integration\.status-changed\.v1$'
+            read='^sdu\.integration\.(events|dlq)\.v1$'
+            ;;
     esac
     if [[ $allowed_keys != "$none" ]]; then
         write='^sdu\.domain\.events\.v1$'
