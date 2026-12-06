@@ -145,6 +145,38 @@ class OpenApiContractTest {
     }
 
     @Test
+    void registrationOwnershipAndPendingStatusUseTheSameAuthoritativeVersionAndTime() {
+        var enrollment = document("enrollment");
+        var ownership = enrollment.required("paths").required("/internal/v1/registrations/{id}/ownership")
+                .required("get").required("responses").required("200").required("content").required("application/json");
+        var integration = document("integration");
+        var status = integration.required("paths").required("/api/v1/registrations/{id}/sync-status")
+                .required("get").required("responses").required("200").required("content").required("application/json");
+        var ownershipSchema = schema(enrollment, ownership.required("schema"));
+        var statusSchema = schema(integration, status.required("schema"));
+
+        for (String lifecycle : List.of("active", "cancelled")) {
+            var owner = example(ownership.required("examples"), lifecycle);
+            var pending = example(status.required("examples"), lifecycle + "EventPending");
+            assertValid(ownershipSchema, owner);
+            assertValid(statusSchema, pending);
+            assertEquals(owner.required("registrationId"), pending.required("resourceId"));
+            assertEquals(owner.required("studentId").asString() + ":" + owner.required("sectionId").asString(),
+                    pending.required("resourceKey").asString());
+            assertEquals(owner.required("enrollmentPairVersion"), pending.required("desiredVersion"));
+            assertEquals(lifecycle.equals("active") ? "ENROLLED" : "UNENROLLED", pending.required("desiredState").asString());
+            assertEquals(owner.required("updatedAt"), pending.required("updatedAt"));
+            assertEquals("PENDING", pending.required("syncStatus").asString());
+            assertTrue(pending.required("lastErrorCode").isNull());
+            assertInvalid(ownershipSchema, owner.deepCopy().putNull("updatedAt"));
+            assertInvalid(ownershipSchema, owner.deepCopy().put("updatedAt", "2026-12-02T04:00:00+01:00"));
+            var missingTimestamp = owner.deepCopy();
+            missingTimestamp.remove("updatedAt");
+            assertInvalid(ownershipSchema, missingTimestamp);
+        }
+    }
+
+    @Test
     void studentInvoiceListDistinguishesEmptyPageMissingIdentityAndDependencyFailure() {
         var doc = document("billing");
         var get = doc.required("paths").required("/api/v1/invoices/me").required("get");

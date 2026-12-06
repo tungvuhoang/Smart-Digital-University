@@ -27,6 +27,8 @@
 
 Tài liệu này thay thế toàn bộ SDD phiên bản trước.
 
+Project Owner approved the [S3 design amendments](../adr/sdd-v2.0-s3-camel-esb-decisions.md) on 2026-12-06.
+
 Tài liệu đã hợp nhất:
 
 - Các quyết định kiến trúc ADR-01 đến ADR-10.
@@ -1306,6 +1308,8 @@ stateDiagram-v2
     PROCESSING --> PENDING: Lease expired
     PENDING --> SUPERSEDED
     RETRYING --> SUPERSEDED
+    FAILED --> SUCCESS: Verified read-back reconciliation
+    FAILED --> FAILED_NONRETRYABLE: Verified Accounting payment conflict
     FAILED --> PENDING: Authorized replay
     FAILED_NONRETRYABLE --> PENDING: Corrected precondition and replay
     FAILED --> SUPERSEDED
@@ -1322,7 +1326,7 @@ It is permitted only when:
 - Reconciliation has recorded drift evidence.
 - A new retry cycle is created.
 
-Historical successful attempts remain auditable.
+Historical successful attempts remain auditable. FAILED may transition directly to SUCCESS only under verified read-back reconciliation in §§24.3, 24.9 and 24.10. The transition preserves prior failure evidence and the existing attempts, totalAttempts and retryCycle. It applies to Moodle and Accounting and does not authorize a remote mutation or another retry cycle. FAILED may transition to FAILED_NONRETRYABLE only for a definitive Accounting payment conflict under §§24.3 and 24.10. A successful task retains historical SUCCESS when superseded by a newer desired version (§24.8).
 
 ## 9.8. Billing Finalization State
 
@@ -3984,7 +3988,20 @@ Response:
 }
 ```
 
-If registration pair version is older than latest desired state, return SUPERSEDED for that historical registration synchronization view.
+For a registration that exists and is authorized, return HTTP 200. If Integration has no target_state for the pair or its desiredVersion is behind the authoritative registration version, return the following eight fields without creating a target_state or task:
+
+| Field | Value before matching event ingestion |
+|---|---|
+| resourceId | registrationId |
+| target | MOODLE |
+| resourceKey | studentId:sectionId |
+| desiredVersion | Authoritative enrollmentPairVersion |
+| desiredState | ENROLLED for ACTIVE or UNENROLLED for CANCELLED |
+| syncStatus | PENDING |
+| updatedAt | Authoritative Registration Ownership updatedAt (§17.8) |
+| lastErrorCode | null |
+
+For a matching version use the corresponding target_state. If a newer desired version is known, return SUPERSEDED for that historical registration synchronization view. Apply the existing authorization, resource-not-found and dependency error semantics before deriving a response.
 
 ### GET /api/v1/invoices/{id}/sync-status
 
@@ -4051,6 +4068,8 @@ Task representation:
   "updatedAt": "2026-12-02T03:00:04Z"
 }
 ```
+
+Task list and detail expose the persisted outcome after verified reconciliation on the same task, including SUCCESS or FAILED_NONRETRYABLE as authorized in §24. Historical tasks that completed successfully still report SUCCESS after a newer desired version arrives. attempts and totalAttempts count logical worker executions, and all three counters including retryCycle are unchanged by read-only reconciliation. Earlier failure evidence remains auditable (§24).
 
 ### POST /api/v1/integrations/tasks/{id}/replay
 
@@ -4475,9 +4494,12 @@ Response:
   "sectionId": "30000000-0000-4000-8000-000000000001",
   "termId": "20000000-0000-4000-8000-000000000001",
   "status": "ACTIVE",
-  "enrollmentPairVersion": 1
+  "enrollmentPairVersion": 1,
+  "updatedAt": "2026-12-02T03:00:00Z"
 }
 ```
+
+updatedAt is a required non-null UTC date-time. Enrollment returns registrations.registered_at for ACTIVE and registrations.cancelled_at for CANCELLED.
 
 ## 17.9. Invoice Ownership
 
@@ -5356,7 +5378,7 @@ PaymentRecorded:
 
 Older desired versions never replace newer desired versions.
 
-Historical task completion does not override latest target_state.
+Historical task completion does not override latest target_state. Successful historical tasks retain SUCCESS and their becoming stale does not itself emit a status event.
 
 ## 21.5. Re-enrollment Example
 
@@ -5679,7 +5701,7 @@ The exact function availability and capability setup MUST be confirmed on the in
 
 If remote timeout occurs, the outcome is ambiguous.
 
-Retry begins with read-back.
+Retry begins with read-back. When executed by the durable task worker, pre-read-back, any mutation and post-read-back are components of one logical attempt. Periodic read-only reconciliation follows §24.9.
 
 ## 22.12. Moodle Error Classification
 
@@ -6151,8 +6173,8 @@ Worker behavior:
 1. Query GetPaymentStatus using paymentId.
 2. If POSTED, verify returned invoiceId, amountVnd and paidAt.
 3. If all fields match, accept existing remote reference.
-4. If conflicting fields exist, mark FAILED_NONRETRYABLE and raise integrity incident.
-5. If NOT_FOUND, invoke SubmitPayment.
+4. Handle a definitive conflict through the completion and integrity incident rules in §§24.3 and 24.10.
+5. If NOT_FOUND, invoke SubmitPayment only for a current task execution with a permitted retry budget.
 6. Validate response paymentId.
 7. Validate acceptedReference.
 8. Persist success using current claimToken.
@@ -6240,13 +6262,12 @@ Before a mutation:
 - Verify lease ownership.
 - Verify mapping.
 - Freeze mapping usage.
-- Record actual attempt durably.
 
 Lease renewal is permitted.
 
-Every actual remote attempt increments attempts and totalAttempts.
+After circuit admission and before the first remote request, commit one logical attempt debit under the current lease, claimToken and desiredVersion. Increment attempts and totalAttempts once for the logical execution, including any pre-read-back, mutation and post-read-back. Complete the required mapping freeze in a local transaction before sending a mutation. Individual requests within the same execution share the one debit. A HALF_OPEN task probe uses the same retry budget. A circuit-breaker rejection before any remote execution consumes no attempt. A turn that sent any remote request remains counted.
 
-A circuit-breaker rejection without remote execution does not consume an attempt.
+Crash recovery preserves the committed debit. Before the debit commit, a crash consumes no attempt. After that commit, the worker may have sent a request even when no result was persisted. The recovery worker must neither refund the debit nor reuse it to authorize another mutation after claim loss. Recover a lost claim using read-back first, within the next budgeted execution if one remains, or through read-only reconciliation if the budget is exhausted. An exhausted cycle never issues another automatic mutation.
 
 ## 24.3. Completion
 
@@ -6265,11 +6286,11 @@ Completion transaction:
 11. Release resource lease.
 12. Commit.
 
-An expired or replaced claimToken cannot update current target state.
+An expired or replaced claimToken cannot update current target state. For FAILED → SUCCESS, read-back must be authoritative and permitted, and must prove the current desired state and exact remote identity and applicable mapping/business data. It cannot perform a mutation to prove success. Under the same completion fence, commit the task update, latest target_state, incremented statusVersion, IntegrationStatusChanged.v1 and audit together. Preserve prior failure evidence, attempts, totalAttempts and retryCycle. Apply the same completion fence and atomic writes to the verified Accounting FAILED → FAILED_NONRETRYABLE transition in §24.10, including integrity incident evidence and unchanged retry accounting.
 
 ## 24.4. Retry Schedule
 
-One initial attempt plus five automatic retries.
+One initial logical execution plus at most five automatic retries per retryCycle (§24.2). A crash after the final debit can exhaust the budget even if the remote result is unknown.
 
 | Attempt | Delay From Previous Failure |
 |---|---|
@@ -6307,7 +6328,7 @@ Rules:
 
 - Open after five consecutive transient connectivity failures.
 - Remain OPEN for 60 seconds.
-- Allow one HALF_OPEN probe.
+- Allow one HALF_OPEN probe. A probe that executes a task honors the task's available attempt budget and records the debit before its first request.
 - Successful probe closes circuit.
 - Failed probe reopens circuit.
 
@@ -6359,9 +6380,11 @@ Concurrent replay requests must not create two active retry cycles.
 
 If task desiredVersion is older than target_state desiredVersion:
 
-- Mark SUPERSEDED.
-- Do not execute remote mutation.
-- Reject replay with 409 STALE_INTEGRATION_TASK.
+- Mark SUPERSEDED only for tasks that have not completed successfully, using the allowed transitions in §9.7. An already SUPERSEDED task remains unchanged.
+- Retain SUCCESS on a historically successful task. Its obsolescence alone changes neither latest target_state nor its statusVersion and emits no latest status event.
+- Do not execute a remote mutation. Reject replay with 409 STALE_INTEGRATION_TASK regardless of historical task status.
+- Limit drift reconciliation and the verified drift transition SUCCESS → PENDING to the current desired version.
+- Use SUPERSEDED for the historical registration synchronization view under §16.12. Task list and detail continue to expose the stored historical SUCCESS.
 
 If an old remote call is already in flight, it may still finish.
 
@@ -6383,9 +6406,7 @@ SUCCESS resources are included.
 
 A failed task that has exhausted mutation retries is not silently granted unlimited new retry cycles.
 
-Periodic reconciliation MAY resolve it to SUCCESS if read-back proves desired state already exists.
-
-Otherwise another mutation retry cycle requires authorized replay, except corrective drift processing for a previously successful resource.
+Periodic read-only reconciliation consumes no mutation retry budget and never starts a retry cycle by itself. It MAY resolve a current FAILED task to SUCCESS only under the fenced verified read-back conditions in §24.3. If read-back does not confirm the desired state, retain FAILED and require authorized replay to start a new mutation retry cycle. The separate SUCCESS → PENDING drift path uses verified drift and a new cycle under §9.7.
 
 ## 24.10. Accounting Reconciliation
 
@@ -6393,7 +6414,7 @@ Accounting reconciliation uses GetPaymentStatus.
 
 Matching existing payment:
 
-- Mark SUCCESS.
+- Mark SUCCESS when eligible under the task state machine. A current FAILED task may transition to SUCCESS without a new mutation only under §24.3, validating the returned paymentId, invoiceId, amountVnd and paidAt. Use the validated acceptance reference returned by the ledger and require it to agree with any previously stored reference. Periodic read-only probes do not debit or reset the task's retry budget.
 
 Missing payment:
 
@@ -6401,8 +6422,9 @@ Missing payment:
 
 Conflicting payment:
 
-- Mark FAILED_NONRETRYABLE.
-- Raise integrity incident.
+- Raise an integrity incident for a verified conflict. A current FAILED task may become FAILED_NONRETRYABLE only when authoritative canonical read-back verifies remote and payment identity and establishes a definitive data conflict. Timeout, connectivity error and incomplete or otherwise unverified responses do not establish this transition.
+- Follow §24.3: lock target_state then task and verify the current desired version and valid lease and claimToken at completion. Commit the task, latest target_state, incremented statusVersion, IntegrationStatusChanged.v1 and audit with integrity incident evidence atomically. Preserve error history, attempts, totalAttempts and retryCycle.
+- The read-back issues no mutation and grants no retry cycle. Replay requires verified corrected preconditions and the full authorization, idempotency and audit protocol in §24.7. Invoice PAID and the committed Billing effect remain intact.
 
 After retry exhaustion, an operator must authorize replay if payment is still missing.
 
@@ -7327,16 +7349,16 @@ SOAP acceptance tests MUST run against the independent Legacy Accounting Simulat
 | AT-81 | Moodle user or course missing | Mapping invalid; no false success |
 | AT-82 | Two internal entities map to same external identity | Unique constraint rejects conflict |
 | AT-83 | Cancel R1 arrives after re-enrollment R2 | Latest Moodle desired state remains ENROLLED |
-| AT-84 | Replay obsolete ENROL task | Reject with STALE_INTEGRATION_TASK |
+| AT-84 | Replay obsolete ENROL task including after historical SUCCESS | 409 STALE_INTEGRATION_TASK and no remote mutation. Task list retains historical SUCCESS, historical registration sync-status is SUPERSEDED, and obsolescence alone causes no target status update or event |
 | AT-85 | Camel crashes after successful remote mutation | Read-back recovery avoids incorrect duplicate effect |
 | AT-86 | Old worker responds after lease loss | Cannot overwrite latest local state |
 | AT-87 | Old remote request executes after newer request | Reconciliation restores latest desired state after remote requests settle |
 | AT-88 | Concurrent replay of same task | One active retry cycle; audit retained |
-| AT-89 | All six automatic attempts fail | FAILED; no endless mutation retry |
-| AT-90 | Circuit breaker OPEN | Deferred task does not consume an actual attempt |
+| AT-89 | All six logical attempts in one cycle fail or the last committed debit is recovered after a crash | FAILED when read-back cannot verify success; exactly six durable debits, no seventh automatic mutation; component requests are counted once per logical execution |
+| AT-90 | Circuit breaker rejects before execution or admits a HALF_OPEN task probe | OPEN rejection debits zero; admitted execution with available budget debits once before its first request, including at HALF_OPEN; no extra debit for component requests |
 | AT-91 | SOAP request missing paidAt | Schema validation failure |
 | AT-92 | SOAP request uses incorrect namespace | Rejected |
-| AT-93 | Same paymentId with changed amount | IDEMPOTENCY_CONFLICT |
+| AT-93 | Same paymentId with changed amount, including definitive Accounting read-back of a conflict after exhaustion | Simulator rejects inconsistent SubmitPayment with IDEMPOTENCY_CONFLICT. An authoritative, identity-verified read-back may move current FAILED to FAILED_NONRETRYABLE with fenced atomic status and incident audit. Preserve history, counters, ledger and PAID invoice. An incomplete or unavailable response cannot establish this transition. No new mutation or cycle. Replay requires verified correction and full authorization, idempotency and audit |
 | AT-94 | Same invoiceId with different paymentId | INVOICE_ALREADY_POSTED |
 | AT-95 | Legacy commits ledger then response is lost | Retry returns original acceptance reference |
 | AT-96 | SOAP response contains wrong paymentId | Not SUCCESS; integrity incident |
@@ -7349,7 +7371,7 @@ SOAP acceptance tests MUST run against the independent Legacy Accounting Simulat
 | AT-98 | Valid JWT signature but incorrect audience | 401 |
 | AT-99 | Student token accesses internal API | Denied; 403 for valid authenticated token lacking internal authorization |
 | AT-100 | Registration body contains another student's studentId | 400 INVALID_REQUEST |
-| AT-101 | Student queries another student's integration status | 404 |
+| AT-101 | Student queries another student's integration status | 404 and no status disclosure, including before Integration ingests the corresponding event |
 | AT-102 | Billing runtime DB user connects to Enrollment DB | Database access denied |
 | AT-103 | ACTIVE cohort student has zero registrations | LOW_CREDITS with activeCredits zero |
 | AT-104 | Invoice reaches dueAt without a new domain event | Scheduler creates overdue alert |
@@ -7389,9 +7411,9 @@ SOAP acceptance tests MUST run against the independent Legacy Accounting Simulat
 | AT-133 | Finance Admin and freeze operation race | One final frozen policy; no post-freeze modification |
 | AT-134 | Moodle mapping is edited after an ambiguous remote timeout | Modification rejected |
 | AT-135 | Moodle read-back lacks permission to see a target course | No false UNENROLLED confirmation |
-| AT-136 | Moodle drift after SUCCESS | Reconciliation detects and corrects latest desired state |
-| AT-137 | Exhausted FAILED task remains incorrect remotely | No unlimited automatic mutation retries |
-| AT-138 | Remote desired state exists despite earlier FAILED status | Read-back may resolve to SUCCESS without new mutation |
+| AT-136 | Moodle drifts after SUCCESS | Verified drift on the latest version permits audited SUCCESS → PENDING and one new corrective cycle with prior attempts retained in history. Historical SUCCESS remains unchanged and cannot trigger a corrective cycle |
+| AT-137 | Exhausted FAILED task still differs remotely | Read-only reconciliation preserves FAILED and counters; another mutation cycle requires authorized replay |
+| AT-138 | Moodle or Accounting already matches the current FAILED task | Authoritative exact read-back permits fenced FAILED → SUCCESS, with atomic task, target status/version, status event and audit; no remote mutation, counter reset or retry cycle; reject stale claims and unverified results |
 | AT-139 | Billing receives registration event before term-opened event | Durable processing recovers without losing registration projection |
 | AT-140 | Term-closed event arrives before term-opened event | Lifecycle remains CLOSED |
 | AT-141 | Older Integration status event arrives after latest SUCCESS | Analytics does not regress to old failure |
