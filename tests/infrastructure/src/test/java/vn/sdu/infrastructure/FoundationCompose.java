@@ -1,6 +1,7 @@
 package vn.sdu.infrastructure;
 
 import java.net.ServerSocket;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -156,6 +157,11 @@ final class FoundationCompose implements AutoCloseable {
         return tokens().status(method, path, token, body, origin);
     }
 
+    HttpResponse<String> request(String method, String path, String token, String body,
+                                 Map<String, String> headers) throws Exception {
+        return tokens().request(method, path, token, body, headers, false);
+    }
+
     int chunkedPostStatus(String path, String token, String body) throws Exception {
         return tokens().status("POST", path, token, body, null, true);
     }
@@ -180,11 +186,23 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     String sql(String sql) throws Exception {
+        return ownerSql("student", sql);
+    }
+
+    String billingSql(String sql) throws Exception {
+        return ownerSql("billing", sql);
+    }
+
+    String enrollmentSql(String sql) throws Exception {
+        return ownerSql("enrollment", sql);
+    }
+
+    private String ownerSql(String owner, String sql) throws Exception {
         return commandWithInput("""
-                export PGPASSWORD="$(cat /run/secrets/sdu-db/student_migration)"
-                sql="$(printf '%s' "$1" | base64 -d)"
-                exec psql -X -At -v ON_ERROR_STOP=1 -h localhost -U student_migration -d student_db -c "$sql"
-                """, "exec", "-T", "postgres", "/bin/bash", "-es", "--", encode(sql)).strip();
+                export PGPASSWORD="$(cat "/run/secrets/sdu-db/${1}_migration")"
+                sql="$(printf '%s' "$2" | base64 -d)"
+                exec psql -X -At -v ON_ERROR_STOP=1 -h localhost -U "${1}_migration" -d "${1}_db" -c "$sql"
+                """, "exec", "-T", "postgres", "/bin/bash", "-es", "--", owner, encode(sql)).strip();
     }
 
     void prepareBrokerProbe() throws Exception {

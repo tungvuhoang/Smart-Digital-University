@@ -168,13 +168,18 @@ final class KeycloakTokens {
     }
 
     int status(String method, String path, String token, String body, String origin, boolean chunked) throws Exception {
+        var headers = origin == null ? Map.<String, String>of() :
+                Map.of("Origin", origin, "Access-Control-Request-Method", "GET");
+        return request(method, path, token, body, headers, chunked).statusCode();
+    }
+
+    HttpResponse<String> request(String method, String path, String token, String body, Map<String, String> headers,
+                                 boolean chunked) throws Exception {
         var request = HttpRequest.newBuilder(URI.create(endpoint + path)).timeout(Duration.ofSeconds(10));
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
-        if (origin != null) {
-            request.header("Origin", origin).header("Access-Control-Request-Method", "GET");
-        }
+        headers.forEach(request::header);
         var publisher = HttpRequest.BodyPublishers.noBody();
         if (body != null) {
             request.header("Content-Type", "application/json");
@@ -182,7 +187,7 @@ final class KeycloakTokens {
                     new java.io.ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)))
                     : HttpRequest.BodyPublishers.ofString(body);
         }
-        return client.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+        return client.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     static Set<String> audiences(JsonNode claims) {

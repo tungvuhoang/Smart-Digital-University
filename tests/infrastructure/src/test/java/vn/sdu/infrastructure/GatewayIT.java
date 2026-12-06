@@ -100,7 +100,7 @@ class GatewayIT {
         assertError(403, "FORBIDDEN", request("GET", path, finance, null, Map.of()));
         assertEquals(200, request("GET", "/api/v1/terms", academic, null, Map.of()).statusCode());
         assertEquals(403, request("GET", "/api/v1/admin/courses/" + key(), academic, null, Map.of()).statusCode());
-        assertEquals(403, request("GET", "/api/v1/invoices/me", student, null, Map.of()).statusCode());
+        assertError(403, "FORBIDDEN", request("GET", "/api/v1/invoices/" + key() + "/sync-status", student, null, Map.of()));
     }
 
     @Test

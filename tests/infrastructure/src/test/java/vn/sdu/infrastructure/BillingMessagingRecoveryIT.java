@@ -198,7 +198,9 @@ class BillingMessagingRecoveryIT {
             assertTrue(barrier.ack.await(18, TimeUnit.SECONDS), "Billing did not ACK the committed receipt");
             committed = draftEffects(archived, registration);
             assertNotNull(committed, "the receipt, projection, invoice and line must already be visible");
-            assertEquals(1, fixture.rabbit.depth(QUEUE), "the blocked ACK must leave the message unsettled");
+            // Keep the ACK blocked while RabbitMQ reports the in-flight delivery.
+            await("exactly one unsettled Billing delivery and no ready messages while the ACK is blocked",
+                    () -> fixture.rabbit.depth(QUEUE) == 1 && fixture.rabbit.ready(QUEUE) == 0);
             kill(consumer);
         }
         try (var consumer = fixture.launch(enrollment.origin().toString(), METRICS)) {
@@ -361,7 +363,7 @@ class BillingMessagingRecoveryIT {
         return body;
     }
 
-    private static JMXServiceURL metrics(S1Applications.Application app) throws Exception {
+    static JMXServiceURL metrics(S1Applications.Application app) throws Exception {
         var vm = VirtualMachine.attach(Long.toString(app.process().pid()));
         try {
             return new JMXServiceURL(vm.startLocalManagementAgent());
@@ -370,7 +372,7 @@ class BillingMessagingRecoveryIT {
         }
     }
 
-    private static double metric(JMXServiceURL url, String name, String statistic) throws Exception {
+    static double metric(JMXServiceURL url, String name, String statistic) throws Exception {
         try (var connector = JMXConnectorFactory.connect(url)) {
             var bean = new ObjectName("org.springframework.boot:type=Endpoint,name=Metrics");
             JsonNode metric = JSON.valueToTree(connector.getMBeanServerConnection().invoke(bean, "metric",

@@ -1,5 +1,57 @@
 # Bằng chứng thực thi S0/S1 và S2
 
+## T-061 — PASS · 2026-12-06
+
+T-044–T-060 đã verified sau root pre-gate 342/342. `S2GateTest.java` đối chiếu Constitution theo byte, trạng thái và bằng chứng mới nhất của từng task, danh sách AT có báo cáo thực thi, scope bàn giao và blocker P0/P1. `tests/infrastructure/pom.xml` chạy gate ở verify và giữ `require-smoke-test-results` bắt cả báo cáo S2. `s2-acceptance.md` ghi truy vết từng AT, integrity của Billing V1–V6, contracts, security, audit, recovery và phần S3/S4. `git diff` theo `df03214` trên migrations, reference migrations, contracts và Constitution không có thay đổi.
+
+Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dtest=S2GateTest test-compile surefire:test` exit 1, 1 failure vì chưa có hồ sơ bàn giao, 0 error/skip. Targeted `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dtest=S2GateTest surefire:test@s2-acceptance-gate` exit 0, 1/1 PASS với báo cáo từ pre-gate, 0 failure/error/skip. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/T-061-red` và `T-061-targeted`. Root `mvnw.cmd -B -ntp clean verify` cuối chạy lại foundation trên PostgreSQL, RabbitMQ, Keycloak và Compose thật, rồi tạo báo cáo sạch cho cả hai gate. Lưu dưới tiền tố `logs/s2-batch-5/root-final`.
+
+Root cuối kết thúc 14:51:54 UTC+07:00, exit 0. Reactor 10/10, 343/343 PASS từ 77 XML, gồm 51 unit và 292 IT, 0 failure/error/skip. `S1GateTest` và `S2GateTest` đều 1/1. `require-smoke-test-results` đạt. Hồ sơ S2 truy vết 57 AT có assertion áp dụng và AT-158 bàn giao toàn bộ. AT-08 toàn luồng và AT-10–13 phần Billing đạt. Còn 0 blocker P0/P1. **S2 GO**. Dừng sau T-061. [Hồ sơ nghiệm thu S2](s2-acceptance.md)
+
+## S2 Batch 5 — Recheck recovery ACK và root trước T-061 · 2026-12-06
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=BillingMessagingRecoveryIT#replaysEnrollmentArchiveAfterBindingGapAndRedeliversAfterBillingCommitBeforeAck -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS clean test-compile failsafe:integration-test failsafe:verify` exit 0, 1/1 PASS, 0 fail/error/skip trên PostgreSQL 16.11, RabbitMQ 4.1.4 và Keycloak 26.7.0. ACK giữ tại barrier, depth 1 và ready 0 trước khi dừng consumer. Redelivery và replay đều cho đúng một receipt, một line và không lặp local effect. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/T-060-ack-recovery-recheck`.
+
+Root `mvnw.cmd -B -ntp clean verify` exit 0. Reactor 10/10, 342/342 PASS, 0 failure/error/skip. `BillingMessagingRecoveryIT` 2/2, `S1GateTest` 1/1 và `require-smoke-test-results` đạt. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/root-pre-gate-recheck`. T-059 và T-060 đã hoàn tất và T-061 đủ điều kiện bắt đầu.
+
+## S2 Batch 5 — Root verification lần đầu trước T-061 FAIL · 2026-12-06
+
+T-059 và T-060 đã đạt targeted gate. Lượt `mvnw.cmd -B -ntp clean verify` tại root kết thúc exit 1, XML ghi 342 bài, 340 pass, 1 failure, 1 error và 0 skip. `S1GateTest` từ chối báo cáo do lỗi recovery bên dưới. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/root-pre-gate`.
+
+`BillingMessagingRecoveryIT.replaysEnrollmentArchiveAfterBindingGapAndRedeliversAfterBillingCommitBeforeAck` thấy receipt và local effect sau commit trong PostgreSQL khi ACK đang bị chặn, nhưng lần đọc broker depth tức thời báo 0 thay vì 1. Bản sửa tại checkpoint giữ ACK ở barrier cho đến khi broker báo depth 1 và ready 0. Các assertion redelivery và deduplication giữ nguyên. Khi tiếp tục, HEAD vẫn `df03214`, hai bản Constitution cùng SHA-256, Docker 29.9.3 sẵn sàng và không còn Maven verification cũ chạy. Lượt targeted recheck lưu dưới tiền tố `logs/s2-batch-5/T-060-ack-recovery-recheck`.
+
+## T-060 — PASS · 2026-12-06
+
+T-059 đã đạt targeted gate. `BillingAcceptanceIT` dùng hai sinh viên và một term thật qua Gateway, Catalog, Enrollment, Billing và RabbitMQ. Oracle đối chiếu AT-08 với counter và một Cancel, AT-10 với closure/hash/row Enrollment và snapshot Billing, AT-11 với DRAFT/VOID/PAID, đồng thời đối chiếu audit và hai Billing outbox events. Oracle pending kiểm tra gauge ứng dụng và cảnh báo sử dụng DB clock. Tái sử dụng suite fault/recovery T-045–T-058 cho AT-12/13 phần Billing và các ca thành phần. Chạy `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=BillingAcceptanceIT#pendingDraftAlertRaisesAndClearsFromLiveApplicationMetrics -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS test-compile failsafe:integration-test failsafe:verify` cho ca đỏ. Log dưới tiền tố `logs/s2-batch-5/T-060-alert-red`.
+
+Ca đỏ exit 1, 1 error, 0 failure/skip. Fixture đã đọc được pending count và age từ ứng dụng, rồi gặp lỗi đúng vì thiếu `billing-draft-reconciliation-age.sql`. Đã thêm query vận hành và cập nhật `core-messaging-recovery.md`. Dùng lại fixture term thực từ `BillingGatewayIT`, JMX helper của `BillingMessagingRecoveryIT` và kiểm tra SQL qua đúng database mỗi owner. `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=BillingAcceptanceIT,BillingGatewayIT,DatabaseIsolationIT,FoundationSmokeIT -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS clean integration-test failsafe:verify` exit 0, 28 unit và 9 IT pass, 0 fail/error/skip. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/T-060-targeted`.
+
+| AT và quyết định | Bằng chứng trong phạm vi S2 |
+|---|---|
+| AT-08, AT-69, AT-139, AT-140 | `BillingCancellationIT`, `BillingDraftIT`, `BillingInboxIT` và `BillingAcceptanceIT` đối chiếu một lần decrement, một Cancel, DRAFT chính xác, tombstone và lifecycle đơn điệu. |
+| AT-10, AT-48, AT-53, AT-129–131 | `BillingAcceptanceIT`, `BillingFinalizationRequestIT`, `BillingSnapshotIT`, `BillingInputFreezeIT` đối chiếu closure thật, snapshot count/hash/rows, sự kiện đến muộn, cursor và recovery. |
+| AT-49–52, AT-56–57, AT-60, AT-127–128, AT-133, AT-144, AT-155 | `FeePolicyIT`, `BillingIssuanceIT`, `BillingFinalizationRecoveryIT`, `BillingPaymentIT` và `BillingAcceptanceIT`. AT-144 phần Billing kiểm tra VOID vẫn rỗng và không thể thanh toán sau due date. |
+| AT-11, AT-54–55, AT-58–59 và S2-B02 | `BillingPaymentIT`, `OpenApiContractTest`, `BillingAcceptanceIT` đối chiếu khóa, replay, một payment/event, các lỗi trạng thái và thanh toán qua due date. |
+| AT-12–13, AT-61–68, AT-70–76, AT-148–149, AT-156–157, AT-159 | `BillingMessagingRecoveryIT`, `BillingOutboxIT`, `BillingInboxIT`, `BillingDraftIT`, `BillingPaymentIT`, `RabbitTopologyIT`. Bằng chứng T-055 gồm commit khi broker dừng, JMX pending/age/expired leases, phục hồi broker, payload canonical và ACK sau commit. |
+| AT-22–23, AT-98–99, AT-102, AT-109–110, AT-145 và S2-B03 | `KeycloakIT`, `GatewayIT`, `BillingGatewayIT`, `BillingReadIT`, `BillingOwnershipIT`, `DatabaseIsolationIT` và `RestartPersistenceIT` kiểm tra access, authority, DB isolation, redaction, volumes và giới hạn đầu vào. |
+| S2-B01 | `BillingDraftIT` kiểm tra 24 → 30 → 24 và restart. `BillingInputFreezeIT` và `BillingIssuanceIT` kiểm tra VERIFIED supersedes pending. `BillingAcceptanceIT` kiểm tra tuổi pending, alert và clear. |
+
+Phần Camel của AT-13 và outage Accounting thật của AT-158 thuộc S3. Phần Analytics của AT-59 và AT-144 thuộc S4.
+
+`BillingAcceptanceIT` 2/2 PASS. Hai test xác minh live closure và snapshot Billing, một hiệu ứng hủy, VOID qua due date, payment quá hạn và replay, audit, hai event được broker xác nhận, cùng alert/clear từ pending thật. `BillingGatewayIT` 1/1, `DatabaseIsolationIT` 4/4 và `FoundationSmokeIT` 2/2. Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Root pre-gate chạy lại đạt 342/342.
+
+## T-059 — PASS · 2026-12-06
+
+Baseline `df03214`, working tree ban đầu sạch. Root Batch 4 ghi 339/339 PASS. Spec Kit nhận đúng `specs/001-s2-billing` và `tasks.md`, exit 0. Hai bản Constitution cùng SHA-256 `236105075A8E690CF3B8489EBD3B542F71B9A4DFAE62F7FAFAEFF344349ABCF0`. Windows, Java 21.0.9, Docker Engine 29.9.3. Docker Engine truy cập được khi chạy lệnh ngoài sandbox.
+
+`BillingGatewayIT` dùng Compose và Keycloak thật. `FoundationCompose` và `KeycloakTokens` trả body và headers để kiểm tra correlation. Ca đỏ `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=BillingGatewayIT -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS test-compile failsafe:integration-test failsafe:verify` exit 1, 1 test fail vì GET `/api/v1/invoices/me` trả 403 thay cho 200, 0 error/skip. Log, exit code và XML lưu dưới tiền tố `logs/s2-batch-5/T-059-red`.
+
+`S1GatewayRoutes.java` thêm năm tuyến Billing với role và method cụ thể. `GatewayIT.java` tiếp tục kiểm tra tuyến thuộc sprint sau bị từ chối. `compose.yaml` dùng mạng nội bộ, các secret mount hiện có, service identity Billing và bật inbox, issuance, outbox trên profile `s1`. `mvnw.cmd -B -ntp -o -pl apps/gateway clean verify` exit 0, 1/1 test, log và XML dưới tiền tố `T-059-gateway-module`.
+
+`BillingGatewayIT` 1/1 PASS trên Compose. `FoundationCompose` chạy `docker compose -f infra/compose/compose.yaml config --quiet` với env của fixture trước khi khởi động, exit 0. Test kiểm tra AT-23, AT-98–99 và AT-145 phần Billing, tạo DRAFT qua inbox, đóng term theo thời gian chạy thật, tạo ISSUED từ snapshot Enrollment và xác nhận `InvoiceIssued.v1` ở trạng thái PUBLISHED.
+
+`mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=BillingGatewayIT,GatewayIT,GatewaySecurityIT,ComposeSmokeIT,FoundationSmokeIT,RabbitTopologyIT -Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS clean integration-test failsafe:verify` exit 0, 28 unit và 23 IT PASS, 0 fail/error/skip. Log, exit code và XML dưới tiền tố `logs/s2-batch-5/T-059-targeted`. PostgreSQL 16.11, RabbitMQ 4.1.4, Keycloak 26.7.0. Root pre-gate chạy lại đạt 342/342.
+
 ## S2 Batch 4 — Root verification PASS · 2026-12-06
 
 `mvnw.cmd -B -ntp clean verify` chạy lại từ root, exit 0. Reactor 10/10 module đạt. Đối chiếu 74 báo cáo XML ghi nhận 339/339 pass, gồm 50 unit và 289 IT, 0 fail/error/skip. DatabaseIsolationIT 4/4, BillingPaymentSchemaIT 1/1, BillingPaymentIT 7/7, BillingOwnershipIT 3/3, S1GateTest và require-smoke-test-results đều đạt. Maven báo 57 phút 22 giây và kết thúc 00:17:11 UTC+07:00. Log, exit code và XML ở `logs/s2-batch-4/root-verify.log`, `root-verify.exit.txt` và `root-verify.summary.xml`.

@@ -37,6 +37,16 @@ For FAILED_NONRETRYABLE, capture the run and closure IDs, failure audit, snapsho
 
 Set `SDU_BILLING_ISSUANCE_ENABLED=true` and `SDU_BILLING_OUTBOX_ENABLED=true` in the Billing process environment. Each worker is opt-in. The snapshot loader is enabled by default and uses Billing's existing Enrollment URL and service credential. The publisher requires the RabbitMQ host and port, Billing RabbitMQ password file, management URI and read-only observer password file. The Billing inbox also requires `SDU_BILLING_INBOX_ENABLED=true` for Enrollment event delivery.
 
-The current Compose `billing-service` entry carries the S1 settings. T-059 owns passing the S2 settings, mounting the existing secrets, and verifying Compose configuration and real deployment smoke. At handoff, provision the central RabbitMQ definitions and verify that Billing sees healthy topology, can verify an Enrollment snapshot with its scoped credential, and drains its persisted outbox while core readiness is reported separately. Neither flag activates merely by setting a variable on the Compose host unless that variable is passed into the Billing service.
+The Compose `billing-service` entry enables inbox, issuance and outbox in the existing `s1` profile. It mounts the Billing database, Billing RabbitMQ, observer and OIDC credentials as read-only files. Enable the Gateway `s1` application profile as described in [bootstrap](bootstrap.md). The Compose smoke verifies Draft creation, issuance from the scoped Enrollment snapshot and confirmed Billing publication against the central RabbitMQ definitions. Keep Billing and its internal endpoints on the private network.
+
+## Pending draft reconciliation
+
+Observe `sdu.billing.draft.reconciliation.pending` and `sdu.billing.draft.reconciliation.oldest.seconds`. Use Billing-scoped monitoring access for the operational check. The default threshold is 60 seconds. Set `sdu.billing_pending_age_seconds` in the monitoring session to use the environment's threshold.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 --file docs/runbooks/billing-draft-reconciliation-age.sql
+```
+
+An `ALERT` means at least one reconciliation marker exceeded the threshold on the Billing database clock. Compare the affected student-term projection to Enrollment's authoritative state and inspect missing or delayed events through the inbox, queue and source archive. The DRAFT returned by the read API stays at its last valid state while pending. Normal event delivery or the verified finalization snapshot clears or supersedes the marker. Confirm that the oldest age and alert clear when the backlog resolves. Preserve the exact invoice credit cap and use the binding-gap replay procedure when archive replay is required.
 
 S1 recovery covers Student, Catalog, Enrollment and Billing fee-policy preparation. S2 adds Billing invoice finalization and messaging recovery. ESB downstream effects are verified in S3. [SDD §§9.8, 15.5, 19–20, 28 and 31](../sdd/SDD-v2.0.md)

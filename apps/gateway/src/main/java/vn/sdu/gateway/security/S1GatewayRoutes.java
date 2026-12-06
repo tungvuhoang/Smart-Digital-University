@@ -23,6 +23,11 @@ class S1GatewayRoutes {
 
     static final List<PublicRoute> ROUTES = List.of(
             new PublicRoute("putFeePolicy", Owner.BILLING, PUT, "/api/v1/admin/terms/{id}/fee-policy", FINANCE),
+            new PublicRoute("listMyInvoices", Owner.BILLING, GET, "/api/v1/invoices/me", STUDENT),
+            new PublicRoute("listInvoices", Owner.BILLING, GET, "/api/v1/admin/invoices", FINANCE),
+            new PublicRoute("finalizeInvoices", Owner.BILLING, POST, "/api/v1/admin/terms/{id}/finalize-invoices", FINANCE),
+            new PublicRoute("getFinalizationStatus", Owner.BILLING, GET, "/api/v1/admin/terms/{id}/finalization-status", FINANCE),
+            new PublicRoute("simulatePayment", Owner.BILLING, POST, "/api/v1/invoices/{id}/simulate-payment", FINANCE),
             new PublicRoute("getAvailability", Owner.ENROLLMENT, GET, "/api/v1/sections/{id}/availability", CATALOG_READERS),
             new PublicRoute("getMe", Owner.STUDENT, GET, "/api/v1/me", STUDENT),
             new PublicRoute("createRegistration", Owner.ENROLLMENT, POST, "/api/v1/registrations", STUDENT),
