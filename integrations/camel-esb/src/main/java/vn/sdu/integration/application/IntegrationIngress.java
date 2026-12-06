@@ -1,21 +1,21 @@
 package vn.sdu.integration.application;
 
-import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.sdu.integration.adapters.persistence.IngressRepository;
-import vn.sdu.integration.domain.EventJson;
+import vn.sdu.integration.adapters.persistence.IntegrationStatusOutbox;
 
 @Service
 public class IntegrationIngress {
     private final IngressRepository repository;
+    private final IntegrationStatusOutbox outbox;
     private final TransactionTemplate transactions;
 
-    public IntegrationIngress(IngressRepository repository, JdbcTransactionManager manager) {
+    public IntegrationIngress(IngressRepository repository, IntegrationStatusOutbox outbox, JdbcTransactionManager manager) {
         this.repository = repository;
+        this.outbox = outbox;
         transactions = new TransactionTemplate(manager);
     }
 
@@ -46,10 +46,12 @@ public class IntegrationIngress {
             UUID targetId = head == null ? UUID.randomUUID() : head.id();
             long statusVersion = head == null ? 1 : Math.incrementExact(head.statusVersion());
             UUID taskId = UUID.randomUUID();
-            OffsetDateTime now = repository.now();
+            var now = repository.now();
             repository.receipt(event, "APPLIED");
             repository.apply(event, targetId, taskId, statusVersion, now);
-            enqueueStatus(event, targetId, taskId, statusVersion, now);
+            outbox.enqueue(new IntegrationStatusOutbox.Status(targetId, taskId, event.eventId(), event.correlationId(),
+                    event.target(), event.resourceKey(), event.aggregateId(), event.studentId(), event.termId(),
+                    event.desiredVersion(), statusVersion, "PENDING", null, now));
         });
     }
 
@@ -58,25 +60,5 @@ public class IntegrationIngress {
             repository.configureTransaction();
             repository.quarantine(eventId, source, route, rawHash, reason);
         });
-    }
-
-    private void enqueueStatus(IntegrationEvent event, UUID targetId, UUID taskId, long statusVersion,
-                               OffsetDateTime now) {
-        UUID eventId = UUID.randomUUID();
-        String timestamp = now.toInstant().toString();
-        var envelope = EventJson.JSON.createObjectNode()
-                .put("eventId", eventId.toString()).put("eventType", "IntegrationStatusChanged.v1")
-                .put("occurredAt", timestamp).put("correlationId", event.correlationId().toString())
-                .put("causationId", event.eventId().toString()).put("aggregateType", "IntegrationTargetState")
-                .put("aggregateId", targetId.toString()).put("aggregateVersion", statusVersion)
-                .put("producer", "integration-service");
-        envelope.putObject("data").put("taskId", taskId.toString()).put("target", event.target())
-                .put("resourceKey", event.resourceKey()).put("sourceAggregateId", event.aggregateId().toString())
-                .put("studentId", event.studentId().toString()).put("termId", event.termId().toString())
-                .put("desiredVersion", event.desiredVersion()).put("statusVersion", statusVersion)
-                .put("syncStatus", "PENDING").putNull("lastErrorCode").put("updatedAt", timestamp);
-        byte[] bytes = EventJson.JSON.writeValueAsBytes(EventJson.canonical(envelope));
-        repository.enqueueStatus(eventId, targetId, event.correlationId(), statusVersion,
-                new String(bytes, StandardCharsets.UTF_8), EventJson.hash(bytes), now);
     }
 }

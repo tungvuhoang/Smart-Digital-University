@@ -96,16 +96,6 @@ public class IngressRepository {
         return jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
     }
 
-    public void enqueueStatus(UUID eventId, UUID targetId, UUID correlationId, long statusVersion,
-                              String payload, String hash, OffsetDateTime occurredAt) {
-        jdbc.update("""
-                INSERT INTO outbox_events(event_id,event_type,aggregate_type,aggregate_id,aggregate_version,
-                    routing_key,correlation_id,payload,payload_hash,occurred_at,status,next_attempt_at)
-                VALUES (?,'IntegrationStatusChanged.v1','IntegrationTargetState',?,?,
-                    'university.integration.status-changed.v1',?,?::jsonb,?,?,'PENDING',?)
-                """, eventId, targetId, statusVersion, correlationId, payload, hash, occurredAt, occurredAt);
-    }
-
     public void quarantine(UUID eventId, String source, String route, String hash, String code) {
         jdbc.update("""
                 INSERT INTO dead_messages(dead_message_id,event_id,source_queue,routing_key,payload_hash,error_code,status)

@@ -1,6 +1,6 @@
 # Tasks — Sprint S3 Apache Camel ESB
 
-**Batch 1 verified** · T-062–T-064 PASS · Separate Project Owner execution instruction required per batch.
+**Batch 2 verified** · T-062–T-066 PASS · Separate Project Owner execution instruction required per batch.
 
 [Specification](spec.md) · [Plan](plan.md) · [ADR](../../docs/adr/sdd-v2.0-s3-camel-esb-decisions.md) · [SDD](../../docs/sdd/SDD-v2.0.md) · [Fast-track](../../docs/adr/adr-fast-track-development.md)
 
@@ -20,8 +20,8 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 2 — Status publication and worker durability
 
-- [ ] T-065 [US4] Implement `sdu-integration-status-outbox` and verify controlled archive replay with existing producers and Rabbit observer. Gate `IntegrationMessagingRecoveryIT`, `IntegrationOutboxIT`, `RabbitTopologyIT`. AC monotonic latest target status, canonical event causation and identity, atomic outbox, token-fenced claims/confirm and mandatory return, stable archived bytes, routing health and safe retries. Drive producer crash-after-publish for Camel AT-13 and real binding-gap repair/replay with one resulting effect. Distinguish broker confirm from fanout. Depends Batch 1 PASS. FR-S3-01/02/06/09/10.
-- [ ] T-066 [US4] Implement `sdu-integration-worker` dispatch, claim/completion and retry using existing ESB application/persistence and supported Camel components. Gate `IntegrationWorkerIT` and `IntegrationRetryTest` with deterministic barriers and real DB. AC serialize logical and remote keys for valid leases, allow separate resources to proceed, reclaim expired work, fence old completion and status writes, and commit mandatory audit with durable effect. Exercise S3-D03 crash before/after the debit, within remote execution and before completion. Test one debit per turn, six per cycle, persisted jitter/floor/schedule, OPEN skip and HALF_OPEN budget. For stale active tasks use the approved state transitions. Depends T-065. FR-S3-05/07/09/10.
+- [x] T-065 [US4] Implement `sdu-integration-status-outbox` and verify controlled archive replay with existing producers and Rabbit observer. Gate `IntegrationMessagingRecoveryIT`, `IntegrationOutboxIT`, `RabbitTopologyIT`. AC monotonic latest target status, canonical event causation and identity, atomic outbox, token-fenced claims/confirm and mandatory return, stable archived bytes, routing health and safe retries. Drive producer crash-after-publish for Camel AT-13 and real binding-gap repair/replay with one resulting effect. Distinguish broker confirm from fanout. Depends Batch 1 PASS. FR-S3-01/02/06/09/10.
+- [x] T-066 [US4] Implement `sdu-integration-worker` dispatch, claim/completion and retry using existing ESB application/persistence and supported Camel components. Gate `IntegrationWorkerIT` and `IntegrationRetryTest` with deterministic barriers and real DB. AC serialize logical and remote keys for valid leases, allow separate resources to proceed, reclaim expired work, fence old completion and status writes, and commit mandatory audit with durable effect. Exercise S3-D03 crash before/after the debit, within remote execution and before completion. Test one debit per turn, six per cycle, persisted jitter/floor/schedule, OPEN skip and HALF_OPEN budget. For stale active tasks use the approved state transitions. Depends T-065. FR-S3-05/07/09/10.
 
 ## Batch 3 — Moodle runtime and adapter
 

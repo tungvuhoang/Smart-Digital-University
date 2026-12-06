@@ -13,6 +13,7 @@ import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.listener.SimpleMessageListenerContainer;
 import org.springframework.amqp.rabbit.listener.api.ChannelAwareMessageListener;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -104,12 +105,14 @@ class IngressRoutes extends RouteBuilder {
     }
 
     @Bean
-    SimpleMessageListenerContainer domainDeliveries(CachingConnectionFactory integrationBroker, ProducerTemplate camel) {
+    SimpleMessageListenerContainer domainDeliveries(
+            @Qualifier("integrationBroker") CachingConnectionFactory integrationBroker, ProducerTemplate camel) {
         return listener(integrationBroker, camel, InboxEventValidator.QUEUE, DOMAIN_INPUT);
     }
 
     @Bean
-    SimpleMessageListenerContainer deadLetterDeliveries(CachingConnectionFactory integrationBroker, ProducerTemplate camel) {
+    SimpleMessageListenerContainer deadLetterDeliveries(
+            @Qualifier("integrationBroker") CachingConnectionFactory integrationBroker, ProducerTemplate camel) {
         return listener(integrationBroker, camel, InboxEventValidator.DLQ, DLQ_INPUT);
     }
 

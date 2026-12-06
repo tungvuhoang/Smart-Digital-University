@@ -263,13 +263,79 @@ class CoreRecoveryIT {
                 assertDelivery(recovered, first);
                 assertDelivery(recovered, second);
                 assertArrayEquals(first.getBody(), second.getBody());
-                channel.basicAck(first.getEnvelope().getDeliveryTag(), false);
-                channel.basicAck(second.getEnvelope().getDeliveryTag(), false);
+                channel.basicNack(second.getEnvelope().getDeliveryTag(), true, true);
+            }
+            try (var esb = new IntegrationIngressFixture(Files.createTempDirectory(directory, "esb-confirm"), broker)) {
+                esb.start();
+                esb.launch();
+                verifyCamelEffect(esb, recovered);
             }
             assertEquals(1L, number("enrollment", "SELECT count(*) FROM registrations WHERE registration_id=?", registration));
             assertEquals(1L, number("enrollment", "SELECT used_seats FROM seat_ledger WHERE section_id=?", section.section()));
             System.out.printf("CoreRecoveryIT interrupted claim recovered eventId=%s attempts=%d%n", recovered.id(), recovered.attempts());
         }
+    }
+
+    @Test
+    void repairsIntegrationBindingAndReplaysTheOriginalEnrollmentArchive() throws Exception {
+        var section = openTerm();
+        var env = enrollmentEnvironment();
+        env.put("SDU_ENROLLMENT_OUTBOX_ENABLED", "false");
+        terminate(enrollment);
+        enrollment = apps.launch("enrollment", env);
+        var registered = register(section, apps.foundation().studentToken(), UUID.randomUUID());
+        UUID registration = id(registered, "registrationId");
+        var original = event("enrollment", registration, CREATED);
+        assertEquals("PENDING", original.state());
+        terminate(enrollment);
+
+        try (var esb = new IntegrationIngressFixture(Files.createTempDirectory(directory, "esb-replay"), broker)) {
+            esb.start();
+            try {
+                try (var db = apps.connection("enrollment"); var lock = db.createStatement()) {
+                    db.setAutoCommit(false);
+                    lock.execute("LOCK TABLE outbox_events IN ACCESS EXCLUSIVE MODE");
+                    restartEnrollment();
+                    await("Enrollment validated topology and reached the claim", RECOVERY, () ->
+                            number("enrollment", """
+                                    SELECT count(*) FROM pg_locks
+                                    WHERE relation='outbox_events'::regclass AND NOT granted
+                                    """) > 0 ? true : null);
+                    integrationBinding(false);
+                    db.commit();
+                }
+                var archived = awaitPublished("enrollment", registration, CREATED);
+                assertSameEvent(original, archived);
+                assertEquals(0, broker.ready(INTEGRATION));
+                assertEquals(0L, esb.scalar("SELECT count(*) FROM inbox_events"));
+            } finally {
+                integrationBinding(true);
+            }
+            var archived = event("enrollment", registration, CREATED);
+            replay(archived);
+            replay(archived);
+            assertEquals(2, broker.ready(INTEGRATION));
+            esb.launch();
+            verifyCamelEffect(esb, archived);
+        }
+    }
+
+    private static void integrationBinding(boolean present) throws Exception {
+        try (var connection = broker.connect(); var channel = connection.createChannel()) {
+            String route = IntegrationIngressFixture.CREATED;
+            if (present) channel.queueBind(INTEGRATION, EXCHANGE, route);
+            else channel.queueUnbind(INTEGRATION, EXCHANGE, route);
+        }
+    }
+
+    private static void verifyCamelEffect(IntegrationIngressFixture esb, Event source) throws Exception {
+        await("Camel acknowledges both deliveries", RECOVERY,
+                () -> broker.depth(INTEGRATION) == 0 ? true : null);
+        assertEquals("APPLIED", esb.scalar("SELECT outcome FROM inbox_events WHERE event_id=?", source.id()));
+        assertEquals(1L, esb.scalar("SELECT count(*) FROM inbox_events"));
+        assertEquals(1L, esb.scalar("SELECT count(*) FROM integration_tasks WHERE event_id=?", source.id()));
+        assertEquals(1L, esb.scalar("SELECT count(*) FROM target_state WHERE desired_version=1 AND desired_state='ENROLLED'"));
+        assertEquals(1L, esb.scalar("SELECT count(*) FROM outbox_events WHERE payload->>'causationId'=?", source.id().toString()));
     }
 
     private static S1Applications.Application launchStudent() throws Exception {
@@ -288,12 +354,16 @@ class CoreRecoveryIT {
     }
 
     private static S1Applications.Application launchEnrollment() throws Exception {
+        return apps.launch("enrollment", enrollmentEnvironment());
+    }
+
+    private static Map<String, String> enrollmentEnvironment() {
         var env = broker.environment("enrollment");
         env.putAll(Map.of("SDU_ENROLLMENT_OUTBOX_ENABLED", "true", "SDU_ENROLLMENT_INBOX_ENABLED", "true",
                 "SDU_ENROLLMENT_CLOSE_SCHEDULER_ENABLED", "false", "SDU_ENROLLMENT_STUDENT_BASE_URL", student.origin().toString(),
                 "SDU_ENROLLMENT_CLIENT_SECRET_FILE", apps.serviceSecret("enrollment").toString(),
                 "SPRING_JMX_ENABLED", "true", "MANAGEMENT_ENDPOINTS_JMX_EXPOSURE_INCLUDE", "health"));
-        return apps.launch("enrollment", env);
+        return env;
     }
 
     private static void restartEnrollment() throws Exception {

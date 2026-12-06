@@ -24,15 +24,25 @@ final class IntegrationIngressFixture implements AutoCloseable {
     private final Path directory;
     private final BillingSchemaDatabase database;
     final CoreRecoveryBroker rabbit;
+    private final boolean ownsBroker;
     private PostgreSQLContainer<?> postgres;
     private Process esb;
     private Path output;
     private String url;
 
     IntegrationIngressFixture(Path directory) {
+        this(directory, new CoreRecoveryBroker(directory.resolve("broker")), true);
+    }
+
+    IntegrationIngressFixture(Path directory, CoreRecoveryBroker rabbit) {
+        this(directory, rabbit, false);
+    }
+
+    private IntegrationIngressFixture(Path directory, CoreRecoveryBroker rabbit, boolean ownsBroker) {
         this.directory = directory;
         database = new BillingSchemaDatabase(directory);
-        rabbit = new CoreRecoveryBroker(directory.resolve("broker"));
+        this.rabbit = rabbit;
+        this.ownsBroker = ownsBroker;
     }
 
     void start() throws Exception {
@@ -43,24 +53,47 @@ final class IntegrationIngressFixture implements AutoCloseable {
                         Files.readString(directory.resolve("integration_migration")))
                 .locations("filesystem:" + ROOT.resolve("integrations/camel-esb/src/main/resources/db/migration"))
                 .failOnMissingLocations(true).load().migrate();
-        rabbit.start();
+        if (ownsBroker) rabbit.start();
     }
 
     void launch() throws Exception {
+        launch(Map.of());
+    }
+
+    void launch(Map<String, String> settings) throws Exception {
+        launch(settings, null);
+    }
+
+    void launch(Map<String, String> settings, Class<?> fixture) throws Exception {
         output = directory.resolve("esb.log");
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var jar = ROOT.resolve("integrations/camel-esb/target/camel-esb-0.1.0-SNAPSHOT.jar");
-        var command = new ProcessBuilder(java, "-Xmx256m", "-jar", jar.toString(), "--server.port=0")
-                .redirectErrorStream(true).redirectOutput(output.toFile());
+        var command = fixture == null
+                ? new ProcessBuilder(java, "-Xmx256m", "-jar", jar.toString(), "--server.port=0")
+                : new ProcessBuilder(java, "-Xmx256m", "-Duser.timezone=UTC", "-Dloader.main=" + fixture.getName(),
+                        "-Dloader.path=" + fixture.getProtectionDomain().getCodeSource().getLocation().toURI(),
+                        "-cp", jar.toString(), "org.springframework.boot.loader.launch.PropertiesLauncher",
+                        "--server.port=0");
+        command.redirectErrorStream(true).redirectOutput(output.toFile());
         command.environment().putAll(rabbit.environment("integration"));
         command.environment().putAll(Map.of("SDU_INTEGRATION_JDBC_URL", url,
                 "SDU_INTEGRATION_DB_PASSWORD_FILE", directory.resolve("integration_runtime").toString(),
                 "SDU_INTEGRATION_INBOX_ENABLED", "true"));
+        command.environment().putAll(settings);
         esb = command.start();
         BillingInboxFixture.await("packaged Camel ESB startup", () -> {
             if (!esb.isAlive()) throw new AssertionError(Files.readString(output));
-            return Files.readString(output).contains("Started IntegrationApplication");
+            return Files.readString(output).contains("Started " +
+                    (fixture == null ? "IntegrationApplication" : fixture.getSimpleName()));
         });
+    }
+
+    void kill() throws Exception {
+        if (esb != null) {
+            esb.destroyForcibly();
+            if (!esb.waitFor(5, TimeUnit.SECONDS)) throw new AssertionError("ESB did not stop");
+            esb = null;
+        }
     }
 
     static ObjectNode event(String name) {
@@ -96,6 +129,13 @@ final class IntegrationIngressFixture implements AutoCloseable {
         }
     }
 
+    void update(String sql, Object... args) throws Exception {
+        try (var db = connect(); var statement = db.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) statement.setObject(i + 1, args[i]);
+            statement.executeUpdate();
+        }
+    }
+
     void awaitReceipt(ObjectNode event, String outcome) throws Exception {
         var id = BillingInboxFixture.id(event, "eventId");
         BillingInboxFixture.await("receipt " + id,
@@ -118,6 +158,11 @@ final class IntegrationIngressFixture implements AutoCloseable {
         });
     }
 
+    void awaitWorkerFailure() throws Exception {
+        BillingInboxFixture.await("worker reports the rolled-back completion", () ->
+                Files.readString(output).contains("Integration worker turn interrupted"));
+    }
+
     @Override
     public void close() throws Exception {
         try {
@@ -127,7 +172,7 @@ final class IntegrationIngressFixture implements AutoCloseable {
             }
         } finally {
             try {
-                rabbit.close();
+                if (ownsBroker) rabbit.close();
             } finally {
                 if (postgres != null) postgres.stop();
             }

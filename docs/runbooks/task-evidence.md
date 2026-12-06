@@ -1,5 +1,32 @@
 # Bằng chứng thực thi SDU
 
+## S3 Batch 2 — PASS · 2026-12-07
+
+T-065 và T-066 đạt toàn bộ gate áp dụng. Lượt root `.mvnw.cmd -B -ntp clean verify` chạy từ 00:14:09 tới 01:26:28 (UTC+07:00), exit 0, reactor 10/10. **358/358 PASS** từ 84 báo cáo XML, gồm 53 unit và 305 IT. Failure/error/skip đều bằng 0. S0GateTest, S1GateTest, S2GateTest và `require-smoke-test-results` đều đạt. Báo cáo gốc nằm tại `logs/s3-batch-2/root-verify.*`.
+
+Lượt root chạy lại xác nhận cả hai suite publisher, 5 ca worker, DatabaseIsolationIT, IntegrationInboxIT, IntegrationDlqIT và Compose smoke hồi quy. Hai bản Constitution 2.3.0 trùng từng byte. Không còn blocker trong phạm vi batch. Dừng sau T-066.
+
+## T-066 — PASS · 2026-12-07
+
+- Red `.mvnw.cmd -B -ntp -pl tests/infrastructure clean "-Dtest=IntegrationRetryTest" test` exit 1 vì chưa có `IntegrationRetry`. Red worker dùng `-Dit.test=IntegrationWorkerIT#rollsBackFailedAuditAndRecoversWithReadBackBeforeAnotherMutation -Dtest=EventContractTest integration-test failsafe:verify`, exit 1 vì bản ESB tại T-065 chưa dispatch. PostgreSQL và RabbitMQ thật đã chạy.
+- `.mvnw.cmd -B -ntp -pl integrations/camel-esb clean verify` exit 0. Diff bổ sung route, kho lease và attempt, retry/circuit, tái sử dụng phần dựng status event và thêm kiểm thử với worker từ JAR. Không thay đổi Flyway hoặc binding.
+- Lượt targeted đầu exit 1, 30 unit và 4 IT hồi quy/smoke PASS, 3 ca worker fail. Ca chẩn đoán tái hiện SQLSTATE 22023. Fixture dùng PropertiesLauncher gọi thẳng lớp cấu hình Spring Boot, bỏ qua khởi tạo UTC của main ESB. Sau khi fixture dùng cùng UTC, `.mvnw.cmd -B -ntp -pl tests/infrastructure clean "-Dtest=IntegrationRetryTest" "-Dit.test=IntegrationWorkerIT" integration-test failsafe:verify` exit 0, 1 unit và 5 IT PASS, 0 failure/error/skip.
+- AT-26/85–86/89–90 trong phạm vi worker và fault fixture. Kiểm chứng hai logical key cùng remote key giữ một lease hợp lệ, tài nguyên độc lập tiếp tục, claim hết hạn được lấy lại, claim cũ bị chặn và desiredVersion được đọc lại trước mutation/completion. Audit lỗi rollback status và outbox. Crash trước debit không tiêu hao attempt, crash sau debit giữ nguyên attempt, và crash ở debit thứ sáu không sinh lượt thứ bảy. Retry giữ schedule khi restart, áp jitter và Retry-After floor, OPEN tiêu hao 0, HALF_OPEN chỉ cho một probe. AT-87 drift và acceptance adapter thật còn ở batch tương ứng.
+- Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4. Log, exit code và XML summary tại `logs/s3-batch-2/`.
+- Root checkpoint dùng `.mvnw.cmd -B -ntp clean verify`, bắt đầu lúc 23:13:11 (UTC+07:00) ngày 2026-12-06. Lượt đầu ghi nhận `BeanDefinitionOverrideException` khi bật publisher. Bean repository và bean route cùng tên `integrationStatusOutbox`. Dừng lượt root sau lỗi, exit 1, XML đã ghi 302 test với 1 failure. Đổi tên bean route và chạy lại targeted publisher trước root. Bằng chứng lượt lỗi dùng tiền tố `root-first-failed`.
+- Hoàn tất sau [root verification của Batch 2](#s3-batch-2--pass--2026-12-07).
+
+## T-065 — PASS · 2026-12-07
+
+Baseline `3d58ce1` sạch, T-062–T-064 PASS, hai bản Constitution 2.3.0 có cùng SHA-256. Phạm vi diff gồm route, publisher, kho outbox và cấu hình Rabbit observer của ESB, cùng các fixture và kiểm thử recovery RabbitMQ/PostgreSQL.
+
+- Red `.mvnw.cmd -B -ntp -pl tests/infrastructure "-Dit.test=IntegrationOutboxIT#publishesLatestStatusWithCanonicalIdentityAndPersistentBody" clean integration-test failsafe:verify` exit 1. Nhà xuất bản chưa có trên baseline nên broker không nhận status event. 29 unit đạt, 1 IT fail đúng oracle, 0 error/skip. Lượt trước đó lấy nhầm event nguồn trên queue Analytics dùng chung. Oracle đã chọn đúng routing key trước khi chạy lại.
+- `.mvnw.cmd -B -ntp -pl integrations/camel-esb clean verify` exit 0, đóng gói ESB thành công. Module chưa có suite riêng, các IT chạy từ `tests/infrastructure`. Lượt khởi chạy toàn reactor ngoài dự kiến đã được dừng tại Enrollment, không dùng làm bằng chứng gate.
+- `.mvnw.cmd -B -ntp -pl tests/infrastructure clean "-Dit.test=IntegrationOutboxIT,IntegrationMessagingRecoveryIT,IntegrationInboxIT,IntegrationDlqIT,IntegrationSchemaIT,RabbitTopologyIT,FoundationSmokeIT,CoreRecoveryIT#expiredOutboxAfterRestart+repairsIntegrationBindingAndReplaysTheOriginalEnrollmentArchive" integration-test failsafe:verify` exit 0. 29 unit và 16 IT PASS, 0 failure/error/skip.
+- Sau khi sửa tên bean route, module ESB build lại exit 0. `.mvnw.cmd -B -ntp -pl tests/infrastructure clean "-Dtest=EventContractTest" "-Dit.test=IntegrationMessagingRecoveryIT,IntegrationOutboxIT" integration-test failsafe:verify` exit 0, 4 unit và 3 IT PASS, 0 failure/error/skip. Giữ nguyên cấu hình Spring cấm ghi đè bean. Hoàn tất sau [root verification của Batch 2](#s3-batch-2--pass--2026-12-07).
+- AT-13 Camel, AT-61–63/65/76/148–149/156 trong phạm vi publisher và consumer đã thực thi. Event status có causation và phiên bản đúng, state/outbox rollback cùng nhau và confirm có mandatory return giữ PENDING. Process bị dừng sau confirm, broker restart vẫn giữ bản gốc và claim hết hạn phát lại cùng event ID/bytes. Hai ca producer Enrollment xác nhận đúng một hiệu ứng Camel sau duplicate và sau sửa binding/replay. Ca confirm timeout AT-64 và các kiểm chứng Compose còn ở checkpoint triển khai sau.
+- Môi trường Windows, Java 21.0.9, Docker Engine 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4. Log, exit code và XML summary dưới `logs/s3-batch-2/`.
+
 ## S3 Batch 1 — PASS · 2026-12-06
 
 T-062–T-064 đạt toàn bộ gate áp dụng. Root `.\mvnw.cmd -B -ntp clean verify` exit 0, reactor 10/10, **348/348 PASS** từ 80 báo cáo XML, gồm 52 unit và 296 IT. Failure/error/skip đều bằng 0. S0GateTest, S1GateTest, S2GateTest và `require-smoke-test-results` đều đạt. Lượt root kết thúc 21:32:52 (UTC+07:00). Log, exit code và thống kê XML tại `logs/s3-batch-1/root-verify.*`.

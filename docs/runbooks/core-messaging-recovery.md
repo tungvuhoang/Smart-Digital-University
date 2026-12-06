@@ -22,6 +22,8 @@ During broker recovery, inspect the owning publisher and the broker's queue dept
 
 After a broker restart, retain the broker volumes and confirm durable messages are still present. After a publisher restart, allow the expired claim to be recovered by the normal lease and fencing protocol. Verify the original event ID and payload when it is delivered again.
 
+For Integration status, read the archive from `integration_db.outbox_events` and use `university.integration.status-changed.v1` on `sdu.domain.events.v1`. The required consumer queue is `sdu.analytics.events.v1`. Compare the original payload SHA-256 with the canonical bytes before replay. Verify the required binding through the read-only Rabbit observer. A positive broker confirm can coexist with a missing consumer binding when another queue still matches. After repair and replay, compare the consumer receipt and latest status version with Integration's authoritative target state and record the recovery audit. Keep the published archive row and its original publication metadata.
+
 ## Billing finalization recovery
 
 Use the finance finalization-status endpoint to identify the run, loaded registration count, invoice counts, latest error and completion time. A replacement worker can reclaim a processing lease after ten seconds on the database clock. A recorded retryable failure becomes eligible after two seconds. Both paths use the same run and preserve the committed student outcomes. For a VERIFIED term, the worker resumes from the existing work set without calling Enrollment again. It records SUCCESS only when the durable outcomes cover the verified students and no DRAFT or pending student remains. Empty runs use the same completion check.

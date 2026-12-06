@@ -41,6 +41,11 @@
         <resources>
             <resource><directory>src/main/resources</directory></resource>
             <resource>
+                <directory>${maven.multiModuleProjectDirectory}/infra/rabbitmq</directory>
+                <targetPath>rabbitmq</targetPath>
+                <includes><include>definitions.json</include></includes>
+            </resource>
+            <resource>
                 <directory>${maven.multiModuleProjectDirectory}/contracts/json-schema</directory>
                 <targetPath>event-schemas</targetPath>
                 <includes>
