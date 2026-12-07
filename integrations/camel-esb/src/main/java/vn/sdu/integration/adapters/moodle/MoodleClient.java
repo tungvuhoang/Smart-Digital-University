@@ -230,5 +230,9 @@ public class MoodleClient {
             this.connectivityFailure = connectivityFailure;
             this.retryAfterSeconds = retryAfterSeconds;
         }
+
+        public boolean permanent() {
+            return nonretryable;
+        }
     }
 }

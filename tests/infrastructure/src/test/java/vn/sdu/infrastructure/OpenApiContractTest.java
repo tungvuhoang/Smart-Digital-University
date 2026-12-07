@@ -225,6 +225,65 @@ class OpenApiContractTest {
     }
 
     @Test
+    void integrationReplayRequiresACaseSensitiveBoundedKey() {
+        var doc = document("integration");
+        var post = doc.required("paths").required("/api/v1/integrations/tasks/{id}/replay").required("post");
+        var key = post.required("parameters").valueStream()
+                .filter(parameter -> "Idempotency-Key".equals(parameter.path("name").asString()))
+                .findFirst().orElseThrow();
+        assertEquals("header", key.required("in").asString());
+        assertTrue(key.required("required").asBoolean());
+        var keySchema = schema(doc, key.required("schema"));
+        for (String value : java.util.List.of("A", "a", "Ab_.:-0", "A".repeat(128))) {
+            assertValid(keySchema, JSON.valueToTree(value));
+        }
+        for (String value : java.util.List.of("", " ", "a/b", "a b", "é", "A".repeat(129))) {
+            assertInvalid(keySchema, JSON.valueToTree(value));
+        }
+        assertTrue(key.required("description").asString().contains("Case-sensitive"));
+    }
+
+    @Test
+    void mappingAndReconcileReasonsUseUnicodeCharacterBoundaries() {
+        var doc = document("integration");
+        var paths = doc.required("paths");
+        var mapping = paths.required("/api/v1/integrations/mappings/{entityType}/{internalId}").required("put");
+        var reconcile = paths.required("/api/v1/integrations/reconcile").required("post");
+        for (var operation : java.util.List.of(mapping, reconcile)) {
+            var body = operation.required("requestBody").required("content").required("application/json");
+            var reason = schema(doc, body.required("schema").required("properties").required("reason"));
+            for (String character : java.util.List.of("a", "\u1ebf", "\uD83D\uDE80")) {
+                assertValid(reason, JSON.valueToTree(character.repeat(999)));
+                assertValid(reason, JSON.valueToTree(character.repeat(1000)));
+                assertInvalid(reason, JSON.valueToTree(character.repeat(1001)));
+            }
+            assertInvalid(reason, JSON.valueToTree(""));
+        }
+    }
+
+    @Test
+    void integrationAuditReasonsRejectNulAndPreserveMappingWhitespaceRules() {
+        var doc = document("integration");
+        var paths = doc.required("paths");
+        var mapping = paths.required("/api/v1/integrations/mappings/{entityType}/{internalId}").required("put");
+        var replay = paths.required("/api/v1/integrations/tasks/{id}/replay").required("post");
+        var reconcile = paths.required("/api/v1/integrations/reconcile").required("post");
+        for (var operation : java.util.List.of(mapping, replay, reconcile)) {
+            var reason = schema(doc, operation.at("/requestBody/content/application~1json/schema/properties/reason"));
+            for (String value : java.util.List.of("\0", "a\0b", "\u1ebf\0\uD83D\uDE80")) {
+                assertInvalid(reason, JSON.valueToTree(value));
+            }
+            for (String value : java.util.List.of(" \t\n", "\u001c\u2003\u3000\n")) {
+                if (operation == mapping) assertInvalid(reason, JSON.valueToTree(value));
+                else assertValid(reason, JSON.valueToTree(value));
+            }
+            for (String value : java.util.List.of(" \u1ebf\n", "\u00a0", "\u2007", "\u202f", "\uD83D\uDE80")) {
+                assertValid(reason, JSON.valueToTree(value));
+            }
+        }
+    }
+
+    @Test
     void internalInvoiceOwnershipDistinguishesPaidTimestamps() {
         var doc = document("billing");
         var content = doc.required("paths").required("/internal/v1/invoices/{id}/ownership").required("get")

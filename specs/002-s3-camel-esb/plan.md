@@ -18,6 +18,8 @@ Activate the Camel and Legacy SOAP modules. Establish local persistence and auth
 | Evidence | Real PostgreSQL and RabbitMQ Testcontainers for each execution task. Actual Keycloak for role/security checks. Real Moodle and the independent SOAP simulator for their acceptance gates. Contract/fault fixtures only for specifically controlled responses or deterministic timing. |
 | Governance | Amendments S3-D01–D03 and S3-C01/C02 are recorded in Constitution 2.3.0, SDD and OpenAPI as applicable. Batch boundaries are proposed, require separate Project Owner instructions and have root checkpoints. |
 
+The Project Owner approved splitting Batch 5 on 2026-12-07. Batch 5A covers T-071 and ends with root clean verification. Batch 5B covers T-072, requires verified completion of Batch 5A and needs a separate execution instruction. Batch 5B has its own root clean verification checkpoint.
+
 ## Project structure and canonical interfaces
 
 - `integrations/camel-esb/` owns the ten meaningful Camel routes in SDD §21.1, application workflows, local Flyway, security and observability. `external/legacy-accounting-soap/` owns generated contract binding, SOAP server and its Flyway migrations. Reuse `tests/infrastructure/` fixtures and validation patterns, and `reference-migrations/` only where the existing verification harness needs reference copies.

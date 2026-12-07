@@ -11,6 +11,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import static org.springframework.http.HttpMethod.*;
 
@@ -20,6 +22,21 @@ class S1GatewayRoutes {
     private static final List<String> ACADEMIC = List.of("ACADEMIC_ADMIN");
     private static final List<String> FINANCE = List.of("FINANCE_ADMIN");
     private static final List<String> CATALOG_READERS = List.of("STUDENT", "ACADEMIC_ADMIN");
+    private static final List<String> SYSTEM = List.of("SYSTEM_ADMIN");
+
+    private static final List<PublicRoute> INTEGRATION_ROUTES = List.of(
+            new PublicRoute("getRegistrationSyncStatus", Owner.INTEGRATION, GET,
+                    "/api/v1/registrations/{id}/sync-status", List.of("STUDENT", "SYSTEM_ADMIN")),
+            new PublicRoute("getInvoiceSyncStatus", Owner.INTEGRATION, GET,
+                    "/api/v1/invoices/{id}/sync-status", List.of("STUDENT", "FINANCE_ADMIN", "SYSTEM_ADMIN")),
+            new PublicRoute("listIntegrationTasks", Owner.INTEGRATION, GET, "/api/v1/integrations/tasks", SYSTEM),
+            new PublicRoute("getIntegrationTask", Owner.INTEGRATION, GET, "/api/v1/integrations/tasks/{id}", SYSTEM),
+            new PublicRoute("replayIntegrationTask", Owner.INTEGRATION, POST, "/api/v1/integrations/tasks/{id}/replay", SYSTEM),
+            new PublicRoute("listMappings", Owner.INTEGRATION, GET, "/api/v1/integrations/mappings", SYSTEM),
+            new PublicRoute("putMapping", Owner.INTEGRATION, PUT,
+                    "/api/v1/integrations/mappings/{entityType}/{internalId}", SYSTEM),
+            new PublicRoute("listDeadMessages", Owner.INTEGRATION, GET, "/api/v1/integrations/dead-messages", SYSTEM),
+            new PublicRoute("scheduleReconciliation", Owner.INTEGRATION, POST, "/api/v1/integrations/reconcile", SYSTEM));
 
     static final List<PublicRoute> ROUTES = List.of(
             new PublicRoute("putFeePolicy", Owner.BILLING, PUT, "/api/v1/admin/terms/{id}/fee-policy", FINANCE),
@@ -50,8 +67,9 @@ class S1GatewayRoutes {
     @Bean
     @Profile("s1")
     RouteLocator s1Routes(RouteLocatorBuilder builder, Environment environment) {
+        var publicRoutes = enabledRoutes(environment);
         var upstreams = new EnumMap<Owner, URI>(Owner.class);
-        for (Owner owner : Owner.values()) {
+        for (Owner owner : publicRoutes.stream().map(PublicRoute::owner).distinct().toList()) {
             String key = "SDU_GATEWAY_" + owner.name() + "_BASE_URL";
             var uri = URI.create(environment.getRequiredProperty(key));
             if (!("http".equals(uri.getScheme()) || "https".equals(uri.getScheme())) || uri.getHost() == null
@@ -63,12 +81,21 @@ class S1GatewayRoutes {
         }
 
         var routes = builder.routes();
-        for (int index = 0; index < ROUTES.size(); index++) {
-            var route = ROUTES.get(index);
+        for (int index = 0; index < publicRoutes.size(); index++) {
+            var route = publicRoutes.get(index);
             int order = index;
             routes.route(route.id(), spec -> {
                 var target = spec.order(order).method(route.method()).and().path(false, route.path())
-                        .filters(filters -> filters.removeRequestHeader("X-Student-Id"));
+                        .filters(filters -> {
+                            filters.removeRequestHeader("X-Student-Id");
+                            if (route.owner() == Owner.INTEGRATION) {
+                                filters.filter((exchange, chain) -> chain.filter(exchange).onErrorResume(
+                                        S1GatewayRoutes::integrationUnavailable, failure ->
+                                                GatewaySecurity.error(exchange, HttpStatus.SERVICE_UNAVAILABLE,
+                                                        "DEPENDENCY_UNAVAILABLE")));
+                            }
+                            return filters;
+                        });
                 if (!GET.equals(route.method())) target.metadata("response-timeout", 7_000);
                 return target.uri(upstreams.get(route.owner()));
             });
@@ -76,12 +103,28 @@ class S1GatewayRoutes {
         return routes.build();
     }
 
+    static List<PublicRoute> enabledRoutes(Environment environment) {
+        return environment.containsProperty("SDU_GATEWAY_INTEGRATION_BASE_URL")
+                ? java.util.stream.Stream.concat(ROUTES.stream(), INTEGRATION_ROUTES.stream()).toList()
+                : ROUTES;
+    }
+
+    private static boolean integrationUnavailable(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.io.IOException || cause instanceof java.util.concurrent.TimeoutException
+                    || cause instanceof io.netty.handler.timeout.ReadTimeoutException
+                    || cause instanceof ResponseStatusException status
+                    && (status.getStatusCode().value() == 504 || status.getStatusCode().value() == 502)) return true;
+        }
+        return false;
+    }
+
     @Bean
     HttpClientCustomizer disableGatewayTransportRetry() {
         return client -> client.disableRetry(true);
     }
 
-    enum Owner { STUDENT, CATALOG, ENROLLMENT, BILLING }
+    enum Owner { STUDENT, CATALOG, ENROLLMENT, BILLING, INTEGRATION }
 
     record PublicRoute(String id, Owner owner, HttpMethod method, String path, List<String> roles) {}
 }

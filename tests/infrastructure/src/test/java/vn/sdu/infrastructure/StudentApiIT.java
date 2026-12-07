@@ -750,7 +750,7 @@ class StudentApiIT {
             return JSON.readTree(result.body());
         }
 
-        private UUID seedOpenSection(Connection db) throws Exception {
+        static UUID seedOpenSection(Connection db) throws Exception {
             UUID term = UUID.randomUUID(), section = UUID.randomUUID(), course = UUID.randomUUID();
             var now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS).atOffset(ZoneOffset.UTC);
             var open = now.minusMinutes(1);
@@ -784,12 +784,12 @@ class StudentApiIT {
             return section;
         }
 
-        private String hash(Map<?, ?> data) throws Exception {
+        private static String hash(Map<?, ?> data) throws Exception {
             var canonical = new org.erdtman.jcs.JsonCanonicalizer(JSON.writeValueAsString(data)).getEncodedUTF8();
             return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(canonical));
         }
 
-        private void sql(Connection db, String query, Object... parameters) throws Exception {
+        private static void sql(Connection db, String query, Object... parameters) throws Exception {
             try (var statement = db.prepareStatement(query)) {
                 for (int index = 0; index < parameters.length; index++) statement.setObject(index + 1, parameters[index]);
                 assertEquals(1, statement.executeUpdate());

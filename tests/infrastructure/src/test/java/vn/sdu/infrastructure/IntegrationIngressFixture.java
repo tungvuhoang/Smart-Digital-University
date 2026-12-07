@@ -96,6 +96,12 @@ final class IntegrationIngressFixture implements AutoCloseable {
         }
     }
 
+    String origin() throws Exception {
+        var port = java.util.regex.Pattern.compile("Netty started on port (\\d+)").matcher(Files.readString(output));
+        if (!port.find()) throw new AssertionError("Missing ESB HTTP port in " + output);
+        return "http://localhost:" + port.group(1);
+    }
+
     static ObjectNode event(String name) {
         return (ObjectNode) JSON.readTree(ROOT.resolve("contracts/examples/" + name + "-v1.json").toFile());
     }

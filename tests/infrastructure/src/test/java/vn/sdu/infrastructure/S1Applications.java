@@ -121,6 +121,13 @@ final class S1Applications implements AutoCloseable {
         return launch(command, log);
     }
 
+    Map<String, String> integrationIdentity() {
+        return Map.of("SDU_INTEGRATION_ISSUER", issuer, "SDU_INTEGRATION_ISSUER_CA", ca().toString(),
+                "SDU_INTEGRATION_JWKS_URI", issuer + "/protocol/openid-connect/certs",
+                "SDU_INTEGRATION_TOKEN_URI", foundation.origin() + "/realms/sdu/protocol/openid-connect/token",
+                "SDU_INTEGRATION_CLIENT_SECRET_FILE", serviceSecret("integration").toString());
+    }
+
     List<Path> logs() {
         return applications.stream().map(Application::log).toList();
     }

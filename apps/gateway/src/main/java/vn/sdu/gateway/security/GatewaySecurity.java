@@ -40,7 +40,8 @@ import reactor.netty.http.client.HttpClient;
 @EnableWebFluxSecurity
 class GatewaySecurity {
     @Bean
-    SecurityWebFilterChain gatewayFilterChain(ServerHttpSecurity http, CorsConfigurationSource cors) {
+    SecurityWebFilterChain gatewayFilterChain(ServerHttpSecurity http, CorsConfigurationSource cors,
+                                              org.springframework.core.env.Environment environment) {
         var roles = new ReactiveJwtAuthenticationConverter();
         roles.setJwtGrantedAuthoritiesConverter(jwt -> {
             Map<String, Object> claims = jwt.getClaimAsMap("realm_access");
@@ -61,7 +62,7 @@ class GatewaySecurity {
                         .accessDeniedHandler((exchange, failure) -> error(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(access -> {
                     access.pathMatchers("/internal", "/internal/**").denyAll();
-                    for (var route : S1GatewayRoutes.ROUTES) {
+                    for (var route : S1GatewayRoutes.enabledRoutes(environment)) {
                         access.pathMatchers(route.method(), route.path())
                                 .hasAnyAuthority(route.roles().toArray(String[]::new));
                     }

@@ -294,13 +294,13 @@ class AccountingAdapterIT {
                 """.formatted(NS, code)));
     }
 
-    private static Map<String, String> settings(String endpoint, Path password) {
+    static Map<String, String> settings(String endpoint, Path password) {
         return Map.of("SDU_INTEGRATION_WORKER_ENABLED", "true", "SDU_ACCOUNTING_SOAP_URL", endpoint,
                 "SDU_ACCOUNTING_SOAP_USER", AccountingSimulatorFixture.USER, "SDU_ACCOUNTING_SOAP_PASSWORD_FILE",
                 password.toString());
     }
 
-    private static void waitForStatus(IntegrationIngressFixture esb, UUID payment, String status, String code)
+    static void waitForStatus(IntegrationIngressFixture esb, UUID payment, String status, String code)
             throws Exception {
         String resource = payment.toString();
         try {

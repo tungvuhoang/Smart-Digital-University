@@ -454,9 +454,12 @@ paths:
           name: "Idempotency-Key"
           in: "header"
           required: true
+          description: "Case-sensitive replay idempotency key."
           schema:
             type: "string"
             minLength: 1
+            maxLength: 128
+            pattern: '^[A-Za-z0-9\_.:-]{1,128}$'
       requestBody:
         required: true
         content:
@@ -470,6 +473,8 @@ paths:
                   type: "string"
                   minLength: 1
                   maxLength: 1000
+                  not:
+                    pattern: '\u0000'
             example:
               reason: "Verified missing Moodle course mapping"
       responses:
@@ -712,6 +717,10 @@ paths:
                 reason:
                   type: "string"
                   minLength: 1
+                  maxLength: 1000
+                  not:
+                    pattern: '\u0000'
+                  pattern: '[^\u0009-\u000D\u001C-\u0020\u1680\u2000-\u2006\u2008-\u200A\u2028-\u2029\u205F\u3000]'
             example:
               externalId: 42
               reason: "Verified Moodle test instance mapping"
@@ -951,6 +960,9 @@ paths:
                 reason:
                   type: "string"
                   minLength: 1
+                  maxLength: 1000
+                  not:
+                    pattern: '\u0000'
             example:
               target: "MOODLE"
               resourceKey: "10000000-0000-4000-8000-000000000001:30000000-0000-4000-8000-000000000001"

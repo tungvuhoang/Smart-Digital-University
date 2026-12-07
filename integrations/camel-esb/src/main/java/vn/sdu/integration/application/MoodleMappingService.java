@@ -7,6 +7,7 @@ import vn.sdu.integration.adapters.moodle.MoodleClient;
 import vn.sdu.integration.adapters.persistence.MoodleMappingStore;
 import vn.sdu.integration.adapters.persistence.MoodleMappingStore.Entity;
 import vn.sdu.integration.adapters.persistence.MoodleMappingStore.Mapping;
+import vn.sdu.integration.domain.AuditReason;
 
 @Service
 @ConditionalOnProperty(name = "MOODLE_BASE_URL")
@@ -22,9 +23,11 @@ public class MoodleMappingService {
     public Mapping put(Entity entity, UUID internalId, long externalId, Long ifMatch, String actor, String reason,
                        UUID correlationId) {
         if (externalId < 1 || externalId > 9_007_199_254_740_991L || actor.isBlank() || actor.length() > 500
-                || reason.isBlank() || reason.length() > 1000 || (ifMatch != null && ifMatch < 1)) {
+                || !AuditReason.valid(reason) || reason.isBlank()
+                || (ifMatch != null && ifMatch < 1)) {
             throw new IllegalArgumentException("Invalid Moodle mapping command");
         }
+        store.checkPrecondition(remote.instance(), entity, internalId, ifMatch);
         switch (entity) {
             case STUDENT -> remote.verifyUser(externalId);
             case SECTION -> remote.verifyCourse(externalId);

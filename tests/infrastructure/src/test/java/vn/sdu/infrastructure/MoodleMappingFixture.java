@@ -35,12 +35,13 @@ public final class MoodleMappingFixture {
                             put.invoke(service, entity, UUID.fromString(input.required("id").asString()),
                                     input.required("externalId").asLong(),
                                     input.has("version") ? input.required("version").asLong() : null,
-                                    "user:fixture-system-admin", "Verified fixture",
+                                    "user:fixture-system-admin", input.required("reason").asString(),
                                     UUID.fromString(input.required("correlationId").asString()));
                             result = "VERIFIED";
                         } catch (InvocationTargetException failure) {
                             var cause = failure.getCause();
-                            if (!cause.getClass().getName().startsWith("vn.sdu.integration.")) throw failure;
+                            if (!(cause instanceof IllegalArgumentException)
+                                    && !cause.getClass().getName().startsWith("vn.sdu.integration.")) throw failure;
                             result = cause.getMessage();
                         }
                         var temporary = file.resolveSibling(file.getFileName() + ".tmp");

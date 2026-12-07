@@ -25,3 +25,15 @@ Project Owner approved FAILED → FAILED_NONRETRYABLE only when authoritative ca
 Project Owner confirmed that a successful historical task retains SUCCESS after a newer desired version. Apply stale supersession only to tasks that have not completed successfully and only via allowed transitions. Reject stale replay with STALE_INTEGRATION_TASK regardless of task status and prevent stale remote mutation. Historical task lists and details retain SUCCESS, while the historical registration sync view reports SUPERSEDED. Obsolescence alone changes neither latest target state nor its status event. Verified drift may reopen only the current successful task under §9.7.
 
 Constitution 2.3.0 records the approved state machine. These approvals are design decisions. Runtime evidence and execution batch authorization follow the existing [Fast-track governance](adr-fast-track-development.md).
+
+## T-071 replay header contract correction
+
+On 2026-12-07, the Project Owner approved aligning the canonical Integration OpenAPI replay header with SDD §14.1. The required, case-sensitive `Idempotency-Key` is a string with a length of 1 through 128 and pattern `^[A-Za-z0-9\_.:-]{1,128}$`. The PostgreSQL constraint already enforces the same character set and length. The existing replay rules and Batch 5A verification checkpoints apply. [SDD §14.1](../sdd/SDD-v2.0.md#141-required-header)
+
+## T-071 mapping and reconcile reason length
+
+On 2026-12-07, the Project Owner approved `maxLength: 1000` for the required `reason` in the canonical Mapping PUT and Reconcile POST request schemas. Count Unicode code points. Reject values above the limit before mutation and persist the full valid reason with the audit in the same transaction. The existing `integration_audit.reason VARCHAR(1000)` supports the approved limit. [SDD §10.9](../sdd/SDD-v2.0.md#109-integration_db) · [SDD §27.9](../sdd/SDD-v2.0.md#279-audit)
+
+## T-071 audit reason character validation
+
+The Project Owner approved rejecting U+0000 in Replay, Mapping and Reconcile reasons before any mutation or remote call. Mapping retains the Java 21 whitespace definition used by `String.isBlank()`. It includes Unicode spaces such as U+2003 and U+3000 and excludes no-break spaces U+00A0, U+2007 and U+202F. The Integration OpenAPI expresses the same set explicitly. Replay and Reconcile retain their nonempty string rule. Persist accepted reasons verbatim in the existing audit transaction.

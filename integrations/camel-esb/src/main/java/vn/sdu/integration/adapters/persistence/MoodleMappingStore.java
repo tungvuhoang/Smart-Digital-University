@@ -25,6 +25,14 @@ public class MoodleMappingStore {
     }
 
     Pair lockVerifiedPair(String instance, String payload) {
+        return verifiedPair(instance, payload, true);
+    }
+
+    public Pair verifiedPair(String instance, String payload) {
+        return verifiedPair(instance, payload, false);
+    }
+
+    private Pair verifiedPair(String instance, String payload, boolean lock) {
         var data = EventJson.JSON.readTree(payload);
         var student = UUID.fromString(data.required("studentId").asString());
         var section = UUID.fromString(data.required("sectionId").asString());
@@ -33,8 +41,8 @@ public class MoodleMappingStore {
                 FROM external_mappings
                 WHERE target_instance_id=? AND status='VERIFIED' AND verified_at IS NOT NULL
                   AND ((entity_type='SECTION' AND internal_id=?) OR (entity_type='STUDENT' AND internal_id=?))
-                ORDER BY entity_type FOR UPDATE
-                """, (row, index) -> new Mapping(row.getObject(1, UUID.class), row.getLong(2), row.getLong(3),
+                ORDER BY entity_type
+                """ + (lock ? " FOR UPDATE" : ""), (row, index) -> new Mapping(row.getObject(1, UUID.class), row.getLong(2), row.getLong(3),
                 row.getObject(4, OffsetDateTime.class), row.getObject(5, OffsetDateTime.class)),
                 instance, section, student);
         return verified.size() == 2 ? new Pair(verified.get(1), verified.get(0)) : null;
@@ -55,18 +63,12 @@ public class MoodleMappingStore {
                                 String actor, String reason, UUID correlationId) {
         try {
             return transactions.execute(tx -> {
-                var previous = jdbc.query("""
-                        SELECT mapping_id,external_id,mapping_version,verified_at,first_remote_attempt_at
-                        FROM external_mappings WHERE target_instance_id=? AND entity_type=? AND internal_id=?
-                        FOR UPDATE
-                        """, row -> row.next() ? new Mapping(row.getObject(1, UUID.class), row.getLong(2), row.getLong(3),
-                        row.getObject(4, OffsetDateTime.class), row.getObject(5, OffsetDateTime.class)) : null,
-                        instance, entity.name(), internalId);
+                var previous = findMapping(instance, entity, internalId, true);
+                checkPrecondition(previous, ifMatch);
                 var verifiedAt = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
                 final UUID id;
                 final long version;
                 if (previous == null) {
-                    if (ifMatch != null) throw new Conflict("VERSION_MISMATCH");
                     id = UUID.randomUUID();
                     version = 1L;
                     jdbc.update("""
@@ -75,9 +77,6 @@ public class MoodleMappingStore {
                             VALUES (?,?,?,?,?,1,'VERIFIED',?,?,?)
                             """, id, instance, entity.name(), internalId, externalId, verifiedAt, verifiedAt, verifiedAt);
                 } else {
-                    if (ifMatch == null) throw new Conflict("PRECONDITION_REQUIRED");
-                    if (ifMatch != previous.version()) throw new Conflict("VERSION_MISMATCH");
-                    if (previous.frozenAt() != null) throw new Conflict("IMMUTABLE_RESOURCE");
                     id = previous.id();
                     version = Math.incrementExact(previous.version());
                     jdbc.update("""
@@ -96,6 +95,30 @@ public class MoodleMappingStore {
         } catch (DuplicateKeyException conflict) {
             throw new Conflict("MAPPING_CONFLICT");
         }
+    }
+
+    public void checkPrecondition(String instance, Entity entity, UUID internalId, Long ifMatch) {
+        checkPrecondition(findMapping(instance, entity, internalId, false), ifMatch);
+    }
+
+    private Mapping findMapping(String instance, Entity entity, UUID internalId, boolean lock) {
+        return jdbc.query("""
+                SELECT mapping_id,external_id,mapping_version,verified_at,first_remote_attempt_at
+                FROM external_mappings WHERE target_instance_id=? AND entity_type=? AND internal_id=?
+                """ + (lock ? " FOR UPDATE" : ""), row -> row.next()
+                ? new Mapping(row.getObject(1, UUID.class), row.getLong(2), row.getLong(3),
+                row.getObject(4, OffsetDateTime.class), row.getObject(5, OffsetDateTime.class)) : null,
+                instance, entity.name(), internalId);
+    }
+
+    private static void checkPrecondition(Mapping previous, Long ifMatch) {
+        if (previous == null) {
+            if (ifMatch != null) throw new Conflict("VERSION_MISMATCH");
+            return;
+        }
+        if (ifMatch == null) throw new Conflict("PRECONDITION_REQUIRED");
+        if (ifMatch != previous.version()) throw new Conflict("VERSION_MISMATCH");
+        if (previous.frozenAt() != null) throw new Conflict("IMMUTABLE_RESOURCE");
     }
 
     public enum Entity { STUDENT, SECTION }
