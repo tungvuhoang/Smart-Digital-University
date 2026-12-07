@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.stereotype.Repository;
@@ -22,14 +23,17 @@ public class WorkerStore {
     private final IntegrationStatusOutbox outbox;
     private final MoodleMappingStore mappings;
     private final String moodleInstance;
+    private final boolean accountingConfigured;
 
     public WorkerStore(JdbcTemplate jdbc, JdbcTransactionManager manager, IntegrationStatusOutbox outbox,
-                       MoodleMappingStore mappings, ObjectProvider<MoodleClient> moodle) {
+                       MoodleMappingStore mappings, ObjectProvider<MoodleClient> moodle,
+                       @Value("${SDU_ACCOUNTING_SOAP_URL:}") String accountingEndpoint) {
         this.jdbc = jdbc;
         this.outbox = outbox;
         this.mappings = mappings;
         var client = moodle.getIfAvailable();
         moodleInstance = client == null ? null : client.instance();
+        accountingConfigured = !accountingEndpoint.isBlank();
         transactions = new TransactionTemplate(manager);
         transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -43,11 +47,12 @@ public class WorkerStore {
                 WHERE t.target=? AND (s.lease_until IS NULL OR s.lease_until<=clock_timestamp())
                   AND ((t.status IN ('PENDING','RETRYING') AND t.task_id=s.active_task_id
                         AND t.next_attempt_at<=clock_timestamp()
-                        AND (s.remote_serialization_key IS NOT NULL OR (? AND t.target='MOODLE')))
+                        AND (s.remote_serialization_key IS NOT NULL OR (? AND t.target='ACCOUNTING')
+                            OR (? AND t.target='MOODLE')))
                      OR (t.status='PROCESSING' AND t.lease_until<=clock_timestamp()))
                 ORDER BY t.next_attempt_at,t.task_id LIMIT 50
                 """, (row, index) -> new Candidate(row.getObject(1, UUID.class), row.getObject(2, UUID.class)),
-                target, moodleInstance != null);
+                target, accountingConfigured, moodleInstance != null);
     }
 
     public Claim claim(Candidate candidate, String owner) {
@@ -74,7 +79,9 @@ public class WorkerStore {
             }
             boolean mappedTarget = moodleInstance != null && target.name().equals("MOODLE");
             Pair pair = mappedTarget ? mappings.lockVerifiedPair(moodleInstance, task.payload()) : null;
-            String remoteKey = mappedTarget ? (pair == null ? null : pair.remoteKey(moodleInstance)) : target.remoteKey();
+            String remoteKey = target.remoteKey();
+            if (mappedTarget) remoteKey = pair == null ? null : pair.remoteKey(moodleInstance);
+            if (accountingConfigured && "ACCOUNTING".equals(target.name())) remoteKey = target.resource();
             // The lease and deadline use database time after any mapping-row wait.
             now = now();
             if ((!expired && !List.of("PENDING", "RETRYING").contains(task.status()))
@@ -163,28 +170,46 @@ public class WorkerStore {
                 if ((localFailure ? current != null : !claim.mapping().sameIdentity(current))
                         || !live(locked.task().lease(), now) || !live(locked.target().lease(), now)) return;
             }
-            String status = switch (result.outcome()) {
+            var verified = result;
+            if ("ACCOUNTING".equals(claim.target()) && result.reference() != null
+                    && task.remoteReference() != null && !task.remoteReference().equals(result.reference())) {
+                verified = new Completion(Outcome.NONRETRYABLE, "ACCOUNTING_ACCEPTANCE_CONFLICT", Duration.ZERO, null);
+            }
+            String status = switch (verified.outcome()) {
                 case MATCHED -> "SUCCESS";
                 case NONRETRYABLE -> "FAILED_NONRETRYABLE";
                 case RETRYABLE -> exhausted ? "FAILED" : "RETRYING";
             };
             boolean retry = status.equals("RETRYING");
-            var due = retry ? now.plus(IntegrationRetry.delay(task.attempts(), result.retryFloor())) : now;
+            var due = retry ? now.plus(IntegrationRetry.delay(task.attempts(), verified.retryFloor())) : now;
             jdbc.update("""
                     UPDATE integration_tasks SET status=?,next_attempt_at=?,updated_at=?,completed_at=?,
                         last_error_code=?,error_category=?,remote_reference=COALESCE(?,remote_reference),
                         lease_owner=NULL,lease_until=NULL,claim_token=NULL WHERE task_id=?
-                    """, status, due, now, retry ? null : now, result.code(),
-                    result.outcome() == Outcome.MATCHED ? null : result.outcome().name(), result.reference(),
+                    """, status, due, now, retry ? null : now, verified.code(),
+                    verified.outcome() == Outcome.MATCHED ? null : verified.outcome().name(), verified.reference(),
                     claim.candidate().taskId());
-            publish(claim.candidate(), locked.target(), task, status, result.code(), now);
-            audit(claim.candidate(), task, "INTEGRATION_TASK_COMPLETED", status, result.code(), task.attempts(), now);
+            publish(claim.candidate(), locked.target(), task, status, verified.code(), now);
+            audit(claim.candidate(), task, "INTEGRATION_TASK_COMPLETED", status, verified.code(), task.attempts(), now);
+            if ("ACCOUNTING".equals(claim.target()) && accountingConflict(verified)) {
+                audit(claim.candidate(), task, "INTEGRATION_INTEGRITY_INCIDENT", status, verified.code(),
+                        task.attempts(), now);
+            }
             clearLease(claim.candidate().targetId(), claim.token());
-            if (result.outcome() == Outcome.MATCHED) {
+            if (verified.outcome() == Outcome.MATCHED) {
                 jdbc.update("UPDATE target_state SET last_verified_at=? WHERE target_state_id=?",
                         now, claim.candidate().targetId());
             }
         });
+    }
+
+    private static boolean accountingConflict(Completion result) {
+        if (result.outcome() != Outcome.NONRETRYABLE || result.code() == null) return false;
+        return switch (result.code()) {
+            case "ACCOUNTING_IDENTITY_CONFLICT", "ACCOUNTING_ACCEPTANCE_CONFLICT",
+                 "IDEMPOTENCY_CONFLICT", "INVOICE_ALREADY_POSTED" -> true;
+            default -> false;
+        };
     }
 
     private Locked validate(Claim claim) {
@@ -263,12 +288,12 @@ public class WorkerStore {
     private Task lockTask(Candidate candidate) {
         return jdbc.query("""
                 SELECT task_id,event_id,correlation_id,desired_version,status,attempts,retry_cycle,next_attempt_at,
-                    lease_until,claim_token,request_payload::text
+                    lease_until,claim_token,request_payload::text,remote_reference
                 FROM integration_tasks WHERE task_id=? FOR UPDATE
                 """, row -> row.next() ? new Task(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                 row.getObject(3, UUID.class), row.getLong(4), row.getString(5), row.getInt(6), row.getInt(7),
                 row.getObject(8, OffsetDateTime.class), row.getObject(9, OffsetDateTime.class),
-                row.getObject(10, UUID.class), row.getString(11)) : null, candidate.taskId());
+                row.getObject(10, UUID.class), row.getString(11), row.getString(12)) : null, candidate.taskId());
     }
 
     private OffsetDateTime now() {
@@ -294,7 +319,7 @@ public class WorkerStore {
                           OffsetDateTime lease, UUID token) {}
 
     private record Task(UUID id, UUID event, UUID correlation, long version, String status, int attempts, int retryCycle,
-                        OffsetDateTime due, OffsetDateTime lease, UUID token, String payload) {}
+                        OffsetDateTime due, OffsetDateTime lease, UUID token, String payload, String remoteReference) {}
 
     private record Locked(Target target, Task task, OffsetDateTime now) {}
 }

@@ -88,7 +88,13 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
                     return;
                 }
                 result = request(claim, "mutation");
-                if (result.required("outcome").asString().equals("MATCHED")) result = request(claim, "readback");
+                if (matched(result)) {
+                    var accepted = result;
+                    result = request(claim, "readback");
+                    if ("ACCOUNTING".equals(claim.target()) && accepted.hasNonNull("reference")) {
+                        result = compareAccountingAcceptance(accepted, result);
+                    }
+                }
             }
             connectivityFailure = result.path("connectivityFailure").asBoolean(false);
             store.complete(claim, completion(result));
@@ -121,6 +127,23 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
 
     private static boolean mismatch(JsonNode result) {
         return "MISMATCH".equals(result.required("outcome").asString());
+    }
+
+    private static boolean matched(JsonNode result) {
+        return "MATCHED".equals(result.required("outcome").asString());
+    }
+
+    private static JsonNode compareAccountingAcceptance(JsonNode submitted, JsonNode verified) {
+        if (matched(verified)) {
+            if (submitted.path("reference").equals(verified.path("reference"))
+                    && submitted.path("acceptedAt").equals(verified.path("acceptedAt"))) return verified;
+            return EventJson.JSON.createObjectNode().put("outcome", "NONRETRYABLE")
+                    .put("code", "ACCOUNTING_ACCEPTANCE_CONFLICT");
+        }
+        if ("NONRETRYABLE".equals(verified.required("outcome").asString())) return verified;
+        var retry = EventJson.JSON.createObjectNode();
+        verified.properties().forEach(property -> retry.set(property.getKey(), property.getValue()));
+        return retry.put("reference", submitted.required("reference").asString());
     }
 
     private static Completion completion(JsonNode reply) {

@@ -1,6 +1,6 @@
 # Tasks — Sprint S3 Apache Camel ESB
 
-**Batch 3 verified** · T-062–T-068 PASS · Separate Project Owner execution instruction required per batch.
+**Batch 4 verified** · T-062–T-070 PASS · Separate Project Owner execution instruction required per batch.
 
 [Specification](spec.md) · [Plan](plan.md) · [ADR](../../docs/adr/sdd-v2.0-s3-camel-esb-decisions.md) · [SDD](../../docs/sdd/SDD-v2.0.md) · [Fast-track](../../docs/adr/adr-fast-track-development.md)
 
@@ -30,8 +30,8 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 4 — Independent simulator and SOAP adapter
 
-- [ ] T-069 [US2] Activate `external/legacy-accounting-soap` with local CXF-generated service, separate Flyway ledger and configured endpoint/authentication. Gate `SoapContractTest`, `AccountingSimulatorIT` and DB isolation suite. AC serve both SOAP 1.1 operations, validate packaged WSDL/XSD and reject invalid XML/namespace/envelope or unsafe resolution. Persist immutable ledger keyed by paymentId with unique invoiceId, checked amount and exact paidAt hash, reference and committed acceptance time. Assert concurrent duplicate stability, original acceptance after response loss, typed faults and independent process/network/credentials. Depends Batch 3 PASS. FR-S3-04/10.
-- [ ] T-070 [US2] Implement `sdu-accounting-submit-payment` and `sdu-accounting-payment-status` in ESB. Gate `AccountingAdapterIT` with the independent simulator and constrained fault variants. AC map actual PaymentRecorded and use unchanged paymentId/invoiceId/amount/paidAt. Read before submission; distinguish NOT_FOUND, complete matching POSTED and semantic conflict; require the original accepted identity/reference and classify faults independent of HTTP. Bad responses never mark SUCCESS. Exercise outage and restart while authoritative Billing remains PAID, and duplicate/transient recovery with one ledger row. Depends T-069 healthy simulator gate. FR-S3-04/05/07/09/10.
+- [x] T-069 [US2] Activate `external/legacy-accounting-soap` with local CXF-generated service, separate Flyway ledger and configured endpoint/authentication. Gate `SoapContractTest`, `AccountingSimulatorIT` and DB isolation suite. AC serve both SOAP 1.1 operations, validate packaged WSDL/XSD and reject invalid XML/namespace/envelope or unsafe resolution. Persist immutable ledger keyed by paymentId with unique invoiceId, checked amount and exact paidAt hash, reference and committed acceptance time. Assert concurrent duplicate stability, original acceptance after response loss, typed faults and independent process/network/credentials. Depends Batch 3 PASS. FR-S3-04/10.
+- [x] T-070 [US2] Implement `sdu-accounting-submit-payment` and `sdu-accounting-payment-status` in ESB. Gate `AccountingAdapterIT` with the independent simulator and constrained fault variants. AC map actual PaymentRecorded and use unchanged paymentId/invoiceId/amount/paidAt. Read before submission; distinguish NOT_FOUND, complete matching POSTED and semantic conflict; require the original accepted identity/reference and classify faults independent of HTTP. Bad responses never mark SUCCESS. Exercise outage and restart while authoritative Billing remains PAID, and duplicate/transient recovery with one ledger row. Depends T-069 healthy simulator gate. FR-S3-04/05/07/09/10.
 
 ## Batch 5 — Authorized status, replay and reconciliation
 
