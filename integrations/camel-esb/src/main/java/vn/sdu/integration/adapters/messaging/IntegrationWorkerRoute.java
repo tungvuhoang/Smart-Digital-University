@@ -2,6 +2,7 @@ package vn.sdu.integration.adapters.messaging;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -75,6 +76,10 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
                 store.complete(claim, Completion.EXHAUSTED);
                 return;
             }
+            if (claim.mappingMissing()) {
+                store.complete(claim, Completion.MAPPING_MISSING);
+                return;
+            }
             if (!store.debit(claim)) return;
             var result = request(claim, "readback");
             if (mismatch(result)) {
@@ -106,11 +111,12 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
     }
 
     private JsonNode request(Claim claim, String operation) {
+        var headers = new HashMap<String, Object>(Map.of("resourceKey", claim.resourceKey(),
+                "remoteSerializationKey", claim.remoteKey(), "desiredVersion", claim.version(),
+                "claimToken", claim.token(), "taskId", claim.candidate().taskId()));
+        if (claim.mapping() != null) headers.put("moodleMapping", claim.mapping());
         return camel.requestBodyAndHeaders(endpoint(claim.target(), operation) + "?block=false",
-                EventJson.JSON.readTree(claim.payload()),
-                Map.of("resourceKey", claim.resourceKey(), "remoteSerializationKey", claim.remoteKey(),
-                        "desiredVersion", claim.version(), "claimToken", claim.token(),
-                        "taskId", claim.candidate().taskId()), JsonNode.class);
+                EventJson.JSON.readTree(claim.payload()), headers, JsonNode.class);
     }
 
     private static boolean mismatch(JsonNode result) {
@@ -124,7 +130,7 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
         if (outcome != Outcome.MATCHED && (code == null || !code.matches("[A-Z0-9_]{1,100}"))) {
             throw new IllegalArgumentException("Invalid integration result code");
         }
-        var floor = Duration.ofSeconds(Math.max(0, reply.path("retryAfterSeconds").asInt(0)));
+        var floor = Duration.ofSeconds(Math.max(0, reply.path("retryAfterSeconds").asLong(0)));
         return new Completion(outcome, code, floor, reply.path("reference").asString(null));
     }
 

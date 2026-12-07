@@ -1,5 +1,35 @@
 # Bằng chứng thực thi SDU
 
+## S3 Batch 3 — PASS · 2026-12-07
+
+Root `.\mvnw.cmd -B -ntp clean verify` lượt chạy lại từ 03:29:02 tới 04:45:45 (UTC+07:00) exit 0, reactor **10/10**. **367/367 PASS** từ 86 báo cáo XML, gồm 53 unit và 314 IT. Failure, error và skip đều bằng 0. S0GateTest, S1GateTest, S2GateTest và `require-smoke-test-results` đạt. Log, exit code và XML summary tại `logs/s3-batch-3/root-verify.*`.
+
+Lượt root đầu dừng với exit 1 sau `CoreAcceptanceIT.healthy50ConcurrentRegistrations`. Báo cáo ghi 257 ca, 1 failure và 0 error/skip. K6 ghi 50/50 accepted, 0 unexpected failures và p95 2998,25 ms, vượt ngưỡng dưới 2000 ms. Last-seat đạt đúng một accepted trên 100. Baseline Batch 2 ghi healthy p95 1734,25 ms. Hai lượt giữ cùng oracle và cấu hình test. Bằng chứng lượt lỗi tại `logs/s3-batch-3/root-first-failed.*`.
+
+Sau khi các ca Moodle thật đã đạt, tạm dừng riêng hai container Moodle để tái lập điều kiện chạy root của baseline. Chạy lại `CoreAcceptanceIT#healthy50ConcurrentRegistrations` bằng Maven với Testcontainers thật, exit 0, **31/31 PASS**, tại `logs/s3-batch-3/root-perf-recheck.*`. K6 đo p95 1574,25 ms, đủ 50 accepted và 0 unexpected failures. Code core, cấu hình test và ngưỡng giữ nguyên. Root chạy lại với hai container Moodle tạm dừng, giữ nguyên hai volumes.
+
+`CoreAcceptanceIT` trong lượt root chạy lại đạt 2/2 với healthy p95 1573,8 ms và kết quả last-seat đúng một accepted. Sau root, hai container Moodle khởi động lại từ volumes hiện có. `t067-runtime-restored` exit 0, xác minh đủ năm REST functions, hai course, đúng role/student fixture và kết quả thiếu quyền. Dừng sau T-068.
+
+## T-068 — PASS · 2026-12-07
+
+- Đã viết oracle trước adapter. Lượt `t068-red` exit 1 vì worker baseline chưa đồng bộ Moodle. Lượt `t068-esb` đóng gói module exit 0. Lượt `t068-adapter-first` exit 0, **7/7 PASS** gồm 2 Moodle contract, 2 FoundationSmokeIT và 3 MoodleAdapterIT với PostgreSQL/RabbitMQ thật. Log, exit code và XML summary tại `logs/s3-batch-3/`.
+- Targeted bước đầu đã kiểm chứng freeze trước form POST, một logical attempt cho cả lượt, read-back sau mutation, lỗi mapping thiếu có thể quan sát và từ chối xác nhận vắng mặt với kết quả lọc theo quyền. Mapping race, AT qua Moodle thật và root checkpoint đang chờ.
+- `t068-real-core` quan sát AT-14/15 thành công trên Moodle thật với Enrollment và RabbitMQ. Lượt kết thúc exit 1 trong ca outage vì harness đọc sai endpoint Enrollment và client kiểm tra giữ kết nối từ trước restart. Đã chuyển assertion sang danh sách đăng ký của chủ sở hữu và xác minh Moodle sẵn sàng bằng read-back sau restart. Các lượt targeted bên dưới đã kiểm chứng lại cả hai luồng.
+- `t068-targeted` exit 0, **50/50 PASS**, gồm 30 unit, 2 FoundationSmokeIT, 5 IntegrationWorkerIT, 7 MoodleAdapterIT, 2 MoodleMappingIT và 4 MoodleRuntimeAcceptance. Moodle thật xác nhận AT-14/15, AT-16/83, AT-17/114, AT-26/134, AT-85 và AT-135. Đã kiểm tra lỗi profile/course không tồn tại (AT-81), Retry-After (AT-80), JSON null và exception HTTP 200 (AT-77–79), uniqueness (AT-82) và race freeze (AT-153). Lượt này cũng giữ hồi quy lease, attempt budget và breaker của T-066.
+- Bản ESB cuối build exit 0. `t068-targeted-final` exit 0, **17/17 PASS**, gồm 2 contract unit và 15 IT, 0 failure/error/skip. Chạy lại đủ bốn ca Moodle thật với adapter đòi hỏi `confirmed` và `suspended`. Remote mutation giữ lease/token/version đúng, mapping freeze commit trước request và tránh mutation lặp sau timeout/crash. AT-87 phần reconciliation/drift thuộc T-072. Bằng chứng tại `logs/s3-batch-3/t068-targeted-final.*`.
+- Diff gồm `MoodleClient`, ba Camel routes Moodle, `MoodleMappingStore`, `MoodleMappingService`, tích hợp với `WorkerStore` và worker route hiện hữu, cùng các oracle trong `tests/infrastructure`. Cùng transaction chứa fence và freeze, network ở ngoài transaction. Hoàn tất sau [root verification của Batch 3](#s3-batch-3--pass--2026-12-07).
+
+## T-067 — PASS · 2026-12-07
+
+- HEAD `f7aaa43`, working tree sạch trước triển khai. Hai bản Constitution 2.3.0 có cùng SHA-256 `c679cb799b7d53171a6f7992d70286b53f5d318749cfa9e89b2e2d719c922572`. Batch 2 đã root-verified 358/358.
+- Docker Desktop 4.100.1, Linux Engine 29.9.3, 16 CPU và 15,53 GiB RAM. Trước khi khởi tạo, ổ C còn 19,48 GB, ổ D còn 93,69 GB và không có container hiện hữu. Compose Moodle dùng project, network, database và volume riêng. Giữ nguyên các volumes hiện hữu.
+- Oracle REST chạy trước bootstrap, exit 1 do chưa có fixture manifest. Maven `.\mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=FoundationSmokeIT clean integration-test failsafe:verify` exit 0. **32/32 PASS** gồm 30 unit (2 Moodle contract) và 2 smoke IT trên PostgreSQL 16.11/RabbitMQ 4.1.4 thật. Failure/error/skip đều bằng 0. Log và XML tại `logs/s3-batch-3/t067-targeted.*`.
+- Diff trong `infra/moodle/` cho Compose, nguồn pin, bootstrap quyền và fixture, oracle REST. PHP 8.3.37 có pgsql, intl, mbstring, curl, zip, sodium, gd, xml, soap cùng `max_input_vars=5000`. Compose config, kiểm tra cú pháp PHP và khởi tạo thành công. Bootstrap gặp lỗi bind-mount lồng trong thư mục read-only. Đã chuyển sang sao chép config vào checkout được bảo vệ và giữ database đã khởi tạo.
+- REST lần đầu exit 1 với HTTP 200 và `accessexception` do cấu hình thời hạn membership của Moodle. Đã bỏ thời hạn ở membership dành riêng cho hai account, vẫn giữ token hết hạn sau bảy ngày. Lượt REST chạy lại exit 0. Vai trò student ID 5 đã được xác minh là assignable. Hai course ID 2/3 đều thấy user ID 5 đang enrolled và xác minh user ID 6 vắng mặt. Hai mutation cho user 6 trả JSON null, có read-back xác nhận và trả fixture về trạng thái ban đầu. Token giới hạn trả thiếu cả hai course cho user 5 đang enrolled. Hàm ngoài allowlist bị từ chối. Không có giá trị token hoặc thông tin hồ sơ trong evidence.
+- Restart chỉ hai container Moodle rồi kiểm chứng lại từ `http://127.0.0.1:18880` exit 0. Moodle 4.5.16 build 20261112, hai volumes, fixture IDs và quyền được giữ nguyên. Evidence trong `logs/s3-batch-3/t067-environment.*`, `t067-runtime-retry.*` và `t067-persistence.*`. Lượt này đáp ứng điều kiện runtime trước khi bắt đầu T-068.
+- Khi đối chiếu active account cho T-068, đã cấp quyền đọc trường `confirmed` ở hai user context fixture. Oracle runtime yêu cầu `confirmed=1` và `suspended=false`; lượt `t067-confirmed-profile` exit 0 với đủ năm REST functions, cả hai course và ca thiếu quyền.
+- Hoàn tất sau [root verification của Batch 3](#s3-batch-3--pass--2026-12-07) và lượt REST sau khi khởi động lại Moodle, `t067-runtime-restored` exit 0.
+
 ## S3 Batch 2 — PASS · 2026-12-07
 
 T-065 và T-066 đạt toàn bộ gate áp dụng. Lượt root `.mvnw.cmd -B -ntp clean verify` chạy từ 00:14:09 tới 01:26:28 (UTC+07:00), exit 0, reactor 10/10. **358/358 PASS** từ 84 báo cáo XML, gồm 53 unit và 305 IT. Failure/error/skip đều bằng 0. S0GateTest, S1GateTest, S2GateTest và `require-smoke-test-results` đều đạt. Báo cáo gốc nằm tại `logs/s3-batch-2/root-verify.*`.

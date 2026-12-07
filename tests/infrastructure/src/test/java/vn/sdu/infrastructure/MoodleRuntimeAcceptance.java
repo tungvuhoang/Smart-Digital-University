@@ -1,0 +1,448 @@
+package vn.sdu.infrastructure;
+
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static vn.sdu.infrastructure.BillingInboxFixture.await;
+import static vn.sdu.infrastructure.BillingReadIT.*;
+
+// Invoked explicitly by the mandatory real-Moodle checkpoint with the protected runtime fixture.
+class MoodleRuntimeAcceptance {
+    private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root")).normalize();
+    private static final JsonMapper JSON = new JsonMapper();
+    @TempDir Path directory;
+
+    @Test
+    void realEnrollmentCreationsAndCancellationSurviveTheMoodleOutage() throws Exception {
+        var moodle = new Runtime();
+        try (var core = new BillingInboxFixture(Files.createDirectory(directory.resolve("core")));
+             var esb = new IntegrationIngressFixture(Files.createDirectory(directory.resolve("esb")), core.rabbit)) {
+            core.start();
+            esb.start();
+            var commands = MoodleMappingIT.launchCommands(esb, directory, moodle.settings());
+            var scenario = prepare(core);
+            assertFalse(moodle.enrolled(moodle.course));
+            try (var cleanup = moodle.cleanup(moodle.course)) {
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", scenario.student(), moodle.user, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", scenario.section(), moodle.course, null));
+
+                var first = scenario.register();
+                awaitTask(esb, first, "ENROL", "SUCCESS");
+                assertTrue(moodle.enrolled(moodle.course), "AT-14 Moodle active enrolment");
+                assertOneAttempt(esb, first, "ENROL");
+                scenario.cancel(first);
+                awaitTask(esb, first, "UNENROL", "SUCCESS");
+                assertFalse(moodle.enrolled(moodle.course), "AT-15 Moodle confirmed absence");
+                assertOneAttempt(esb, first, "UNENROL");
+                System.out.println("AT-14/15 PASS core -> RabbitMQ -> ESB -> Moodle: one logical attempt per operation");
+
+                moodle.web("stop");
+                final UUID second;
+                try {
+                    second = scenario.register();
+                    assertNotEquals(first, second);
+                    scenario.assertActive(second);
+                    awaitTask(esb, second, "ENROL", "RETRYING");
+                    assertEquals(3L, esb.scalar("SELECT desired_version FROM target_state"));
+                    assertEquals("SUCCESS", esb.scalar("""
+                            SELECT status FROM integration_tasks WHERE aggregate_id=? AND operation='UNENROL'
+                            """, first));
+                } finally {
+                    moodle.web("start");
+                }
+                awaitTask(esb, second, "ENROL", "SUCCESS");
+                assertTrue(moodle.enrolled(moodle.course));
+                scenario.assertActive(second);
+                scenario.cancel(second);
+                awaitTask(esb, second, "UNENROL", "SUCCESS");
+                assertFalse(moodle.enrolled(moodle.course));
+                System.out.println("AT-17/114 PASS Moodle web container stopped during register; committed ACTIVE and recovered SUCCESS");
+            }
+        }
+    }
+
+    @Test
+    void staleEventsAndCapabilityLossCannotChangeTheRealMoodleState() throws Exception {
+        var moodle = new Runtime();
+        try (var esb = new IntegrationIngressFixture(directory)) {
+            esb.start();
+            var commands = MoodleMappingIT.launchCommands(esb, directory, moodle.settings());
+            var student = UUID.randomUUID();
+            var sectionA = UUID.randomUUID();
+            var sectionB = UUID.randomUUID();
+            var first = UUID.randomUUID();
+            var second = UUID.randomUUID();
+            var previous = UUID.randomUUID();
+            assertFalse(moodle.enrolled(moodle.course));
+            assertFalse(moodle.enrolled(moodle.secondCourse));
+            try (var cleanup = moodle.cleanup(moodle.course, moodle.secondCourse)) {
+                assertEquals("MOODLE_USER_INVALID", MoodleMappingIT.put(commands, "STUDENT", student, 9_000_000L, null));
+                assertEquals("MOODLE_COURSE_INVALID", MoodleMappingIT.put(commands, "SECTION", sectionA, 9_000_000L, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", student, moodle.user, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", sectionA, moodle.course, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", sectionB, moodle.secondCourse, null));
+                var cancel = enrollmentEvent(true, first, student, sectionA, 2);
+                var create = enrollmentEvent(false, first, student, sectionA, 1);
+                esb.publish(IntegrationIngressFixture.CANCELLED, cancel);
+                MoodleAdapterIT.awaitStatus(esb, cancel, "SUCCESS");
+                esb.publish(IntegrationIngressFixture.CREATED, create);
+                esb.awaitReceipt(create, "IGNORED_STALE");
+                assertFalse(moodle.enrolled(moodle.course));
+                assertEquals(0L, esb.scalar("SELECT count(*) FROM external_mappings WHERE first_remote_attempt_at IS NOT NULL"));
+                assertEquals(2L, esb.scalar("SELECT desired_version FROM target_state WHERE resource_key=?",
+                        student + ":" + sectionA));
+
+                var latest = enrollmentEvent(false, second, student, sectionB, 3);
+                esb.publish(IntegrationIngressFixture.CREATED, latest);
+                MoodleAdapterIT.awaitStatus(esb, latest, "SUCCESS");
+                var lateCancel = enrollmentEvent(true, previous, student, sectionB, 2);
+                esb.publish(IntegrationIngressFixture.CANCELLED, lateCancel);
+                esb.awaitReceipt(lateCancel, "IGNORED_STALE");
+                assertTrue(moodle.enrolled(moodle.secondCourse));
+                assertEquals(3L, esb.scalar("SELECT desired_version FROM target_state WHERE resource_key=?",
+                        student + ":" + sectionB));
+                System.out.println("AT-16/83 PASS reordered events preserve actual Moodle state");
+
+                esb.kill();
+                var limited = moodle.settings();
+                limited.put("MOODLE_WS_TOKEN", moodle.limited);
+                esb.launch(limited);
+                assertFalse(moodle.seesCourse(moodle.user, moodle.secondCourse, moodle.limited));
+                var currentCancel = enrollmentEvent(true, second, student, sectionB, 4);
+                esb.publish(IntegrationIngressFixture.CANCELLED, currentCancel);
+                MoodleAdapterIT.awaitStatus(esb, currentCancel, "RETRYING");
+                assertEquals("READ_BACK_UNVERIFIED", esb.scalar("""
+                        SELECT last_error_code FROM integration_tasks WHERE desired_version=4
+                        """));
+                assertTrue(moodle.enrolled(moodle.secondCourse));
+                System.out.println("AT-135 PASS real limited token omitted enrolment; worker did not report UNENROLLED");
+            }
+        }
+    }
+
+    @Test
+    void lostMutationResponseKeepsTheMappingFrozenAndRetryReadsActualMoodleFirst() throws Exception {
+        var moodle = new Runtime();
+        try (var esb = new IntegrationIngressFixture(directory); var proxy = new MoodleProxy(moodle.base)) {
+            esb.start();
+            var config = moodle.settings();
+            config.put("MOODLE_BASE_URL", proxy.origin());
+            config.put("MOODLE_RESPONSE_TIMEOUT_MS", "2000");
+            var commands = MoodleMappingIT.launchCommands(esb, directory, config);
+            var student = UUID.randomUUID();
+            var section = UUID.randomUUID();
+            assertFalse(moodle.enrolled(moodle.secondCourse));
+            try (var cleanup = moodle.cleanup(moodle.secondCourse)) {
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", student, moodle.user, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", section, moodle.secondCourse, null));
+                var event = enrollmentEvent(false, UUID.randomUUID(), student, section, 1);
+                esb.publish(IntegrationIngressFixture.CREATED, event);
+                assertTrue(proxy.mutationAccepted.await(15, TimeUnit.SECONDS));
+                MoodleAdapterIT.awaitStatus(esb, event, "RETRYING");
+                assertEquals("MOODLE_TIMEOUT", esb.scalar("SELECT last_error_code FROM integration_tasks"));
+                assertTrue(moodle.enrolled(moodle.secondCourse));
+                assertEquals("IMMUTABLE_RESOURCE",
+                        MoodleMappingIT.put(commands, "SECTION", section, moodle.course, 1L));
+                MoodleAdapterIT.awaitStatus(esb, event, "SUCCESS");
+                assertEquals(1, proxy.mutations.get());
+                assertEquals(2L, esb.scalar("SELECT total_attempts FROM integration_tasks"));
+                assertTrue(moodle.enrolled(moodle.secondCourse));
+                System.out.println("AT-26/134 PASS real Moodle applied the first mutation; lost reply, immutable mapping, one mutation across two turns");
+            }
+        }
+    }
+
+    @Test
+    void recoversAWorkerCrashAfterMoodleAppliedTheMutation() throws Exception {
+        var moodle = new Runtime();
+        try (var esb = new IntegrationIngressFixture(directory); var proxy = new MoodleProxy(moodle.base)) {
+            esb.start();
+            var config = moodle.settings();
+            config.put("MOODLE_BASE_URL", proxy.origin());
+            var commands = MoodleMappingIT.launchCommands(esb, directory, config);
+            var student = UUID.randomUUID();
+            var section = UUID.randomUUID();
+            assertFalse(moodle.enrolled(moodle.secondCourse));
+            try (var cleanup = moodle.cleanup(moodle.secondCourse)) {
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", student, moodle.user, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", section, moodle.secondCourse, null));
+                var event = enrollmentEvent(false, UUID.randomUUID(), student, section, 1);
+                esb.publish(IntegrationIngressFixture.CREATED, event);
+                assertTrue(proxy.mutationAccepted.await(15, TimeUnit.SECONDS));
+                esb.kill();
+                assertEquals("PROCESSING", esb.scalar("SELECT status FROM integration_tasks"));
+                assertEquals(1L, esb.scalar("SELECT total_attempts FROM integration_tasks"));
+                assertTrue(moodle.enrolled(moodle.secondCourse));
+                esb.launch(config);
+                long deadline = System.nanoTime() + Duration.ofSeconds(75).toNanos();
+                while (!"SUCCESS".equals(esb.scalar("SELECT status FROM integration_tasks"))
+                        && System.nanoTime() < deadline) {
+                    Thread.sleep(250);
+                }
+                assertEquals("SUCCESS", esb.scalar("SELECT status FROM integration_tasks"));
+                assertEquals(1, proxy.mutations.get());
+                assertEquals(2L, esb.scalar("SELECT total_attempts FROM integration_tasks"));
+                assertEquals(1L, esb.scalar("""
+                        SELECT count(*) FROM integration_audit WHERE action='INTEGRATION_LEASE_RECOVERED'
+                        """));
+                System.out.println("AT-85 PASS killed the worker after actual Moodle mutation; lease reclaim reads before any mutation");
+            }
+        }
+    }
+
+    private static ObjectNode enrollmentEvent(boolean cancel, UUID registration, UUID student, UUID section, long version) {
+        var event = IntegrationIngressFixture.event(cancel ? "enrollment-cancelled" : "enrollment-created");
+        ((ObjectNode) event.required("data")).put("registrationId", registration.toString())
+                .put("studentId", student.toString()).put("sectionId", section.toString())
+                .put("enrollmentPairVersion", version);
+        return event.put("eventId", UUID.randomUUID().toString()).put("aggregateId", registration.toString());
+    }
+
+    private static Scenario prepare(BillingInboxFixture fixture) throws Exception {
+        var apps = fixture.apps;
+        var student = apps.launch("student", Map.of());
+        var enrollmentEnv = fixture.rabbit.environment("enrollment");
+        enrollmentEnv.putAll(Map.of("SDU_ENROLLMENT_OUTBOX_ENABLED", "true", "SDU_ENROLLMENT_INBOX_ENABLED", "true",
+                "SDU_ENROLLMENT_CLOSE_SCHEDULER_ENABLED", "false", "SDU_ENROLLMENT_STUDENT_BASE_URL", student.origin().toString(),
+                "SDU_ENROLLMENT_CLIENT_SECRET_FILE", apps.serviceSecret("enrollment").toString()));
+        var enrollment = apps.launch("enrollment", enrollmentEnv);
+        var billing = fixture.launch(enrollment.origin().toString(), Map.of("SDU_BILLING_STUDENT_BASE_URL", student.origin().toString()));
+        var catalogEnv = fixture.rabbit.environment("catalog");
+        catalogEnv.putAll(Map.of("SDU_CATALOG_OUTBOX_ENABLED", "true", "SDU_CATALOG_INBOX_ENABLED", "true",
+                "SDU_CATALOG_PREPARATION_WORKER_ENABLED", "true", "SDU_CATALOG_ENROLLMENT_BASE_URL", enrollment.origin().toString(),
+                "SDU_CATALOG_BILLING_BASE_URL", billing.origin().toString(), "SDU_CATALOG_CLIENT_SECRET_FILE",
+                apps.serviceSecret("catalog").toString()));
+        var catalog = apps.launch("catalog", catalogEnv);
+        String academic = apps.foundation().academicAdminToken();
+        String owner = apps.foundation().studentToken();
+        UUID studentId = id(expect(get(student.origin(), "/api/v1/me", owner), 200), "studentId");
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        String termPath = "/api/v1/admin/terms";
+        UUID term = id(expect(call(catalog.origin(), "POST", termPath, academic, """
+                {"code":"%s","name":"Moodle S3 acceptance","registrationOpenAt":"%s",
+                "registrationCloseAt":"%s","paymentDueAt":"%s"}
+                """.formatted(UUID.randomUUID(), now.minusSeconds(30), now.plusSeconds(3600), now.plusSeconds(7200)), null), 201), "termId");
+        UUID course = id(expect(call(catalog.origin(), "POST", "/api/v1/admin/courses", academic, """
+                {"code":"%s","name":"Moodle S3 acceptance","defaultCredits":3}
+                """.formatted(UUID.randomUUID()), null), 201), "courseId");
+        String sections = "/api/v1/admin/sections";
+        UUID section = id(expect(call(catalog.origin(), "POST", sections, academic, """
+                {"termId":"%s","courseId":"%s","sectionCode":"A","capacity":30,"credits":3,
+                "scheduleSlots":[{"dayOfWeek":1,"startTime":"08:00:00","endTime":"10:00:00"}]}
+                """.formatted(term, course), null), 201), "sectionId");
+        expect(call(catalog.origin(), "POST", sections + "/" + section + "/publish", academic, "{}", null), 200);
+        expect(call(catalog.origin(), "POST", termPath + "/" + term + "/prepare", academic, "{}", null), 202);
+        await("actual Enrollment term READY", () -> "READY".equals(expect(get(catalog.origin(),
+                termPath + "/" + term + "/registration-status", academic), 200).path("registrationStatus").asString()));
+        expect(call(catalog.origin(), "POST", termPath + "/" + term + "/open", academic, "{}", null), 200);
+        return new Scenario(enrollment.origin(), owner, studentId, section);
+    }
+
+    private static UUID id(JsonNode node, String field) {
+        return UUID.fromString(node.required(field).asString());
+    }
+
+    private static void awaitTask(IntegrationIngressFixture esb, UUID registration, String operation, String state)
+            throws Exception {
+        await("real Moodle " + operation + " " + state, () -> state.equals(esb.scalar("""
+                SELECT status FROM integration_tasks WHERE aggregate_id=? AND operation=?
+                """, registration, operation)));
+    }
+
+    private static void assertOneAttempt(IntegrationIngressFixture esb, UUID registration, String operation)
+            throws Exception {
+        assertEquals(1L, esb.scalar("""
+                SELECT total_attempts FROM integration_tasks WHERE aggregate_id=? AND operation=?
+                """, registration, operation));
+    }
+
+    private record Scenario(URI origin, String owner, UUID student, UUID section) {
+        UUID register() throws Exception {
+            return id(expect(call(origin, "POST", "/api/v1/registrations", owner,
+                    JSON.createObjectNode().put("sectionId", section.toString()).toString(), UUID.randomUUID()),
+                    201), "registrationId");
+        }
+
+        void cancel(UUID registration) throws Exception {
+            expect(call(origin, "DELETE", "/api/v1/registrations/" + registration, owner, null, null), 204);
+        }
+
+        void assertActive(UUID registration) throws Exception {
+            var listed = expect(get(origin, "/api/v1/registrations/me", owner), 200).required("items");
+            for (var item : listed) {
+                if (id(item, "registrationId").equals(registration)) {
+                    assertEquals("ACTIVE", item.required("status").asString());
+                    return;
+                }
+            }
+            fail("Committed registration is absent from the authoritative owner listing");
+        }
+    }
+
+    private static final class MoodleProxy implements AutoCloseable {
+        private final HttpServer server;
+        private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        final AtomicInteger mutations = new AtomicInteger();
+        final CountDownLatch mutationAccepted = new CountDownLatch(1);
+
+        MoodleProxy(URI upstream) throws Exception {
+            var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+            server.createContext("/webservice/rest/server.php", request -> {
+                try (request) {
+                    var form = request.getRequestBody().readAllBytes();
+                    var response = http.send(HttpRequest.newBuilder(upstream.resolve("/webservice/rest/server.php"))
+                            .timeout(Duration.ofSeconds(10))
+                            .header("Content-Type", request.getRequestHeaders().getFirst("Content-Type"))
+                            .POST(HttpRequest.BodyPublishers.ofByteArray(form)).build(), HttpResponse.BodyHandlers.ofByteArray());
+                    boolean enrol = new String(form, StandardCharsets.UTF_8).contains("wsfunction=enrol_manual_enrol_users&");
+                    if (enrol && mutations.incrementAndGet() == 1 && response.statusCode() == 200
+                            && JSON.readTree(response.body()).isNull()) {
+                        mutationAccepted.countDown();
+                        Thread.sleep(Duration.ofSeconds(4));
+                        return;
+                    }
+                    request.getResponseHeaders().set("Content-Type", "application/json");
+                    request.sendResponseHeaders(response.statusCode(), response.body().length);
+                    request.getResponseBody().write(response.body());
+                } catch (InterruptedException interruption) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            server.start();
+        }
+
+        String origin() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    static final class Runtime {
+        private final URI base = URI.create("http://127.0.0.1:18880");
+        private final String token;
+        private final String limited;
+        private final long role;
+        private final long user;
+        private final long witness;
+        private final long course;
+        private final long secondCourse;
+        private HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+
+        Runtime() throws Exception {
+            var local = ROOT.resolve("infra/moodle/.env.runtime");
+            token = Files.readString(local.resolve("token")).strip();
+            limited = Files.readString(local.resolve("limited-token")).strip();
+            var fixture = JSON.readTree(local.resolve("fixture.json").toFile());
+            assertEquals("4.5.16 (Build: 20261112)", fixture.required("release").asString());
+            role = fixture.required("studentRole").asLong();
+            user = fixture.required("unenrolled").asLong();
+            witness = fixture.required("enrolled").asLong();
+            course = fixture.required("courses").required(0).asLong();
+            secondCourse = fixture.required("courses").required(1).asLong();
+        }
+
+        Map<String, String> settings() {
+            return new HashMap<>(Map.of("MOODLE_BASE_URL", base.toString(), "MOODLE_WS_TOKEN", token,
+                    "MOODLE_STUDENT_ROLE_ID", Long.toString(role), "MOODLE_COURSE_READBACK_WITNESS_ID",
+                    Long.toString(witness), "SDU_INTEGRATION_WORKER_ENABLED", "true"));
+        }
+
+        boolean enrolled(long courseId) throws Exception {
+            assertTrue(seesCourse(witness, courseId, token), "known enrolment is visible");
+            return seesCourse(user, courseId, token);
+        }
+
+        boolean seesCourse(long userId, long courseId, String credential) throws Exception {
+            var courses = rest("core_enrol_get_users_courses", credential, Map.of("userid", userId, "returnusercount", 0));
+            assertTrue(courses.isArray());
+            for (var course : courses) {
+                if (course.required("id").asLong() == courseId) return true;
+            }
+            return false;
+        }
+
+        void restore(long courseId) throws Exception {
+            if (enrolled(courseId)) {
+                assertTrue(rest("enrol_manual_unenrol_users", token,
+                        Map.of("enrolments[0][userid]", user, "enrolments[0][courseid]", courseId)).isNull());
+                assertFalse(enrolled(courseId));
+            }
+        }
+
+        AutoCloseable cleanup(long... courses) {
+            return () -> {
+                for (long course : courses) restore(course);
+            };
+        }
+
+        JsonNode rest(String function, String credential, Map<String, ?> fields) throws Exception {
+            var form = new LinkedHashMap<String, Object>();
+            form.put("wstoken", credential);
+            form.put("wsfunction", function);
+            form.put("moodlewsrestformat", "json");
+            form.putAll(fields);
+            var body = form.entrySet().stream().map(field -> URLEncoder.encode(field.getKey(), StandardCharsets.UTF_8)
+                    + "=" + URLEncoder.encode(field.getValue().toString(), StandardCharsets.UTF_8))
+                    .collect(Collectors.joining("&"));
+            var response = http.send(HttpRequest.newBuilder(base.resolve("/webservice/rest/server.php"))
+                    .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertEquals(200, response.statusCode());
+            return JSON.readTree(response.body());
+        }
+
+        void web(String action) throws Exception {
+            var process = new ProcessBuilder("docker", "compose", "-p", "sdu-s3-moodle", "-f",
+                    ROOT.resolve("infra/moodle/compose.yaml").toString(), action, "web")
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Moodle Docker command deadline");
+            assertEquals(0, process.exitValue(), "Moodle Docker web " + action);
+            if (action.equals("start")) {
+                http.close();
+                http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
+                await("Moodle REST readiness after restart", () -> {
+                    try {
+                        return seesCourse(witness, course, token);
+                    } catch (IOException notReady) {
+                        return false;
+                    }
+                });
+            }
+        }
+    }
+}

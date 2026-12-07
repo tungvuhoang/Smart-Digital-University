@@ -1,0 +1,46 @@
+name: sdu-s3-moodle
+services:
+  db:
+    image: postgres:16.11@sha256:468e1f126ca5af849799cda06ac9b03d8090aae9fa5163408b3e8da44fad0702
+    environment:
+      POSTGRES_DB: moodle
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+    secrets: [db_admin, db_runtime]
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/10-moodle.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, '127.0.0.1', -d, moodle, -U, moodle]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks: [database]
+  web:
+    image: moodlehq/moodle-php-apache:8.3@sha256:514011c7f2cf58feb8f6bb8cbaabaaac74c52548b87e37202eadd167e5febc8f
+    depends_on:
+      db:
+        condition: service_healthy
+    ports: ['127.0.0.1:18880:80']
+    security_opt: [no-new-privileges:true]
+    secrets: [db_runtime, moodle_admin]
+    volumes:
+      - ./.env.runtime/source:/var/www/html:ro
+      - ./bootstrap.php:/opt/sdu-moodle/bootstrap.php:ro
+      - ./git-deny.conf:/etc/apache2/conf-enabled/sdu-git-deny.conf:ro
+      - data:/var/moodledata
+    networks: [database, frontend]
+volumes:
+  db:
+  data:
+networks:
+  database:
+    internal: true
+  frontend:
+secrets:
+  db_admin:
+    file: ./.env.runtime/db-admin
+  db_runtime:
+    file: ./.env.runtime/db-runtime
+  moodle_admin:
+    file: ./.env.runtime/moodle-admin

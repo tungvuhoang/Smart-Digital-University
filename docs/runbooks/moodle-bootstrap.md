@@ -10,7 +10,7 @@ The manual functions receive the `enrolments` array. Enrolment requires user, co
 
 `MoodleRestContractTest` checks the SDD §22 request and response examples offline against those function signatures and response shapes.
 
-## Runtime verification — DEFERRED TO S3
+## S3 runtime verification
 
 Before implementing the adapter, use an approved Moodle 4.5-compatible test instance. Enable Web Services, REST and manual enrolment. Configure a dedicated account and restricted external service. Use site-generated Web Services API documentation and the service configuration to confirm enabled functions, token restrictions and the assignable student role. Inject `MOODLE_WS_TOKEN` through the environment's secret mechanism and keep it out of URLs, logs and evidence.
 
@@ -29,3 +29,28 @@ Before adapter work, record the following on the installed instance and from the
 5. Run both mandatory service-to-Moodle flows with the actual remote system at the S3 gate. Add the outage, recovery and reconciliation evidence where the AT calls for it. The planning review does not constitute runtime verification.
 
 The existing [T-011 evidence](task-evidence.md) covers the offline contract. Use [S3 tasks](../../specs/002-s3-camel-esb/tasks.md) for the execution checkpoint.
+
+## Reproduce the local S3 instance
+
+Run from the repository root on Windows with Docker Desktop in Linux mode.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File infra/moodle/start.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File infra/moodle/verify.ps1
+```
+
+The separate `sdu-s3-moodle` Compose project binds only `127.0.0.1:18880` for the host ESB process. PostgreSQL is on its own internal network with no published port. The project owns its PostgreSQL and Moodle data volumes. Both volumes survive container restart. Keep the volumes and the matching credential files together when resuming.
+
+Setup verifies the Moodle v4.5.16 commit `69ef83ad2948db19595106671f03a1429679c870` and uses the PHP 8.3 Apache image from the Moodle HQ test stack and a PostgreSQL 16.11 image. Both image digests are in [the local Compose file](../../infra/moodle/compose.yaml). The upstream tooling reference for the PHP/DB configuration is Moodle Docker commit `f0583ec8b00ebdefef51c99f15cd37e19299a998`. The local project uses the web/DB subset with persistent storage and restricted host access. [Moodle Docker configuration](https://github.com/moodlehq/moodle-docker/tree/f0583ec8b00ebdefef51c99f15cd37e19299a998)
+
+The setup stores credentials and the two expiring fixture tokens under the ignored, access-restricted `infra/moodle/.env.runtime/` directory. The approved integration token is in `token`. Read it only into the ESB process environment as `MOODLE_WS_TOKEN`. The verification control reads `limited-token` for the account without course capabilities. The service allowlists the two accounts, and the tokens expire after seven days. Renew the tokens on the isolated instance if resuming past expiry. Keep token contents out of terminal history and run artifacts. Disable HTTP body logging.
+
+The fixture manifest contains the actual Moodle release, assignable student role and synthetic resource IDs. Use `MOODLE_BASE_URL=http://127.0.0.1:18880`, `MOODLE_INSTANCE_ID=moodle-demo`, the manifest role ID, `MOODLE_CONNECT_TIMEOUT_MS=3000` and `MOODLE_RESPONSE_TIMEOUT_MS=10000`. The two dedicated courses each have an active fixture and a fixture with known absence. The verification script exercises all five functions and restores the initially absent fixture after testing the mutations. It also checks that limited permissions can produce an apparent absence for an enrolled user. The runtime verification evidence is recorded under T-067 in [task evidence](task-evidence.md).
+
+For the adapter, set `MOODLE_COURSE_READBACK_WITNESS_ID` to the manifest's `enrolled` user ID. Keep that fixture actively enrolled in every supported course. The worker verifies the target account and course and requires the token to see the witness in that course before accepting a missing membership. Use the dedicated courses without separate groups so the witness and mapped students share participant visibility. A filtered or unavailable read-back leaves the task eligible for bounded retry.
+
+Run the actual Moodle acceptance suite from the repository root with the current core and ESB jars built, Docker access and the protected fixture directory available. Its outage case stops and starts the isolated Moodle web container. Keep other fixture runs idle while this suite owns the fixtures.
+
+```powershell
+.\mvnw.cmd -B -ntp -pl tests/infrastructure "-Dtest=MoodleRestContractTest" "-Dit.test=MoodleRuntimeAcceptance" clean integration-test failsafe:verify
+```

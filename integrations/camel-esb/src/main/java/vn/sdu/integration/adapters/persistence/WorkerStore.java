@@ -5,11 +5,14 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
+import vn.sdu.integration.adapters.moodle.MoodleClient;
+import vn.sdu.integration.adapters.persistence.MoodleMappingStore.Pair;
 import vn.sdu.integration.application.IntegrationRetry;
 
 @Repository
@@ -17,10 +20,16 @@ public class WorkerStore {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final IntegrationStatusOutbox outbox;
+    private final MoodleMappingStore mappings;
+    private final String moodleInstance;
 
-    public WorkerStore(JdbcTemplate jdbc, JdbcTransactionManager manager, IntegrationStatusOutbox outbox) {
+    public WorkerStore(JdbcTemplate jdbc, JdbcTransactionManager manager, IntegrationStatusOutbox outbox,
+                       MoodleMappingStore mappings, ObjectProvider<MoodleClient> moodle) {
         this.jdbc = jdbc;
         this.outbox = outbox;
+        this.mappings = mappings;
+        var client = moodle.getIfAvailable();
+        moodleInstance = client == null ? null : client.instance();
         transactions = new TransactionTemplate(manager);
         transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -33,10 +42,12 @@ public class WorkerStore {
                 FROM integration_tasks t JOIN target_state s USING (target,resource_key)
                 WHERE t.target=? AND (s.lease_until IS NULL OR s.lease_until<=clock_timestamp())
                   AND ((t.status IN ('PENDING','RETRYING') AND t.task_id=s.active_task_id
-                        AND t.next_attempt_at<=clock_timestamp() AND s.remote_serialization_key IS NOT NULL)
+                        AND t.next_attempt_at<=clock_timestamp()
+                        AND (s.remote_serialization_key IS NOT NULL OR (? AND t.target='MOODLE')))
                      OR (t.status='PROCESSING' AND t.lease_until<=clock_timestamp()))
                 ORDER BY t.next_attempt_at,t.task_id LIMIT 50
-                """, (row, index) -> new Candidate(row.getObject(1, UUID.class), row.getObject(2, UUID.class)), target);
+                """, (row, index) -> new Candidate(row.getObject(1, UUID.class), row.getObject(2, UUID.class)),
+                target, moodleInstance != null);
     }
 
     public Claim claim(Candidate candidate, String owner) {
@@ -61,32 +72,39 @@ public class WorkerStore {
                 audit(candidate, task, "INTEGRATION_LEASE_RECOVERED", "PENDING", "LEASE_EXPIRED",
                         task.attempts(), now);
             }
+            boolean mappedTarget = moodleInstance != null && target.name().equals("MOODLE");
+            Pair pair = mappedTarget ? mappings.lockVerifiedPair(moodleInstance, task.payload()) : null;
+            String remoteKey = mappedTarget ? (pair == null ? null : pair.remoteKey(moodleInstance)) : target.remoteKey();
+            // The lease and deadline use database time after any mapping-row wait.
+            now = now();
             if ((!expired && !List.of("PENDING", "RETRYING").contains(task.status()))
-                    || task.due().isAfter(now) || target.remoteKey() == null || !reserve(target, now)) {
+                    || task.due().isAfter(now) || (!mappedTarget && remoteKey == null)
+                    || !reserve(target.name(), remoteKey, now)) {
                 if (expired) publish(candidate, target, task, "PENDING", null, now);
                 return null;
             }
             var lease = now.plusSeconds(60);
             var token = UUID.randomUUID();
             jdbc.update("""
-                    UPDATE target_state SET lease_owner=?,lease_until=?,claim_token=? WHERE target_state_id=?
-                    """, owner, lease, token, candidate.targetId());
+                    UPDATE target_state SET lease_owner=?,lease_until=?,claim_token=?,remote_serialization_key=?
+                    WHERE target_state_id=?
+                    """, owner, lease, token, remoteKey, candidate.targetId());
             jdbc.update("""
                     UPDATE integration_tasks SET status='PROCESSING',lease_owner=?,lease_until=?,claim_token=?,
                         updated_at=? WHERE task_id=?
                     """, owner, lease, token, now, candidate.taskId());
             publish(candidate, target, task, "PROCESSING", null, now);
-            return new Claim(candidate, token, target.name(), target.resource(), target.remoteKey(), task.version(),
-                    task.payload(), task.attempts());
+            return new Claim(candidate, token, target.name(), target.resource(), remoteKey, task.version(),
+                    task.payload(), task.attempts(), pair, mappedTarget && pair == null);
         });
     }
 
-    private boolean reserve(Target target, OffsetDateTime now) {
-        if (!tryLock("slots", target.name()) || !tryLock("remote", target.name() + ":" + target.remoteKey())) return false;
+    private boolean reserve(String target, String remoteKey, OffsetDateTime now) {
+        if (!tryLock("slots", target) || (remoteKey != null && !tryLock("remote", target + ":" + remoteKey))) return false;
         return Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT count(*)<4 AND count(*) FILTER (WHERE remote_serialization_key=?)=0
+                SELECT count(*)<4 AND count(*) FILTER (WHERE remote_serialization_key=?::text)=0
                 FROM target_state WHERE target=? AND lease_until>?
-                """, Boolean.class, target.remoteKey(), target.name(), now));
+                """, Boolean.class, remoteKey, target, now));
     }
 
     private boolean tryLock(String scope, String key) {
@@ -116,7 +134,15 @@ public class WorkerStore {
     public boolean mayMutate(Claim claim) {
         return Boolean.TRUE.equals(transactions.execute(tx -> {
             var locked = validate(claim);
-            return locked != null && locked.task().attempts() == claim.priorAttempts() + 1;
+            if (locked == null || locked.task().attempts() != claim.priorAttempts() + 1) return false;
+            if (claim.mapping() != null) {
+                var current = mappings.lockVerifiedPair(moodleInstance, claim.payload());
+                var now = now();
+                if (!claim.mapping().sameIdentity(current) || !live(locked.task().lease(), now)
+                        || !live(locked.target().lease(), now)) return false;
+                mappings.freeze(current, claim.candidate().taskId(), now);
+            }
+            return true;
         }));
     }
 
@@ -126,14 +152,22 @@ public class WorkerStore {
             if (locked == null) return;
             var task = locked.task();
             boolean exhausted = task.attempts() >= IntegrationRetry.MAX_ATTEMPTS;
+            boolean localFailure = claim.mappingMissing() && result == Completion.MAPPING_MISSING;
             if (task.attempts() != claim.priorAttempts() + 1
-                    && !(exhausted && task.attempts() == claim.priorAttempts() && result == Completion.EXHAUSTED)) return;
+                    && !(task.attempts() == claim.priorAttempts()
+                    && (localFailure || (exhausted && result == Completion.EXHAUSTED)))) return;
+            var now = locked.now();
+            if (claim.mapping() != null || localFailure) {
+                var current = mappings.lockVerifiedPair(moodleInstance, claim.payload());
+                now = now();
+                if ((localFailure ? current != null : !claim.mapping().sameIdentity(current))
+                        || !live(locked.task().lease(), now) || !live(locked.target().lease(), now)) return;
+            }
             String status = switch (result.outcome()) {
                 case MATCHED -> "SUCCESS";
                 case NONRETRYABLE -> "FAILED_NONRETRYABLE";
                 case RETRYABLE -> exhausted ? "FAILED" : "RETRYING";
             };
-            var now = locked.now();
             boolean retry = status.equals("RETRYING");
             var due = retry ? now.plus(IntegrationRetry.delay(task.attempts(), result.retryFloor())) : now;
             jdbc.update("""
@@ -246,12 +280,14 @@ public class WorkerStore {
     public record Completion(Outcome outcome, String code, Duration retryFloor, String reference) {
         public static final Completion EXHAUSTED = new Completion(Outcome.RETRYABLE, "LEASE_EXPIRED",
                 Duration.ZERO, null);
+        public static final Completion MAPPING_MISSING = new Completion(Outcome.NONRETRYABLE, "MAPPING_NOT_FOUND",
+                Duration.ZERO, null);
     }
 
     public record Candidate(UUID targetId, UUID taskId) {}
 
     public record Claim(Candidate candidate, UUID token, String target, String resourceKey, String remoteKey,
-                        long version, String payload, int priorAttempts) {}
+                        long version, String payload, int priorAttempts, Pair mapping, boolean mappingMissing) {}
 
     private record Target(String name, String resource, String remoteKey, UUID activeTask, long desiredVersion,
                           long statusVersion, String status, UUID aggregate, UUID student, UUID term,

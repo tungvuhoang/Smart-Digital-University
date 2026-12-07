@@ -1,6 +1,6 @@
 # Tasks — Sprint S3 Apache Camel ESB
 
-**Batch 2 verified** · T-062–T-066 PASS · Separate Project Owner execution instruction required per batch.
+**Batch 3 verified** · T-062–T-068 PASS · Separate Project Owner execution instruction required per batch.
 
 [Specification](spec.md) · [Plan](plan.md) · [ADR](../../docs/adr/sdd-v2.0-s3-camel-esb-decisions.md) · [SDD](../../docs/sdd/SDD-v2.0.md) · [Fast-track](../../docs/adr/adr-fast-track-development.md)
 
@@ -25,8 +25,8 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 3 — Moodle runtime and adapter
 
-- [ ] T-067 [US1] Bootstrap and verify real Moodle using `docs/runbooks/moodle-bootstrap.md` and test fixtures. Gate `MoodleRestContractTest`, `FoundationSmokeIT`, actual instance diagnostics from the ESB network path and recorded read-back examples. AC pinned instance/version and reproducibility, least-privilege token, five approved functions as used, assignable role, mapping cases, active user/course and permissions for both known enrolled/unenrolled fixtures in each supported context. Capture restricted visibility evidence without secrets. Missing runtime evidence blocks T-068. Depends Batch 2 PASS. FR-S3-03/10.
-- [ ] T-068 [US1] Implement `sdu-moodle-enrol`, `sdu-moodle-unenrol`, `sdu-moodle-readback` and the local mapping/freeze workflow in ESB. Gate `MoodleAdapterIT`, `MoodleMappingIT` and actual Moodle adapter smoke. AC form-encoded operations with exact function/role/IDs, JSON null plus read-back, exception-in-200, capability loss, missing/inactive target, Retry-After and timeout recovery. Test unique external identity, If-Match correction eligibility and first-mutation mapping freeze including ambiguous timeout and concurrent attempted edit. Prove no redundant mutation when already in desired state and no false UNENROLLED from insufficient visibility. Requires T-067's actual runtime verification, even when targeted PASS is used inside the batch. FR-S3-03/05/07/09.
+- [x] T-067 [US1] Bootstrap and verify real Moodle using `docs/runbooks/moodle-bootstrap.md` and test fixtures. Gate `MoodleRestContractTest`, `FoundationSmokeIT`, actual instance diagnostics from the ESB network path and recorded read-back examples. AC pinned instance/version and reproducibility, least-privilege token, five approved functions as used, assignable role, mapping cases, active user/course and permissions for both known enrolled/unenrolled fixtures in each supported context. Capture restricted visibility evidence without secrets. Missing runtime evidence blocks T-068. Depends Batch 2 PASS. FR-S3-03/10.
+- [x] T-068 [US1] Implement `sdu-moodle-enrol`, `sdu-moodle-unenrol`, `sdu-moodle-readback` and the local mapping/freeze workflow in ESB. Gate `MoodleAdapterIT`, `MoodleMappingIT` and actual Moodle adapter smoke. AC form-encoded operations with exact function/role/IDs, JSON null plus read-back, exception-in-200, capability loss, missing/inactive target, Retry-After and timeout recovery. Test unique external identity, If-Match correction eligibility and first-mutation mapping freeze including ambiguous timeout and concurrent attempted edit. Prove no redundant mutation when already in desired state and no false UNENROLLED from insufficient visibility. Requires T-067's actual runtime verification, even when targeted PASS is used inside the batch. FR-S3-03/05/07/09.
 
 ## Batch 4 — Independent simulator and SOAP adapter
 
