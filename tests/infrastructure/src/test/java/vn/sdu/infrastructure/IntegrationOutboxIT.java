@@ -2,8 +2,10 @@ package vn.sdu.infrastructure;
 
 import com.rabbitmq.client.GetResponse;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.erdtman.jcs.JsonCanonicalizer;
 import org.junit.jupiter.api.Test;
@@ -91,6 +93,40 @@ class IntegrationOutboxIT {
             binding(esb, true);
             assertArrayEquals(original, take(esb, ANALYTICS).getBody());
             await("repaired binding permits normal retry", () ->
+                    "PUBLISHED".equals(esb.scalar("SELECT status FROM outbox_events WHERE event_id=?", id)));
+        }
+    }
+
+    @Test
+    void retriesUnchangedStatusEventAfterRealBrokerConfirmTimesOut() throws Exception {
+        try (var esb = new IntegrationIngressFixture(directory)) {
+            esb.start();
+            esb.launch();
+            var event = IntegrationIngressFixture.event("payment-recorded");
+            esb.publish(IntegrationIngressFixture.PAYMENT, event);
+            esb.awaitReceipt(event, "APPLIED");
+            esb.kill();
+            UUID id = (UUID) esb.scalar("SELECT event_id FROM outbox_events");
+            byte[] original = body(esb, id);
+            try (var proxy = new BillingOutboxIT.ConfirmProxy(esb.rabbit, "integration")) {
+                var settings = new HashMap<>(PUBLISH);
+                settings.putAll(proxy.settings());
+                settings.put("SDU_INTEGRATION_INBOX_ENABLED", "false");
+                esb.launch(settings);
+                assertTrue(proxy.confirm.await(18, TimeUnit.SECONDS), "RabbitMQ sent a real publisher confirm");
+                await("ESB records a missing confirm", () ->
+                        "CONFIRM_TIMEOUT".equals(esb.scalar("SELECT last_error_code FROM outbox_events WHERE event_id=?", id)));
+                assertNull(esb.scalar("SELECT published_at FROM outbox_events WHERE event_id=?", id));
+                var first = take(esb, ANALYTICS);
+                assertEquals(id.toString(), first.getProps().getMessageId());
+                assertArrayEquals(original, first.getBody());
+                esb.kill();
+            }
+            esb.launch(PUBLISH);
+            var retry = take(esb, ANALYTICS);
+            assertEquals(id.toString(), retry.getProps().getMessageId());
+            assertArrayEquals(original, retry.getBody());
+            await("a confirmed routed retry archives the status event", () ->
                     "PUBLISHED".equals(esb.scalar("SELECT status FROM outbox_events WHERE event_id=?", id)));
         }
     }

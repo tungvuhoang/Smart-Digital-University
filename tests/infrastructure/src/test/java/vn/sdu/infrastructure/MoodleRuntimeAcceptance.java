@@ -14,8 +14,10 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -34,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static vn.sdu.infrastructure.BillingInboxFixture.await;
 import static vn.sdu.infrastructure.BillingReadIT.*;
 
-// Invoked explicitly by the mandatory real-Moodle checkpoint with the protected runtime fixture.
+// Uses the protected fixture of the mandatory real-Moodle checkpoint.
 class MoodleRuntimeAcceptance {
     private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root")).normalize();
     private static final JsonMapper JSON = new JsonMapper();
@@ -81,12 +83,106 @@ class MoodleRuntimeAcceptance {
                 awaitTask(esb, second, "ENROL", "SUCCESS");
                 assertTrue(moodle.enrolled(moodle.course));
                 scenario.assertActive(second);
+                System.out.println("AT-17/114 fault=MOODLE_STOPPED committed=ACTIVE recovered=SUCCESS");
+
+                esb.kill();
                 scenario.cancel(second);
+                assertTrue(moodle.enrolled(moodle.course), "Remote membership remains while ESB is down");
+                esb.launch(moodle.settings());
                 awaitTask(esb, second, "UNENROL", "SUCCESS");
                 assertFalse(moodle.enrolled(moodle.course));
-                System.out.println("AT-17/114 PASS Moodle web container stopped during register; committed ACTIVE and recovered SUCCESS");
+                System.out.println("S3 fault=ESB_STOPPED committed=CANCELLED recovered=SUCCESS");
             }
         }
+    }
+
+    @Test
+    void healthyCoreCommitsReachRealMoodleAndAccountingWithinTheS3Budget() throws Exception {
+        var moodle = new Runtime();
+        try (var core = new BillingInboxFixture(Files.createDirectory(directory.resolve("core")));
+             var esb = new IntegrationIngressFixture(Files.createDirectory(directory.resolve("esb")), core.rabbit);
+             var accounting = new AccountingSimulatorFixture(directory.resolve("accounting"))) {
+            core.startWithCommitTimestamps();
+            esb.start(true);
+            accounting.startDatabase();
+            accounting.launch(0);
+            var settings = moodle.settings();
+            settings.putAll(AccountingAdapterIT.settings(accounting.endpoint().toString(), accounting.passwordFile()));
+            var commands = MoodleMappingIT.launchCommands(esb, directory, settings);
+            var scenario = prepare(core);
+            assertFalse(moodle.enrolled(moodle.course));
+            try (var cleanup = moodle.cleanup(moodle.course)) {
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", scenario.student(), moodle.user, null));
+                assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", scenario.section(), moodle.course, null));
+                var latencies = new ArrayList<Long>();
+                for (int i = 0; i < 5; i++) {
+                    UUID registration = scenario.register();
+                    long enrolled = latency(esb, registration, "ENROL", registrationCommit(core, registration));
+                    latencies.add(enrolled);
+                    if (enrolled >= 0) assertTrue(moodle.enrolled(moodle.course));
+                    scenario.cancel(registration);
+                    long unenrolled = latency(esb, registration, "UNENROL", registrationCommit(core, registration));
+                    latencies.add(unenrolled);
+                    if (unenrolled >= 0) assertFalse(moodle.enrolled(moodle.course));
+                }
+                String finance = core.apps.foundation().financeAdminToken();
+                for (int i = 0; i < 10; i++) {
+                    UUID invoice = UUID.randomUUID();
+                    try (var db = core.apps.connection("billing")) {
+                        BillingPaymentSchemaIT.issue(db, invoice, UUID.randomUUID(), scenario.student());
+                    }
+                    var response = BillingPaymentIT.pay(scenario.billing(), invoice, finance, UUID.randomUUID().toString(), "{}");
+                    assertEquals(201, response.statusCode());
+                    UUID payment = id(JSON.readTree(response.body()), "paymentId");
+                    Object committed = core.apps.scalar("billing",
+                            "SELECT pg_xact_commit_timestamp(xmin) FROM payments WHERE payment_id=?::uuid", payment.toString());
+                    long posted = latency(esb, invoice, "SUBMIT_PAYMENT", committed);
+                    latencies.add(posted);
+                    if (posted < 0) continue;
+                    try (var db = accounting.connect("legacy_accounting_runtime");
+                         var query = db.prepareStatement("SELECT invoice_id FROM ledger_records WHERE payment_id=?")) {
+                        query.setObject(1, payment);
+                        try (var rows = query.executeQuery()) {
+                            assertTrue(rows.next());
+                            assertEquals(invoice, rows.getObject(1, UUID.class));
+                            assertFalse(rows.next());
+                        }
+                    }
+                }
+                long withinBudget = latencies.stream().filter(ms -> ms >= 0 && ms < 60_000).count();
+                System.out.printf(Locale.ROOT,
+                        "AT-113 healthy eligible=%d within60s=%d faultsInjected=0 commitToSuccessMs=%s%n",
+                        latencies.size(), withinBudget, latencies);
+                assertEquals(20, latencies.size());
+                assertTrue(withinBudget * 100 >= latencies.size() * 95, "AT-113 healthy success within 60s");
+            }
+        }
+    }
+
+    private static Object registrationCommit(BillingInboxFixture core, UUID registration) throws Exception {
+        return core.apps.scalar("enrollment",
+                "SELECT pg_xact_commit_timestamp(xmin) FROM registrations WHERE registration_id=?::uuid", registration.toString());
+    }
+
+    private static long latency(IntegrationIngressFixture esb, UUID aggregate, String operation, Object commit)
+            throws Exception {
+        Instant coreCommit = assertInstanceOf(java.sql.Timestamp.class, commit).toInstant();
+        Instant deadline = coreCommit.plusSeconds(60);
+        do {
+            var integrationCommit = esb.scalar("""
+                    SELECT pg_xact_commit_timestamp(xmin) FROM integration_tasks
+                    WHERE aggregate_id=? AND operation=? AND status='SUCCESS'
+                    """, aggregate, operation);
+            if (integrationCommit instanceof java.sql.Timestamp completed) {
+                long ms = Duration.between(coreCommit, completed.toInstant()).toMillis();
+                assertTrue(ms >= 0, "SUCCESS must follow core commit");
+                System.out.printf("AT-113 operation=%s commitToSuccessMs=%d%n", operation, ms);
+                return ms;
+            }
+            Thread.sleep(100);
+        } while (Instant.now().isBefore(deadline));
+        System.out.printf("AT-113 operation=%s did not reach SUCCESS within observation window%n", operation);
+        return -1;
     }
 
     @Test
@@ -234,7 +330,8 @@ class MoodleRuntimeAcceptance {
                 "SDU_ENROLLMENT_CLOSE_SCHEDULER_ENABLED", "false", "SDU_ENROLLMENT_STUDENT_BASE_URL", student.origin().toString(),
                 "SDU_ENROLLMENT_CLIENT_SECRET_FILE", apps.serviceSecret("enrollment").toString()));
         var enrollment = apps.launch("enrollment", enrollmentEnv);
-        var billing = fixture.launch(enrollment.origin().toString(), Map.of("SDU_BILLING_STUDENT_BASE_URL", student.origin().toString()));
+        var billing = fixture.launch(enrollment.origin().toString(), Map.of(
+                "SDU_BILLING_STUDENT_BASE_URL", student.origin().toString(), "SDU_BILLING_OUTBOX_ENABLED", "true"));
         var catalogEnv = fixture.rabbit.environment("catalog");
         catalogEnv.putAll(Map.of("SDU_CATALOG_OUTBOX_ENABLED", "true", "SDU_CATALOG_INBOX_ENABLED", "true",
                 "SDU_CATALOG_PREPARATION_WORKER_ENABLED", "true", "SDU_CATALOG_ENROLLMENT_BASE_URL", enrollment.origin().toString(),
@@ -263,7 +360,7 @@ class MoodleRuntimeAcceptance {
         await("actual Enrollment term READY", () -> "READY".equals(expect(get(catalog.origin(),
                 termPath + "/" + term + "/registration-status", academic), 200).path("registrationStatus").asString()));
         expect(call(catalog.origin(), "POST", termPath + "/" + term + "/open", academic, "{}", null), 200);
-        return new Scenario(enrollment.origin(), owner, studentId, section);
+        return new Scenario(enrollment.origin(), billing.origin(), owner, studentId, section);
     }
 
     private static UUID id(JsonNode node, String field) {
@@ -284,7 +381,7 @@ class MoodleRuntimeAcceptance {
                 """, registration, operation));
     }
 
-    private record Scenario(URI origin, String owner, UUID student, UUID section) {
+    private record Scenario(URI origin, URI billing, String owner, UUID student, UUID section) {
         UUID register() throws Exception {
             return id(expect(call(origin, "POST", "/api/v1/registrations", owner,
                     JSON.createObjectNode().put("sectionId", section.toString()).toString(), UUID.randomUUID()),

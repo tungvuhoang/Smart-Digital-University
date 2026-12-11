@@ -105,6 +105,7 @@ class AccountingAdapterIT {
                 assertEquals(1L, row.getLong(1));
             }
             assertPaid(billing, invoice, payment);
+            System.out.println("AT-18/19/158 fault=ACCOUNTING_STOPPED committed=PAID recovered=SUCCESS ledgerRows=1");
         }
     }
 

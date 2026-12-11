@@ -40,6 +40,11 @@ final class BillingInboxFixture implements AutoCloseable {
         rabbit.start();
     }
 
+    void startWithCommitTimestamps() throws Exception {
+        apps.start(null, null, true);
+        rabbit.start();
+    }
+
     S1Applications.Application launch(String enrollment) throws Exception {
         return launch(enrollment, Map.of());
     }

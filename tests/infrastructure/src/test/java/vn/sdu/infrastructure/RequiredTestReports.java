@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Element;
 
 public final class RequiredTestReports {
     private RequiredTestReports() {
@@ -38,7 +39,7 @@ public final class RequiredTestReports {
         }
     }
 
-    static void requirePassed(Path report) throws Exception {
+    static Element requirePassed(Path report) throws Exception {
         var parser = DocumentBuilderFactory.newInstance();
         parser.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         parser.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
@@ -51,6 +52,7 @@ public final class RequiredTestReports {
                     || Integer.parseInt(suite.getAttribute("errors")) != 0) {
                 throw new IllegalStateException("Required suite must run and pass every test: " + report);
             }
+            return suite;
         }
     }
 }

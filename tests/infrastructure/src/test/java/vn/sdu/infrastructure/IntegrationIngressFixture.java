@@ -52,7 +52,15 @@ final class IntegrationIngressFixture implements AutoCloseable {
     }
 
     void start() throws Exception {
+        start(false);
+    }
+
+    void start(boolean trackCommitTimestamps) throws Exception {
         postgres = database.postgres();
+        if (trackCommitTimestamps) {
+            postgres.withCommand("postgres", "-c", "track_commit_timestamp=on",
+                    "-c", "fsync=on", "-c", "synchronous_commit=on");
+        }
         postgres.start();
         url = "jdbc:postgresql://%s:%d/integration_db".formatted(postgres.getHost(), postgres.getMappedPort(5432));
         Flyway.configure().dataSource(url, "integration_migration",
@@ -72,6 +80,15 @@ final class IntegrationIngressFixture implements AutoCloseable {
 
     void launch(Map<String, String> settings, Class<?> fixture) throws Exception {
         output = directory.resolve("esb.log");
+        esb = startProcess(settings, fixture, output);
+    }
+
+    AutoCloseable anotherConsumer() throws Exception {
+        var process = startProcess(Map.of(), null, directory.resolve("second-consumer.log"));
+        return () -> stop(process);
+    }
+
+    private Process startProcess(Map<String, String> settings, Class<?> fixture, Path log) throws Exception {
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var jar = ROOT.resolve("integrations/camel-esb/target/camel-esb-0.1.0-SNAPSHOT.jar");
         var command = fixture == null
@@ -80,18 +97,24 @@ final class IntegrationIngressFixture implements AutoCloseable {
                         "-Dloader.path=" + fixture.getProtectionDomain().getCodeSource().getLocation().toURI(),
                         "-cp", jar.toString(), "org.springframework.boot.loader.launch.PropertiesLauncher",
                         "--server.port=0");
-        command.redirectErrorStream(true).redirectOutput(output.toFile());
+        command.redirectErrorStream(true).redirectOutput(log.toFile());
         command.environment().putAll(rabbit.environment("integration"));
         command.environment().putAll(Map.of("SDU_INTEGRATION_JDBC_URL", url,
                 "SDU_INTEGRATION_DB_PASSWORD_FILE", directory.resolve("integration_runtime").toString(),
                 "SDU_INTEGRATION_INBOX_ENABLED", "true"));
         command.environment().putAll(settings);
-        esb = command.start();
-        BillingInboxFixture.await("packaged Camel ESB startup", () -> {
-            if (!esb.isAlive()) throw new AssertionError(Files.readString(output));
-            return Files.readString(output).contains("Started " +
-                    (fixture == null ? "IntegrationApplication" : fixture.getSimpleName()));
-        });
+        var process = command.start();
+        try {
+            BillingInboxFixture.await("packaged Camel ESB startup", () -> {
+                if (!process.isAlive()) throw new AssertionError(Files.readString(log));
+                return Files.readString(log).contains("Started " +
+                        (fixture == null ? "IntegrationApplication" : fixture.getSimpleName()));
+            });
+            return process;
+        } catch (Exception | AssertionError failure) {
+            stop(process);
+            throw failure;
+        }
     }
 
     void kill() throws Exception {
@@ -132,6 +155,10 @@ final class IntegrationIngressFixture implements AutoCloseable {
 
     Connection connect() throws Exception {
         return database.connect(postgres, "integration_db", "integration_migration");
+    }
+
+    Connection connectRuntime() throws Exception {
+        return database.connect(postgres, "integration_db", "integration_runtime");
     }
 
     void execute(String sql) throws Exception {
@@ -191,10 +218,7 @@ final class IntegrationIngressFixture implements AutoCloseable {
     @Override
     public void close() throws Exception {
         try {
-            if (esb != null) {
-                esb.destroy();
-                if (!esb.waitFor(5, TimeUnit.SECONDS)) esb.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
-            }
+            if (esb != null) stop(esb);
         } finally {
             try {
                 if (ownsBroker) rabbit.close();
@@ -202,5 +226,10 @@ final class IntegrationIngressFixture implements AutoCloseable {
                 if (postgres != null) postgres.stop();
             }
         }
+    }
+
+    private static void stop(Process process) throws InterruptedException {
+        process.destroy();
+        if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
     }
 }

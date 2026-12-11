@@ -137,6 +137,7 @@
                             <excludes>
                                 <exclude>**/S1GateTest.java</exclude>
                                 <exclude>**/S2GateTest.java</exclude>
+                                <exclude>**/S3GateTest.java</exclude>
                             </excludes>
                         </configuration>
                     </execution>
@@ -158,6 +159,15 @@
                             <failIfNoTests>true</failIfNoTests>
                         </configuration>
                     </execution>
+                    <execution>
+                        <id>s3-acceptance-gate</id>
+                        <phase>verify</phase>
+                        <goals><goal>test</goal></goals>
+                        <configuration>
+                            <includes><include>**/S3GateTest.java</include></includes>
+                            <failIfNoTests>true</failIfNoTests>
+                        </configuration>
+                    </execution>
                 </executions>
             </plugin>
             <plugin>
@@ -165,6 +175,13 @@
                 <artifactId>maven-failsafe-plugin</artifactId>
                 <configuration>
                     <failIfNoTests>true</failIfNoTests>
+                    <includes>
+                        <include>**/IT*.java</include>
+                        <include>**/*IT.java</include>
+                        <include>**/*ITCase.java</include>
+                        <include>**/MoodleRuntimeAcceptance.java</include>
+                        <include>**/MoodleReconciliationRuntimeAcceptance.java</include>
+                    </includes>
                     <argLine>-Duser.timezone=UTC</argLine>
                     <environmentVariables>
                         <TESTCONTAINERS_RYUK_CONTAINER_IMAGE>${TESTCONTAINERS_RYUK_IMAGE}</TESTCONTAINERS_RYUK_CONTAINER_IMAGE>

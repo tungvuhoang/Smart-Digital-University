@@ -105,7 +105,7 @@ class BillingOutboxIT {
 
     @Test
     void confirmTimeoutRetriesTheSameEventAndExpiredClaimFencesTheOldConfirm() throws Exception {
-        try (var proxy = new ConfirmProxy()) {
+        try (var proxy = new ConfirmProxy(fixture.rabbit, "billing")) {
             var event = enqueue();
             byte[] original;
             try (var worker = launch(proxy.settings())) {
@@ -119,7 +119,7 @@ class BillingOutboxIT {
             }
             drain();
         }
-        try (var proxy = new ConfirmProxy()) {
+        try (var proxy = new ConfirmProxy(fixture.rabbit, "billing")) {
             var event = enqueue();
             try (var worker = launch(proxy.settings())) {
                 assertTrue(proxy.confirm.await(18, TimeUnit.SECONDS), "actual broker confirm not observed");
@@ -227,17 +227,18 @@ class BillingOutboxIT {
     }
 
     // Pass real AMQP traffic through while controlling when the worker sees the broker's Basic.Ack.
-    private static final class ConfirmProxy implements AutoCloseable {
+    static final class ConfirmProxy implements AutoCloseable {
         final CountDownLatch confirm = new CountDownLatch(1);
         final CountDownLatch release = new CountDownLatch(1);
         private final ServerSocket server;
         private volatile Socket downstream;
         private volatile Socket upstream;
 
-        ConfirmProxy() throws Exception {
+        ConfirmProxy(CoreRecoveryBroker rabbit, String service) throws Exception {
             server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
-            String host = fixture.rabbit.environment("billing").get("SDU_RABBIT_HOST");
-            int port = Integer.parseInt(fixture.rabbit.environment("billing").get("SDU_RABBIT_PORT"));
+            var environment = rabbit.environment(service);
+            String host = environment.get("SDU_RABBIT_HOST");
+            int port = Integer.parseInt(environment.get("SDU_RABBIT_PORT"));
             Thread.startVirtualThread(() -> {
                 try (var client = server.accept(); var broker = new Socket(host, port)) {
                     downstream = client;

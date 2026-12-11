@@ -1,6 +1,6 @@
 # Tasks — Sprint S3 Apache Camel ESB
 
-**Batch 5B verified** · T-062–T-072 PASS · Separate Project Owner execution instruction required per batch.
+**S3 Acceptance Gate GO** · T-062–T-074 PASS · Separate Project Owner execution instruction required for S4.
 
 [Specification](spec.md) · [Plan](plan.md) · [ADR](../../docs/adr/sdd-v2.0-s3-camel-esb-decisions.md) · [SDD](../../docs/sdd/SDD-v2.0.md) · [Fast-track](../../docs/adr/adr-fast-track-development.md)
 
@@ -47,7 +47,7 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 7 — Sprint Acceptance Gate
 
-- [ ] T-074 [US4] Execute actual acceptance in `tests/infrastructure/` and publish S3 acceptance evidence in `docs/runbooks/` with task reports and a nonzero report guard. Gate S3 acceptance and final root clean verify. AC fully verified T-062–073 first. Capture actual AT-14/15, actual simulator payment/outage AT-18/158, and the complete applicable matrix below. Record eligible workload, denominator, commit-to-SUCCESS latency and faults separately for AT-113. All gates pass with zero failure/error/skip, no P0/P1 and no unapproved normative blockers. Use a GO/NO-GO handoff with explicit S4/S5 deferrals. FR-S3-01/02/03/04/05/06/07/08/09/10.
+- [x] T-074 [US4] Execute actual acceptance in `tests/infrastructure/` and publish S3 acceptance evidence in `docs/runbooks/` with task reports and a nonzero report guard. Gate S3 acceptance and final root clean verify. AC fully verified T-062–073 first. Capture actual AT-14/15, actual simulator payment/outage AT-18/158, and the complete applicable matrix below. Record eligible workload, denominator, commit-to-SUCCESS latency and faults separately for AT-113. All gates pass with zero failure/error/skip, no P0/P1 and no unapproved normative blockers. Use a GO/NO-GO handoff with explicit S4/S5 deferrals. FR-S3-01/02/03/04/05/06/07/08/09/10.
 
 ## AT traceability
 

@@ -50,6 +50,10 @@ final class S1Applications implements AutoCloseable {
     }
 
     void start(Path realmFixture, Integer maxConnections) throws Exception {
+        start(realmFixture, maxConnections, false);
+    }
+
+    void start(Path realmFixture, Integer maxConnections, boolean trackCommitTimestamps) throws Exception {
         foundation = new FoundationCompose(Files.createDirectory(identity), realmFixture);
         Files.createDirectory(passwords);
         for (String owner : List.of("student", "catalog", "enrollment", "billing", "analytics", "integration",
@@ -66,6 +70,10 @@ final class S1Applications implements AutoCloseable {
                 .withEnv("SDU_DB_PASSWORD_DIR", "/run/secrets/sdu-db");
         if (maxConnections != null) {
             postgres.withCommand("postgres", "-c", "max_connections=" + maxConnections,
+                    "-c", "fsync=on", "-c", "synchronous_commit=on");
+        }
+        if (trackCommitTimestamps) {
+            postgres.withCommand("postgres", "-c", "track_commit_timestamp=on",
                     "-c", "fsync=on", "-c", "synchronous_commit=on");
         }
         postgres.start();

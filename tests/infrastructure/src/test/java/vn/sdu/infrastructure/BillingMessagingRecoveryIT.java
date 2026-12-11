@@ -403,8 +403,8 @@ class BillingMessagingRecoveryIT {
                          String status, long attempts) {}
 
     // The consumer reaches this barrier only after its database transaction returns and it sends Basic.Ack.
-    private static final class AckBarrier implements AutoCloseable {
-        private final CountDownLatch ack = new CountDownLatch(1);
+    static final class AckBarrier implements AutoCloseable {
+        final CountDownLatch ack = new CountDownLatch(1);
         private final ServerSocket server;
         private volatile Socket downstream;
         private volatile Socket upstream;
