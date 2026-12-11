@@ -331,6 +331,70 @@ class OpenApiContractTest {
         assertInvalid(alert, replaceEvidence(failed, "resourceKey", JSON.readTree("\"\"")));
     }
 
+    @Test
+    void dashboardUsesExactDecimalStringsForBothAggregateAmounts() {
+        var doc = document("analytics");
+        var dashboard = doc.at("/components/schemas/Dashboard/properties/financial/properties");
+        for (String field : List.of("issuedAmountVnd", "paidAmountVnd")) {
+            var amount = schema(doc, dashboard.required(field));
+            for (String valid : List.of("0", "9007199254740991", "9382499223688525")) {
+                assertValid(amount, JSON.getNodeFactory().stringNode(valid));
+            }
+            for (String invalid : List.of("", "00", "01", "-1", "+1", "1.0", "1e3", "1,000", " 1", "1\n")) {
+                assertInvalid(amount, JSON.getNodeFactory().stringNode(invalid));
+            }
+            assertInvalid(amount, JSON.readTree("9007199254740991"));
+        }
+    }
+
+    @Test
+    void s4ReadContractsDeclareRolesPaginationAndStrongFeePolicyEtag() {
+        assertReadRoles("catalog", "/api/v1/admin/courses", "[\"ACADEMIC_ADMIN\"]", true);
+        assertReadRoles("catalog", "/api/v1/admin/term-options", "[\"FINANCE_ADMIN\",\"SYSTEM_ADMIN\"]", true);
+        assertReadRoles("integration", "/api/v1/integrations/audit", "[\"SYSTEM_ADMIN\"]", true);
+        var fee = assertReadRoles("billing", "/api/v1/admin/terms/{id}/fee-policy", "[\"FINANCE_ADMIN\"]", false);
+        var etag = fee.at("/responses/200/headers/ETag");
+        assertTrue(etag.required("required").asBoolean());
+        var versionTag = schema(document("billing"), etag.required("schema"));
+        assertValid(versionTag, JSON.getNodeFactory().stringNode("\"2\""));
+        assertInvalid(versionTag, JSON.getNodeFactory().stringNode("W/\"2\""));
+        assertInvalid(versionTag, JSON.getNodeFactory().stringNode("\"0\""));
+        assertTrue(fee.at("/responses/404/description").asString().contains("RESOURCE_NOT_FOUND"));
+        assertTrue(fee.at("/responses/503/description").asString().contains("DEPENDENCY_UNAVAILABLE"));
+    }
+
+    @Test
+    void integrationAuditReadRejectsProtectedAuditFields() {
+        var doc = document("integration");
+        var content = doc.required("paths").required("/api/v1/integrations/audit").required("get")
+                .at("/responses/200/content/application~1json");
+        var item = (ObjectNode) example(content.required("examples"), "result").required("items").required(0);
+        var auditItem = schema(doc, doc.at("/components/schemas/IntegrationAuditItem"));
+        assertValid(auditItem, item);
+        for (String protectedField : List.of("actor", "reason", "metadata")) {
+            assertInvalid(auditItem, item.deepCopy().put(protectedField, "restricted"));
+        }
+    }
+
+    private static JsonNode assertReadRoles(String owner, String path, String roles, boolean paged) {
+        var doc = document(owner);
+        var operation = doc.required("paths").required(path).required("get");
+        assertEquals(JSON.readTree(roles), operation.required("x-required-roles"), path);
+        assertTrue(operation.required("security").required(0).has("userToken"), path);
+        assertFalse(operation.has("requestBody"), path);
+        if (paged) {
+            var parameters = operation.required("parameters");
+            var page = parameters.valueStream().filter(p -> "page".equals(p.path("name").asString()))
+                    .findFirst().orElseThrow().required("schema");
+            var size = parameters.valueStream().filter(p -> "size".equals(p.path("name").asString()))
+                    .findFirst().orElseThrow().required("schema");
+            assertEquals(0, page.required("default").asInt(), path);
+            assertEquals(20, size.required("default").asInt(), path);
+            assertEquals(100, size.required("maximum").asInt(), path);
+        }
+        return operation;
+    }
+
     private static ObjectNode alertItem(JsonNode examples, String name) {
         return (ObjectNode) example(examples, name).required("items").required(0);
     }

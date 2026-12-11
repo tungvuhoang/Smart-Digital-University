@@ -27,7 +27,7 @@
 
 Tài liệu này thay thế toàn bộ SDD phiên bản trước.
 
-Project Owner approved the [S3 design amendments](../adr/sdd-v2.0-s3-camel-esb-decisions.md) on 2026-12-06.
+Project Owner approved the [S3 design amendments](../adr/sdd-v2.0-s3-camel-esb-decisions.md) on 2026-12-06 and the [S4 design amendments S4-D01–D09](../adr/sdd-v2.0-s4-analytics-frontend-decisions.md) on 2026-12-12.
 
 Tài liệu đã hợp nhất:
 
@@ -2118,6 +2118,12 @@ Resource key conventions:
 
 Common inbox schema.
 
+### Durable Analytics evidence and work
+
+S4-D01 adds immutable CLOSED evidence keyed by term and closure: closed_at TIMESTAMPTZ, nonnegative expected_registration_count, and expected_snapshot_hash CHAR(64) of the canonical final snapshot. The term and closure identities and values come from the accepted Closed event. Store snapshot work durably, with a current claim or equivalent fencing token and a persisted cursor. Stage rows by closure and registration ID. Commit the staged rows and cursor together and require the current claim and closure for every progress and completion write. The verified final read set exposes only complete snapshots. Staging does not contribute to final academic counts.
+
+Analytics Inbox retains the envelope SHA-256 under the common receipt key. Retain an append-only full-data SHA-256 for each observed (consumer_name, aggregate_type, aggregate_id, aggregate_version), including legitimate stale versions. Store task_id and source_aggregate_id (non-null UUIDs) with the latest Integration projection so the full violation evidence remains available. Analytics persists baseline and recovery evidence under §25.7 in its owned database. All new storage is service-owned Flyway work and preserves existing applied migrations.
+
 ## 10.9. integration_db
 
 ### external_mappings
@@ -2399,7 +2405,7 @@ The [data dictionary](data-dictionary.md) defines service-owned S1 quarantine, i
 - UUID textual representation is lowercase.
 - Timestamps are normalized to UTC.
 - Money values are integer VND amounts.
-- Externally serialized JSON integers must fit the interoperable safe integer range. The upper bound is 9007199254740991. S1 unit price is at most 375299968947541 VND per credit. Arithmetic uses checked operations and unsafe configuration input returns 422 INVALID_BUSINESS_CONFIGURATION.
+- Externally serialized JSON integers must fit the interoperable safe integer range. The upper bound is 9007199254740991. S1 unit price is at most 375299968947541 VND per credit. Arithmetic uses checked operations and unsafe configuration input returns 422 INVALID_BUSINESS_CONFIGURATION. The two Analytics dashboard aggregate VND amounts are decimal integer JSON strings under §16.14 (S4-D08). Invoice, payment, fee-policy and single-invoice alert amounts remain JSON integers.
 - Duplicate JSON property names are rejected.
 - Unknown command fields are rejected.
 
@@ -3468,7 +3474,15 @@ Students see only published sections belonging to visible terms.
 
 Catalog response does not claim authoritative remaining seat count.
 
-S1 uses catalog IDs and versions from the declared command responses and seed. Course list/detail and resource GETs beyond this contract require a separate S4 contract decision. Duplicate catalog codes return 409 DUPLICATE_CODE.
+S1 uses catalog IDs and versions from the declared command responses and seed. S4-D05 authorizes the course list below. Other course/detail and resource GETs require a separate contract decision. Duplicate catalog codes return 409 DUPLICATE_CODE.
+
+### GET /api/v1/admin/courses
+
+ACADEMIC_ADMIN only at Gateway and Catalog. Return a §16.5 page of the existing Course representation sorted by courseId ascending. Each item's version supplies the §16.2 If-Match value for PATCH. Keep 412 for stale If-Match and 428 for a missing required If-Match.
+
+### GET /api/v1/admin/term-options
+
+FINANCE_ADMIN or SYSTEM_ADMIN at Gateway and Catalog. Return a §16.5 page sorted by termId ascending with only termId, code and name. FINANCE_ADMIN sees all stored terms, including drafts. SYSTEM_ADMIN sees terms whose preparation status is PREPARED. Use the union for both roles. Filter before count and pagination. A selected termId does not confer authorization or lifecycle eligibility at the destination.
 
 ## 16.8. Enrollment APIs
 
@@ -3883,6 +3897,10 @@ For T-039, read preparation progress in the [approved headers of the existing En
 
 ## 16.11. Finance Administration APIs
 
+### GET /api/v1/admin/terms/{id}/fee-policy
+
+FINANCE_ADMIN only at Gateway and Billing. Read the Billing-owned policy by term ID. Return 200 with the existing FeePolicy representation and the strong ETag for its current version on DRAFT and FROZEN. A missing policy returns 404 RESOURCE_NOT_FOUND. Storage dependency failure returns 503 DEPENDENCY_UNAVAILABLE. This is a read-only operation: version and freeze state are preserved. The Catalog internal GET and service scope in §17.4 retain their current semantics.
+
 ### PUT /api/v1/admin/terms/{id}/fee-policy
 
 Role: FINANCE_ADMIN.
@@ -4186,6 +4204,10 @@ The command schedules durable reconciliation by updating next_reconcile_at.
 
 It does not execute arbitrary raw external requests.
 
+### GET /api/v1/integrations/audit
+
+SYSTEM_ADMIN only at Gateway and Integration. Return a §16.5 page filtered by optional taskId and correlationId before count and pagination. Order by createdAt descending, then auditId descending. The closed response item contains auditId, nullable taskId and eventId, action, outcome, correlationId and UTC createdAt. Actor, reason and metadata remain in protected audit storage. The read does not mutate integration state. S4 provides the read contract and operator runbook.
+
 ## 16.14. Analytics APIs
 
 ### GET /api/v1/dashboard
@@ -4214,8 +4236,8 @@ Response:
   "financial": {
     "issuedInvoices": 40,
     "paidInvoices": 20,
-    "issuedAmountVnd": 135000000,
-    "paidAmountVnd": 67500000,
+    "issuedAmountVnd": "135000000",
+    "paidAmountVnd": "67500000",
     "overdueInvoices": 0
   },
   "integration": {
@@ -4228,7 +4250,13 @@ Response:
 
 Only role-authorized sections are returned.
 
-Unauthorized sections are omitted rather than populated with misleading zero values.
+Unauthorized sections and sections without an established population are omitted. All included sections use one consistent Analytics-local read snapshot and one UTC asOf.
+
+- Academic OPEN uses the count and credit sum of ACTIVE registration heads. CLOSED uses the verified final rows for the exact closure. lowCreditAlerts counts OPEN LOW_CREDITS alerts for the term.
+- Financial issued count/amount includes ISSUED and PAID. Paid count/amount includes PAID only. overdueInvoices counts ISSUED with dueAt <= asOf. DRAFT and VOID are excluded.
+- Integration counts the latest head once per (target, resourceKey) with the requested termId. PENDING, PROCESSING and RETRYING count as pending, SUCCESS as successful, and FAILED/FAILED_NONRETRYABLE as failed. SUPERSEDED and null termId are excluded from term buckets. These are current logical synchronization targets.
+- issuedAmountVnd and paidAmountVnd are exact whole-VND decimal strings matching `^(0|[1-9][0-9]*)$`. Compute with exact integer arithmetic and format in the browser without conversion to floating point or JavaScript Number. Other monetary contracts retain §11.1.
+- A valid but unobserved term returns 200 INCOMPLETE and snapshotComplete=false. See §25.7 for the observation and completeness rules.
 
 ### GET /api/v1/alerts
 
@@ -5231,6 +5259,8 @@ If consumer crashes after commit and before ACK:
 - Inbox detects duplicate.
 - Existing local state remains unchanged.
 - Consumer ACKs the duplicate.
+
+Analytics also retains the separate envelope and full-data fingerprints under §10.8. Use the canonicalization in §11.1 and C-15. JSON property order and equivalent serialization do not change the fingerprint. Duplicate, concurrent and conflicting deliveries must preserve the original receipt, retained fingerprint and projection head. Apply Inbox, head and corresponding local effects atomically. Acknowledge after durable commit of the receipt/effect or of a durable quarantine record as applicable.
 
 ## 20.4. Malformed and Poison Events
 
@@ -6487,7 +6517,7 @@ Analytics:
 
 Students with no registration receive zero credits.
 
-The cohort is immutable after successful capture unless an explicitly audited maintenance correction is approved.
+The first valid complete capture that commits for the closure is authoritative. It is immutable after successful capture unless an explicitly audited maintenance correction is approved. Snapshot and cohort API calls take place outside write transactions. Publish the final snapshot as VERIFIED only after closure identity, count and canonical hash are all verified.
 
 A temporary Student outage delays evaluation.
 
@@ -6576,9 +6606,7 @@ Conditions:
 
 Severity:
 
-WARNING for exhausted transient failures.
-
-CRITICAL for integrity conflicts.
+For either applicable failure status, use CRITICAL when target is ACCOUNTING and lastErrorCode equals ACCOUNTING_IDENTITY_CONFLICT, ACCOUNTING_ACCEPTANCE_CONFLICT, IDEMPOTENCY_CONFLICT or INVOICE_ALREADY_POSTED. Use WARNING for all other failures, including a null or unmapped code. Keep the original error code in evidence. This rule uses the current status event contract (S4-D02).
 
 Resolution:
 
@@ -6605,34 +6633,17 @@ No duplicate OPEN alert is permitted for the same business key.
 
 ## 25.7. Dashboard Freshness
 
-Freshness states:
+Apply INCOMPLETE, then STALE, then FRESH in that priority order.
 
-- FRESH.
-- STALE.
-- INCOMPLETE.
+- INCOMPLETE if the term lifecycle has not been observed, its baseline is not established or required closing inputs are absent. From registration close time require CLOSED, the corresponding final VERIFIED snapshot and complete cohort. Before an OPEN or CLOSED event has been observed, use the unobserved-term response in §16.14. The contract assigns no separate pre-OPEN metric population.
+- STALE if a previously established baseline has an unresolved queue/archive/processing integrity gap, a failed or expired operational check, an unavailable broker or dependency needed for current processing, or an age bound of at least 60 seconds or unknown for nonempty backlog.
+- FRESH if required inputs and baseline exist and a current operational check succeeds without the preceding conditions. A quiet term's last business event age does not determine freshness.
 
-INCOMPLETE:
+snapshotComplete is true only for the verified final snapshot of the observed closure. It is independent of cohort completeness. asOf is an observation timestamp. The frontend distinguishes zero, INCOMPLETE and STALE, including omitted sections.
 
-- Required snapshot not verified.
-- Cohort not loaded.
-- Required baseline projection missing.
+Establish baseline with a bounded inventory from the producer-owned archives and required queue routes under §20.6. Verify the nine required bindings and account for pre-boundary pending publications. Prove completion by comparing expected original IDs and hashes with durable consumer receipts and authority-reconciled projections. Record the boundary, inventory digest, reconciliation and topology evidence, unresolved gaps and recovery audit durably. Establish a new baseline or clear a known gap only with that evidence. A queue drain or restart alone does not complete recovery. If archive or cut coverage cannot be proved using existing contracts and infrastructure, leave baseline certification blocked.
 
-STALE:
-
-- Broker or required dependency unavailable.
-- Known consumer backlog exceeds expected processing interval.
-- Projection processing has failed or freshness evidence is insufficient.
-
-FRESH:
-
-- Required projections exist.
-- Required final snapshots are complete when applicable.
-- No known relevant processing failure or excessive backlog.
-- Latest operational freshness check succeeds.
-
-asOf is an observation timestamp, not proof of complete global delivery.
-
-A quiet term with no new events is not automatically stale solely because its last business event is old.
+An operational sample includes successful topology/binding, processing and dependency checks and observed ready plus unacknowledged delivery depth. A sample expires after 60 seconds. For nonempty backlog, use the last verified empty-queue observation to bound backlog age conservatively. Missing or untrustworthy age evidence is insufficient. Preserve baseline, gap and observation evidence across restart. [S4-D04 operational oracle](../adr/sdd-v2.0-s4-analytics-frontend-decisions.md#s4-d04--freshness-and-auditable-baseline)
 
 ---
 
@@ -6696,6 +6707,8 @@ The frontend does not connect directly to:
 - Dead-message metadata.
 - Integration dashboard.
 - Integration failure alerts.
+
+The read-only audit workflow uses the Integration audit API and operator runbook under S4-D07.
 
 ## 26.6. UI State Rules
 

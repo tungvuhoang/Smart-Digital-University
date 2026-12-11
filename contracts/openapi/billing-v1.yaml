@@ -5,6 +5,95 @@ info:
   description: "S0-S1 active surface. Later sprint contracts must be validated separately before S0 gate."
 paths:
   "/api/v1/admin/terms/{id}/fee-policy":
+    get:
+      operationId: "getAdminFeePolicy"
+      description: "Read the Billing-local DRAFT or FROZEN policy and its strong version ETag. A 404 represents a missing policy. This operation does not mutate or freeze the policy."
+      security:
+        -
+          userToken: []
+      x-required-roles: ["FINANCE_ADMIN"]
+      parameters:
+        -
+          name: "id"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+        -
+          name: "X-Correlation-Id"
+          in: "header"
+          required: false
+          schema:
+            type: "string"
+            format: "uuid"
+            pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      responses:
+        "200":
+          description: "OK"
+          headers:
+            ETag:
+              required: true
+              schema:
+                type: "string"
+                pattern: "^\"[1-9][0-9]*\"$"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/FeePolicy"
+              examples:
+                result:
+                  value:
+                    feePolicyId: "61000000-0000-4000-8000-000000000001"
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    unitPriceVnd: 450000
+                    currency: "VND"
+                    status: "DRAFT"
+                    version: 1
+                    frozenAt: null
+        "400":
+          description: "INVALID_REQUEST"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "401":
+          description: "UNAUTHENTICATED or INVALID_TOKEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: "FORBIDDEN"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "RESOURCE_NOT_FOUND"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          description: "RATE_LIMIT_EXCEEDED"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "INTERNAL_ERROR"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "DEPENDENCY_UNAVAILABLE"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Error"
     put:
       operationId: "putFeePolicy"
       description: "Required roles: FINANCE_ADMIN"

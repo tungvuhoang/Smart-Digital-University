@@ -9,10 +9,10 @@ Approved by the SDU Project Owner on 2026-11-26 following the S0/S1 consistency 
 | C-03 | Serialize Enrollment manifest and snapshot ingest with a transaction advisory lock by term before the term-row lock, and re-evaluate readiness at each ingest. | ADR-04/06, NV-13/14/19, SDD §12.4, T-028/029 |
 | C-04 | Record durable local quarantine, audit and integrity blocks. Roll back partial effects before separate quarantine when necessary. Identical equal versions record IGNORED_EQUAL. | ADR-05/06, NV-11/13/19, SDD §§10.12/10.14/20.4, T-027/029/037 |
 | C-05 | Insert first pair only after validation with a preallocated registration ID and a deferred local FK. | ADR-04/06, NV-15/20, SDD §§10/13.4, T-025/033 |
-| C-06 | Bound externally serialized integers to safe JSON precision and unit fee to 375299968947541 VND per credit. Reject unsafe amounts with 422. | ADR-06/07, SDD §§10/11, T-010/022/029 |
+| C-06 | Bound externally serialized integers to safe JSON precision and unit fee to 375299968947541 VND per credit. Reject unsafe amounts with 422. S4-D08 represents only the two Analytics dashboard amount aggregates as exact decimal strings. | ADR-06/07, SDD §§10/11, T-010/022/029 |
 | C-07 | Apply a five-second total deadline, two-second eligibility timeout, and both wall-clock and monotonic freshness checks. | NV-05/06, SDD §13.4, T-031/033/038 |
 | C-08 | Specify 404 for unknown availability resources, 409 SECTION_NOT_READY while awaiting manifest, 400 INVALID_CURSOR and 409 SNAPSHOT_CONFLICT for snapshot access. | ADR-02/06, SDD §§16.8/17.7, T-009/036 |
-| C-09 | Use S1 command and seed IDs. Use the existing registration-status URI for the prepare Location header. Resolve future course read contract in S4. | ADR-02, SDD §§16.2/16.7, T-009/039 |
+| C-09 | Use S1 command and seed IDs. Use the existing registration-status URI for the prepare Location header. S4-D05 resolves the Academic Admin course list. Further resource detail GETs require separate approval. | ADR-02, SDD §§16.2/16.7, T-009/039 |
 | C-10 | Stage fee configuration by term UUID. Apply only after authorized freeze and matching prepared manifest. | ADR-02/07, NV-13, SDD §15.1, T-022/024/029 |
 | C-11 | Keep delivery-limit 20 on main queues. Set DLQ x-delivery-limit to -1, with controlled replay and backoff. | ADR-05, NV-19, SDD §§19.4/20.4, T-005/027 |
 | C-12 | Return 409 DUPLICATE_CODE. Sort S1 lists by ID ascending. Retry transient preparation failures on the same job with 1–60 second backoff. Explicit FAILED job retry is audited. | ADR-02/06, SDD §§9.1/16, T-019/024/039 |

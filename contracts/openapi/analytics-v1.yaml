@@ -6,6 +6,7 @@ paths:
   "/api/v1/dashboard":
     get:
       summary: "Read role-authorized dashboard sections"
+      description: "Observe authorized sections at one UTC asOf. Sections without an established population are omitted. A valid but unobserved term returns 200 INCOMPLETE. INCOMPLETE precedes STALE and FRESH."
       x-required-roles: ["ACADEMIC_ADMIN","FINANCE_ADMIN","SYSTEM_ADMIN"]
       security:
         -
@@ -48,13 +49,31 @@ paths:
                     financial:
                       issuedInvoices: 40
                       paidInvoices: 20
-                      issuedAmountVnd: 135000000
-                      paidAmountVnd: 67500000
+                      issuedAmountVnd: "135000000"
+                      paidAmountVnd: "67500000"
                       overdueInvoices: 0
                     integration:
                       pendingTasks: 2
                       successfulTasks: 118
                       failedTasks: 0
+                largeFinancialTotal:
+                  value:
+                    termId: "20000000-0000-4000-8000-000000000001"
+                    asOf: "2026-12-16T02:01:00Z"
+                    freshnessStatus: "FRESH"
+                    snapshotComplete: true
+                    financial:
+                      issuedInvoices: 2
+                      paidInvoices: 0
+                      issuedAmountVnd: "9382499223688525"
+                      paidAmountVnd: "0"
+                      overdueInvoices: 0
+                unobservedTerm:
+                  value:
+                    termId: "20000000-0000-4000-8000-000000000002"
+                    asOf: "2026-12-16T02:01:00Z"
+                    freshnessStatus: "INCOMPLETE"
+                    snapshotComplete: false
         "400":
           description: "Invalid request"
           content:
@@ -649,22 +668,27 @@ components:
         freshnessStatus:
           type: "string"
           enum: ["FRESH","STALE","INCOMPLETE"]
+          description: "INCOMPLETE takes precedence over STALE, which takes precedence over FRESH."
         snapshotComplete:
           type: "boolean"
+          description: "True only for a verified final snapshot of the observed closure. Independent of cohort completion."
         academic:
           type: "object"
           required: ["activeRegistrations","totalRegisteredCredits","lowCreditAlerts"]
           additionalProperties: false
           properties:
             activeRegistrations:
+              description: "Count ACTIVE registration heads during OPEN or verified final rows for the CLOSED closure."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             totalRegisteredCredits:
+              description: "Sum credits over the same population as activeRegistrations."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             lowCreditAlerts:
+              description: "Count OPEN LOW_CREDITS alerts for this term."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
@@ -674,22 +698,25 @@ components:
           additionalProperties: false
           properties:
             issuedInvoices:
+              description: "Count ISSUED and PAID invoice heads for this term."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             paidInvoices:
+              description: "Count PAID invoice heads for this term."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             issuedAmountVnd:
-              type: "integer"
-              minimum: 0
-              maximum: 9007199254740991
+              type: "string"
+              pattern: "^(0|[1-9][0-9]*)$"
+              description: "Exact nonnegative aggregate in whole VND."
             paidAmountVnd:
-              type: "integer"
-              minimum: 0
-              maximum: 9007199254740991
+              type: "string"
+              pattern: "^(0|[1-9][0-9]*)$"
+              description: "Exact nonnegative aggregate in whole VND."
             overdueInvoices:
+              description: "Count ISSUED heads whose dueAt is at or before asOf."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
@@ -699,14 +726,17 @@ components:
           additionalProperties: false
           properties:
             pendingTasks:
+              description: "Count latest term target heads in PENDING, PROCESSING or RETRYING."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             successfulTasks:
+              description: "Count latest term target heads in SUCCESS."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
             failedTasks:
+              description: "Count latest term target heads in FAILED or FAILED_NONRETRYABLE."
               type: "integer"
               minimum: 0
               maximum: 9007199254740991
