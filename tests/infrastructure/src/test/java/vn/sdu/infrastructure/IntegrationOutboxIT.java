@@ -68,6 +68,10 @@ class IntegrationOutboxIT {
             esb.launch(PUBLISH);
             await("observer detects missing binding", () -> "TOPOLOGY_UNAVAILABLE".equals(
                     esb.scalar("SELECT last_error_code FROM outbox_events")));
+            assertEquals(1d, esb.metric("sdu.outbox.pending"));
+            assertTrue(esb.metric("sdu.outbox.oldest.unpublished.age") > 0d);
+            await("broker reports integration queue depth", () -> esb.metric(
+                    "sdu.rabbit.queue.depth?tag=queue:sdu.integration.events.v1") == 0d);
             assertNull(esb.scalar("SELECT published_at FROM outbox_events"));
             esb.kill();
             binding(esb, true);
@@ -82,6 +86,7 @@ class IntegrationOutboxIT {
             }
             await("positive unroutable confirm did not publish the event", () -> "MANDATORY_RETURN".equals(
                     esb.scalar("SELECT last_error_code FROM outbox_events")));
+            assertTrue(esb.metric("sdu.outbox.mandatory.returns") >= 1d);
             assertNull(esb.scalar("SELECT published_at FROM outbox_events"));
             binding(esb, true);
             assertArrayEquals(original, take(esb, ANALYTICS).getBody());

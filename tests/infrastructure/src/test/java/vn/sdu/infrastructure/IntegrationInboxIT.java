@@ -47,6 +47,8 @@ class IntegrationInboxIT {
             ((ObjectNode) duplicateConflict.required("data")).put("credits", 4);
             esb.publish(IntegrationIngressFixture.CREATED, duplicateConflict);
             esb.awaitDead(duplicateConflict, "EVENT_ID_CONFLICT");
+            BillingInboxFixture.await("duplicate delivery counter", () -> esb.metric("sdu.inbox.duplicates") == 1d);
+            assertEquals(2d, esb.metric("sdu.inbox.quarantine"));
             assertEquals(3L, esb.scalar("SELECT desired_version FROM target_state WHERE resource_key=?", key));
             assertEquals("ENROLLED", esb.scalar("SELECT desired_state FROM target_state WHERE resource_key=?", key));
             assertEquals("SUPERSEDED", esb.scalar("""

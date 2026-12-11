@@ -1,5 +1,7 @@
 package vn.sdu.integration.adapters.messaging;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,10 +32,12 @@ class IngressRoutes extends RouteBuilder {
     private static final String DELIVERY = "integrationDelivery";
     private final IntegrationIngress ingress;
     private final InboxEventValidator validator;
+    private final Counter failures;
 
-    IngressRoutes(IntegrationIngress ingress) throws IOException {
+    IngressRoutes(IntegrationIngress ingress, MeterRegistry meters) throws IOException {
         this.ingress = ingress;
         validator = new InboxEventValidator();
+        failures = meters.counter("sdu.inbox.processing.failures");
     }
 
     @Override
@@ -116,7 +120,7 @@ class IngressRoutes extends RouteBuilder {
         return listener(integrationBroker, camel, InboxEventValidator.DLQ, DLQ_INPUT);
     }
 
-    private static SimpleMessageListenerContainer listener(CachingConnectionFactory broker, ProducerTemplate camel,
+    private SimpleMessageListenerContainer listener(CachingConnectionFactory broker, ProducerTemplate camel,
                                                             String queue, String endpoint) {
         var listener = new SimpleMessageListenerContainer(broker);
         listener.setQueueNames(queue);
@@ -130,6 +134,7 @@ class IngressRoutes extends RouteBuilder {
                 try {
                     camel.requestBody(endpoint, message);
                 } catch (RuntimeException failure) {
+                    failures.increment();
                     if (delay == 1) {
                         LOG.log(System.Logger.Level.WARNING, "Integration delivery delayed ({0})",
                                 failure.getClass().getSimpleName());

@@ -56,7 +56,9 @@ class IntegrationSecurity {
                         .accessDeniedHandler((exchange, failure) ->
                                 IntegrationHttp.error(exchange, HttpStatus.FORBIDDEN, "FORBIDDEN")))
                 .authorizeExchange(access -> {
-                    access.pathMatchers(GET, "/actuator/health/liveness", "/actuator/health/readiness").permitAll();
+                    access.pathMatchers(GET, "/actuator/health/liveness", "/actuator/health/readiness",
+                            "/actuator/health/remotes", "/actuator/health/remotes/*", "/actuator/health/messaging",
+                            "/actuator/metrics", "/actuator/metrics/*").permitAll();
                     if (decoder != null) {
                         access.pathMatchers(GET, "/api/v1/registrations/{id}/sync-status")
                                 .access(roles("STUDENT", "SYSTEM_ADMIN"))

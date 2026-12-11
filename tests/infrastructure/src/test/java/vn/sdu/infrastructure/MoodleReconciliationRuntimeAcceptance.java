@@ -61,6 +61,7 @@ class MoodleReconciliationRuntimeAcceptance {
             assertEquals(1, proxy.mutations.get());
             assertEquals("SUPERSEDED", esb.scalar("SELECT status FROM integration_tasks WHERE desired_version=1"));
             assertEquals(1L, esb.scalar("SELECT count(*) FROM integration_audit WHERE action='INTEGRATION_DRIFT_VERIFIED'"));
+            assertEquals(1d, esb.metric("sdu.integration.reconciliation.drift"));
             assertEquals(0L, esb.scalar("""
                     SELECT count(*) FROM outbox_events WHERE payload->'data'->>'desiredVersion'='1'
                       AND payload->'data'->>'syncStatus' NOT IN ('PENDING','PROCESSING')

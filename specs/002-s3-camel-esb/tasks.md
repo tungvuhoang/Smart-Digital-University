@@ -43,7 +43,7 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 6 — Deployment and operational evidence
 
-- [ ] T-073 [US4] Wire S3 in `infra/compose/`, `infra/sql/`, `infra/keycloak/`, `infra/rabbitmq/` and deployment runbooks as needed. Gate Compose config and actual `ComposeSmokeIT` / `RestartPersistenceIT` covering S3. AC private SOAP endpoint; correct ports, internal network path for Moodle, startup/migration/health order, scoped service credentials and secret injection. Verify no public SOAP/internal/broker endpoints, persistence of pending tasks/ledger, ESB/Moodle/Accounting degraded signals with core availability, and real application counters for queue/inbox/outbox, retries, expired leases, breaker, reconciliation and latency. Capture no secrets/PII, actual memory/pool measurements and the approved private Moodle connection. Depends Batch 5B PASS. FR-S3-04/06/09/10.
+- [x] T-073 [US4] Wire S3 in `infra/compose/`, `infra/sql/`, `infra/keycloak/`, `infra/rabbitmq/` and deployment runbooks as needed. Gate Compose config and actual `ComposeSmokeIT` / `RestartPersistenceIT` covering S3. AC private SOAP endpoint; correct ports, internal network path for Moodle, startup/migration/health order, scoped service credentials and secret injection. Verify no public SOAP/internal/broker endpoints, persistence of pending tasks/ledger, ESB/Moodle/Accounting degraded signals with core availability, and real application counters for queue/inbox/outbox, retries, expired leases, breaker, reconciliation and latency. Capture no secrets/PII, actual memory/pool measurements and the approved private Moodle connection. Depends Batch 5B PASS. FR-S3-04/06/09/10.
 
 ## Batch 7 — Sprint Acceptance Gate
 

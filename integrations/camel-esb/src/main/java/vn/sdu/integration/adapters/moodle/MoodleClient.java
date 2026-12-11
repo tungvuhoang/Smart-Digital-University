@@ -54,6 +54,12 @@ public class MoodleClient {
             throw new IllegalArgumentException("Invalid Moodle base URL");
         }
         endpoint = URI.create(base.toString().replaceFirst("/+$", "") + "/webservice/rest/server.php");
+        String authority = environment.getProperty("MOODLE_HTTP_AUTHORITY", base.getRawAuthority());
+        var canonical = URI.create(base.getScheme() + "://" + authority);
+        if (canonical.getHost() == null || authority.endsWith(":") || !authority.equals(canonical.getRawAuthority())
+                || canonical.getRawUserInfo() != null || canonical.getPort() == 0 || canonical.getPort() > 65535) {
+            throw new IllegalArgumentException("Invalid Moodle HTTP authority");
+        }
         token = environment.getRequiredProperty("MOODLE_WS_TOKEN");
         instance = environment.getProperty("MOODLE_INSTANCE_ID", "moodle-demo");
         studentRole = environment.getRequiredProperty("MOODLE_STUDENT_ROLE_ID", Long.class);
@@ -65,7 +71,8 @@ public class MoodleClient {
             throw new IllegalArgumentException("Invalid Moodle runtime configuration");
         }
         clock = clocks.getIfAvailable(Clock::systemUTC);
-        http = WebClient.builder().clientConnector(new ReactorClientHttpConnector(HttpClient.create()
+        http = WebClient.builder().defaultHeader(HttpHeaders.HOST, authority)
+                .clientConnector(new ReactorClientHttpConnector(HttpClient.create()
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, connectTimeout).responseTimeout(responseTimeout)
                 .followRedirect(false).disableRetry(true))).build();
     }

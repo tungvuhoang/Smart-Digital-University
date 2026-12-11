@@ -1,12 +1,26 @@
 spring:
   application:
     name: integration-service
+logging:
+  structured:
+    format:
+      console: ecs
 management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,metrics
   endpoint:
     health:
       probes:
         enabled: true
+      group:
+        readiness:
+          include: readinessState,integrationStorage
+        remotes:
+          include: moodleRemote,accountingRemote
+          show-components: always
+          status:
+            order: down,out-of-service,degraded,unknown,up
+        messaging:
+          include: integrationMessaging

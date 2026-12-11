@@ -1,10 +1,12 @@
 package vn.sdu.integration.adapters.persistence;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -18,19 +20,22 @@ import vn.sdu.integration.application.IntegrationRetry;
 
 @Repository
 public class WorkerStore {
+    private static final org.slf4j.Logger LOG = LoggerFactory.getLogger(WorkerStore.class);
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
     private final IntegrationStatusOutbox outbox;
     private final MoodleMappingStore mappings;
     private final String moodleInstance;
     private final boolean accountingConfigured;
+    private final MeterRegistry meters;
 
     public WorkerStore(JdbcTemplate jdbc, JdbcTransactionManager manager, IntegrationStatusOutbox outbox,
-                       MoodleMappingStore mappings, ObjectProvider<MoodleClient> moodle,
+                       MoodleMappingStore mappings, ObjectProvider<MoodleClient> moodle, MeterRegistry meters,
                        @Value("${SDU_ACCOUNTING_SOAP_URL:}") String accountingEndpoint) {
         this.jdbc = jdbc;
         this.outbox = outbox;
         this.mappings = mappings;
+        this.meters = meters;
         var client = moodle.getIfAvailable();
         moodleInstance = client == null ? null : client.instance();
         accountingConfigured = !accountingEndpoint.isBlank();
@@ -311,21 +316,21 @@ public class WorkerStore {
     }
 
     public void complete(Claim claim, Completion result) {
-        transactions.executeWithoutResult(tx -> {
+        var recorded = transactions.execute(tx -> {
             var locked = validate(claim);
-            if (locked == null) return;
+            if (locked == null) return null;
             var task = locked.task();
             boolean exhausted = task.attempts() >= IntegrationRetry.MAX_ATTEMPTS;
             boolean localFailure = claim.mappingMissing() && result == Completion.MAPPING_MISSING;
             if (task.attempts() != claim.priorAttempts() + 1
                     && !(task.attempts() == claim.priorAttempts()
-                    && (localFailure || (exhausted && result == Completion.EXHAUSTED)))) return;
+                    && (localFailure || (exhausted && result == Completion.EXHAUSTED)))) return null;
             var now = locked.now();
             if (claim.mapping() != null || localFailure) {
                 var current = mappings.lockVerifiedPair(moodleInstance, claim.payload());
                 now = now();
                 if ((localFailure ? current != null : !claim.mapping().sameIdentity(current))
-                        || !live(locked.task().lease(), now) || !live(locked.target().lease(), now)) return;
+                        || !live(locked.task().lease(), now) || !live(locked.target().lease(), now)) return null;
             }
             var verified = result;
             if ("ACCOUNTING".equals(claim.target()) && result.reference() != null
@@ -357,7 +362,17 @@ public class WorkerStore {
                 jdbc.update("UPDATE target_state SET last_verified_at=? WHERE target_state_id=?",
                         now, claim.candidate().targetId());
             }
+            return new RecordedCompletion(task, status, verified.code(), now);
         });
+        if (recorded == null) return;
+        if ("SUCCESS".equals(recorded.status())) {
+            meters.timer("sdu.integration.sync.latency", "target", claim.target())
+                    .record(Duration.between(recorded.task().createdAt(), recorded.time()));
+        }
+        LOG.atInfo().addKeyValue("correlationId", recorded.task().correlation())
+                .addKeyValue("eventId", recorded.task().event()).addKeyValue("resourceId", claim.candidate().taskId())
+                .addKeyValue("target", claim.target()).addKeyValue("errorCode", recorded.code())
+                .addKeyValue("outcome", recorded.status()).log("Integration task completed");
     }
 
     private static boolean accountingConflict(Completion result) {
@@ -446,12 +461,13 @@ public class WorkerStore {
     private Task lockTask(Candidate candidate) {
         return jdbc.query("""
                 SELECT task_id,event_id,correlation_id,desired_version,status,attempts,retry_cycle,next_attempt_at,
-                    lease_until,claim_token,request_payload::text,remote_reference,last_error_code
+                    lease_until,claim_token,request_payload::text,remote_reference,last_error_code,created_at
                 FROM integration_tasks WHERE task_id=? FOR UPDATE
                 """, row -> row.next() ? new Task(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                 row.getObject(3, UUID.class), row.getLong(4), row.getString(5), row.getInt(6), row.getInt(7),
                 row.getObject(8, OffsetDateTime.class), row.getObject(9, OffsetDateTime.class),
-                row.getObject(10, UUID.class), row.getString(11), row.getString(12), row.getString(13)) : null, candidate.taskId());
+                row.getObject(10, UUID.class), row.getString(11), row.getString(12), row.getString(13),
+                row.getObject(14, OffsetDateTime.class)) : null, candidate.taskId());
     }
 
     private OffsetDateTime now() {
@@ -482,7 +498,9 @@ public class WorkerStore {
 
     private record Task(UUID id, UUID event, UUID correlation, long version, String status, int attempts, int retryCycle,
                         OffsetDateTime due, OffsetDateTime lease, UUID token, String payload, String remoteReference,
-                        String lastError) {}
+                        String lastError, OffsetDateTime createdAt) {}
+
+    private record RecordedCompletion(Task task, String status, String code, OffsetDateTime time) {}
 
     private record Locked(Target target, Task task, OffsetDateTime now) {}
 }

@@ -56,3 +56,45 @@ docker compose @sduCompose up --detach --wait
 ```
 
 `ComposeSmokeIT.s1ProfileStartsPrivateCoreServices` applies this order in a disposable project and verifies all four service routes through HTTPS Gateway with Keycloak credentials.
+
+## S3 Integration and Accounting deployment
+
+Use `--profile s3` in `$sduCompose`. Build the active JARs and compile the existing migration launcher with `.\mvnw.cmd -B -ntp package`. Prepare and verify the pinned Moodle instance first. Keep its project name, frontend network and both volumes. [Moodle setup](moodle-bootstrap.md)
+
+Add these settings to the deployment environment file. Keep all password and token contents in their access-restricted files. Use the same files when restarting a project with existing data.
+
+| Setting | Value |
+| --- | --- |
+| `SDU_GATEWAY_PROFILES` | `foundation,s1` |
+| `SDU_GATEWAY_INTEGRATION_BASE_URL` | `http://camel-esb:8080` |
+| `SDU_MOODLE_NETWORK` | `sdu-s3-moodle_frontend` for the approved local instance |
+| `SDU_MOODLE_PRIVATE_URL` | `http://web` on that network |
+| `SDU_MOODLE_HTTP_AUTHORITY` | `127.0.0.1:18880` to match Moodle's configured canonical Host on this instance |
+| `MOODLE_STUDENT_ROLE_ID` | Assignable role from the approved fixture manifest |
+| `MOODLE_COURSE_READBACK_WITNESS_ID` | Known enrolled witness from that manifest |
+| `SDU_MOODLE_TOKEN_FILE` | Absolute path to the approved Moodle service token file |
+| `SDU_ACCOUNTING_PASSWORD_FILE` | Absolute path to the SOAP password shared by the simulator and `integration` SOAP client |
+
+Provision `integration_migration`, `integration_runtime`, `legacy_accounting_migration` and `legacy_accounting_runtime` in the existing PostgreSQL role secret directory. Provision `integration` and `observer` RabbitMQ files and `SDU_INTEGRATION_CLIENT_SECRET` in the Keycloak migration secrets directory. Use the existing `integration` confidential client with `student.identity.read`, `enrollment.ownership.read` and `billing.ownership.read`. Verify the installed realm has the integration client, audience and scope mappings. Keycloak's `--override=false` import preserves existing realms. If those objects are missing in an older realm, reconcile them through the approved realm administration process before deployment. [Keycloak provisioning](../../infra/keycloak/README.md)
+
+1. Run `docker compose @sduCompose config --quiet`, then `docker compose @sduCompose up --detach --wait postgres rabbitmq keycloak`.
+2. Apply and validate Flyway for the four core databases as above. Use the same launcher for owner `integration` with `integrations/camel-esb/src/main/resources/db/migration` and owner `legacy_accounting` with `external/legacy-accounting-soap/src/main/resources/db/migration`. Mount only each owner's migration password into the launcher. Runtime containers mount only their respective DB runtime password.
+3. Seed Student as above. Run `docker compose @sduCompose up --detach --wait student-service catalog-service enrollment-service billing-service`, then `docker compose @sduCompose up --detach --wait legacy-accounting-soap`, then `docker compose @sduCompose up --detach --wait camel-esb`. Check exit codes at each step. The S3 services check storage readiness against their own schema.
+4. Start Gateway with `docker compose @sduCompose up --detach --wait gateway`. Verify an authorized Integration API call through HTTPS, a Moodle mapping check through the private container path and denial of direct host access to SOAP, broker and internal REST. SOAP listens at `http://legacy-accounting-soap:8080/ws/accounting` on the SDU internal network.
+5. Record container states, `docker info`, `docker system df`, `docker stats --no-stream` and a `pg_stat_activity` count by runtime role. The Compose JVMs have `-Xmx384m` / four active processors for ESB and `-Xmx256m` / two active processors for Accounting. Their memory limits are 896 MiB and 640 MiB respectively. Accounting uses a four-connection JDBC pool. Integration uses direct JDBC connections and allows four worker turns per target.
+
+To suspend Accounting independently, run `docker compose @sduCompose stop legacy-accounting-soap`. Resume it with `docker compose @sduCompose up --no-deps --detach --wait legacy-accounting-soap`. Keep Enrollment and Billing available and verify that pending work advances and the existing accepted ledger entry retains its reference. For an ordinary full-project restart use `stop` followed by `up --detach --wait` with the same project and environment. PostgreSQL, RabbitMQ and Moodle volumes retain durable state.
+
+### S3 operational signals
+
+Collect Actuator from inside the private deployment network. ESB `/actuator/health/readiness` reflects its local storage. `/actuator/health/remotes` reports Moodle and Accounting separately from readiness using observed remote work. `UNKNOWN` means no worker or reconciliation connectivity result since startup. `/actuator/health/messaging` reports publisher degradation. Check core health and synchronization status independently during a remote outage.
+
+| Signal | Internal measurement |
+| --- | --- |
+| Backlog and failures | `sdu.rabbit.queue.depth` by queue and `sdu.integration.tasks` by `state` |
+| Inbox | `sdu.inbox.duplicates`, `sdu.inbox.quarantine`, `sdu.inbox.processing.failures` |
+| Publisher | `sdu.outbox.pending`, `sdu.outbox.oldest.unpublished.age`, `sdu.outbox.confirm.failures`, `sdu.outbox.mandatory.returns` |
+| Retry and recovery | `sdu.integration.retries`, `sdu.integration.expired.leases`, `sdu.integration.breaker.state` by target (`0` closed, `1` open, `2` half-open eligible) |
+| Reconciliation and latency | `sdu.integration.reconciliation.drift`, `sdu.integration.accounting.conflicts`, `sdu.integration.sync.latency` from durable task creation to worker success |
+
+Raise an operational alert when the oldest unpublished event exceeds 60 seconds, a task reaches `FAILED`, an Accounting conflict is recorded, a required RabbitMQ binding is missing, or storage failure persists. Use the messaging health and centrally provisioned binding definitions to diagnose the broker condition. Query the approved metrics with `/actuator/metrics/{name}` and optional `tag` parameters. Use the existing [messaging recovery procedure](core-messaging-recovery.md) before any archive replay. Keep alert payloads and collected JSON logs free of credentials, request or response bodies and student profile data.

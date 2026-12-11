@@ -1,10 +1,12 @@
 package vn.sdu.integration.adapters.messaging;
 
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import org.apache.camel.builder.RouteBuilder;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -47,6 +49,10 @@ class StatusOutboxRoute {
         rabbit.setMandatory(true);
         var topology = new OutboxTopology(management, "sdu_observer", Files.readString(observerSecret).strip(),
                 new ClassPathResource("rabbitmq/definitions.json").getInputStream(), "university.integration.");
+        for (String queue : List.of(InboxEventValidator.QUEUE, InboxEventValidator.DLQ)) {
+            Gauge.builder("sdu.rabbit.queue.depth", topology, value -> value.queueDepth(queue))
+                    .tag("queue", queue).register(metrics);
+        }
         return new OutboxPublisher(new OutboxStore(jdbc, manager), new OutboxSender(rabbit, Duration.ofSeconds(5)),
                 topology, metrics);
     }

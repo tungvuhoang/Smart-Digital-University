@@ -16,6 +16,7 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.utility.ResourceReaper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class FoundationCompose implements AutoCloseable {
@@ -39,6 +40,10 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     FoundationCompose(Path directory, Path realmFixture, boolean s1) throws Exception {
+        this(directory, realmFixture, s1, false);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3) throws Exception {
         this.directory = directory;
         int port;
         try (var available = new ServerSocket(0)) {
@@ -50,10 +55,11 @@ final class FoundationCompose implements AutoCloseable {
         DockerClientFactory.instance().client();
         ResourceReaper.instance().registerLabelsFilterForCleanup(
                 Map.of("com.docker.compose.project", project));
-        Path env = prepareEnvironment(port, s1);
+        Path env = prepareEnvironment(port, s1, s3);
         var command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
                 "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
                 "-f", "infra/compose/compose.yaml", "--profile", s1 ? "s1" : "foundation"));
+        if (s3) command.addAll(List.of("--profile", "s3"));
         if (realmFixture != null) {
             var mount = Map.of("type", "bind", "source", realmFixture.toString().replace('\\', '/'),
                     "target", "/opt/sdu/keycloak/sdu-realm.json", "read_only", true);
@@ -74,29 +80,71 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     void upS1() throws Exception {
+        upCore(false);
+    }
+
+    void upS3() throws Exception {
+        upCore(true);
+    }
+
+    private void upCore(boolean s3) throws Exception {
         command("config", "--quiet");
         var services = command("config", "--services").lines().toList();
         assertTrue(services.containsAll(S1_SERVICES), () -> "Incomplete S1 profile: " + services);
+        if (s3) {
+            assertTrue(services.containsAll(List.of("camel-esb", "legacy-accounting-soap")),
+                    () -> "Incomplete S3 profile: " + services);
+        }
         command("up", "--detach", "--wait", "--wait-timeout", "160", "postgres", "rabbitmq", "keycloak");
         String runtimeImage = Files.readAllLines(ROOT.resolve("infra/images.lock.env")).stream()
                 .filter(line -> line.startsWith("JAVA_RUNTIME_IMAGE="))
                 .map(line -> line.substring("JAVA_RUNTIME_IMAGE=".length())).findFirst().orElseThrow();
         for (String owner : List.of("student", "catalog", "enrollment", "billing")) {
-            run(List.of("docker", "run", "--rm", "--network", project + "_internal",
-                    "-v", mount(ROOT.resolve("services/student/target/student-service-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
-                    "-v", mount(ROOT.resolve("tests/infrastructure/target/test-classes"), "/s1-classes"),
-                    "-v", mount(ROOT.resolve("services/" + owner + "/src/main/resources/db/migration"), "/s1-migrations"),
-                    "-v", mount(directory.resolve("db/" + owner + "_migration"), "/s1-migration-password"),
-                    runtimeImage, "java", "-Dloader.path=/s1-classes", "-Dloader.main=vn.sdu.infrastructure.S1Flyway",
-                    "-cp", "/flyway-dependencies.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", owner));
+            migrate(runtimeImage, owner, "services/" + owner);
+        }
+        if (s3) {
+            migrate(runtimeImage, "integration", "integrations/camel-esb");
+            migrate(runtimeImage, "legacy_accounting", "external/legacy-accounting-soap");
         }
         command("run", "--rm", "--no-deps", "-T",
                 "-v", mount(ROOT.resolve("infra/keycloak/sdu-realm.json"), "/s1-realm.json"),
                 "-e", "SDU_STUDENT_SEED_ACTOR_ISSUER=" + issuerOrigin + "/realms/sdu",
                 "-e", "SDU_STUDENT_SEED_ACTOR_SUBJECT=compose-s1-fixture", "student-service",
                 "java", "-jar", "/opt/sdu/service.jar", "seed", "/s1-realm.json");
-        command("up", "--detach", "--wait", "--wait-timeout", "160");
+        try {
+            if (s3) {
+                var core = new ArrayList<>(List.of("up", "--detach", "--wait", "--wait-timeout", "160"));
+                core.addAll(S1_SERVICES);
+                command(core.toArray(String[]::new));
+                start("legacy-accounting-soap");
+                start("camel-esb");
+                start("gateway");
+            } else {
+                command("up", "--detach", "--wait", "--wait-timeout", "160");
+            }
+        } catch (AssertionError failed) {
+            if (s3) {
+                var diagnostics = command("logs", "--no-color", "--tail", "100", "camel-esb", "legacy-accounting-soap");
+                diagnostics.lines().filter(line -> line.contains("Caused by:") || line.contains("APPLICATION FAILED")
+                                || line.contains("failed to start") || line.contains("Error:")
+                                || line.contains("Health contributor")
+                                || line.contains("required a bean") || line.contains("Cannot find")
+                                || line.contains("required property") || line.contains("No such file"))
+                        .forEach(System.out::println);
+            }
+            throw failed;
+        }
         assertEquals(issuerOrigin + "/realms/sdu", issuer());
+    }
+
+    private void migrate(String runtimeImage, String owner, String module) throws Exception {
+        run(List.of("docker", "run", "--rm", "--network", project + "_internal",
+                    "-v", mount(ROOT.resolve("services/student/target/student-service-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
+                    "-v", mount(ROOT.resolve("tests/infrastructure/target/test-classes"), "/s1-classes"),
+                    "-v", mount(ROOT.resolve(module + "/src/main/resources/db/migration"), "/s1-migrations"),
+                    "-v", mount(directory.resolve("db/" + owner + "_migration"), "/s1-migration-password"),
+                    runtimeImage, "java", "-Dloader.path=/s1-classes", "-Dloader.main=vn.sdu.infrastructure.S1Flyway",
+                    "-cp", "/flyway-dependencies.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", owner));
     }
 
     private static String mount(Path source, String target) {
@@ -181,6 +229,70 @@ final class FoundationCompose implements AutoCloseable {
         command("up", "--detach", "--wait", "--wait-timeout", "160");
     }
 
+    void stop(String service) throws Exception {
+        command("stop", service);
+    }
+
+    void start(String service) throws Exception {
+        command("up", "--no-deps", "--detach", "--wait", "--wait-timeout", "120", service);
+    }
+
+    String instance(String service) throws Exception {
+        var id = command("ps", "-q", service).strip();
+        assertTrue(!id.isEmpty(), service + " is missing");
+        return run(List.of("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", id)).strip();
+    }
+
+    tools.jackson.databind.JsonNode moodleFixture() throws Exception {
+        return JSON.readTree(ROOT.resolve("infra/moodle/.env.runtime/fixture.json").toFile());
+    }
+
+    void verifyMapping(String type, UUID internal, long external, String admin) throws Exception {
+        var body = JSON.createObjectNode().put("externalId", external).put("reason", "S3 private Moodle Compose smoke");
+        var response = request("PUT", "/api/v1/integrations/mappings/" + type + "/" + internal,
+                admin, body.toString(), Map.of());
+        assertEquals(201, response.statusCode(), response::body);
+        assertEquals("VERIFIED", JSON.readTree(response.body()).required("status").asString());
+    }
+
+    void moodleNetwork(boolean connected) throws Exception {
+        var esb = command("ps", "-q", "camel-esb").strip();
+        run(List.of("docker", "network", connected ? "connect" : "disconnect", "sdu-s3-moodle_frontend", esb));
+    }
+
+    String privateGet(String service, String path) throws Exception {
+        return commandWithInput("""
+                exec 3<>/dev/tcp/127.0.0.1/8080
+                printf 'GET %s HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' "$1" >&3
+                cat <&3
+                """, "exec", "-T", service, "/bin/bash", "-es", "--", path);
+    }
+
+    String runtimeResources() throws Exception {
+        var containers = command("ps", "-q", "camel-esb", "legacy-accounting-soap").lines().toList();
+        var args = new ArrayList<>(List.of("docker", "stats", "--no-stream", "--format",
+                "{{.Name}} CPU={{.CPUPerc}} Memory={{.MemUsage}} PIDs={{.PIDs}}"));
+        args.addAll(containers);
+        return run(args) + ownerSql("legacy_accounting", """
+                SELECT usename || ' database=' || datname || ' live_connections=' || count(*)
+                FROM pg_stat_activity WHERE usename IN ('legacy_accounting_runtime','integration_runtime')
+                GROUP BY usename,datname ORDER BY usename
+                """);
+    }
+
+    void assertNoSecretsInRuntimeLogs(String... accessTokens) throws Exception {
+        String logs = command("logs", "--no-color", "camel-esb", "legacy-accounting-soap", "billing-service", "gateway");
+        for (String token : accessTokens) assertFalse(logs.contains(token), "JWT appeared in application logs");
+        for (Path file : List.of(directory.resolve("soap"), directory.resolve("db/integration_runtime"),
+                directory.resolve("db/legacy_accounting_runtime"), directory.resolve("rabbit/integration"),
+                directory.resolve("migration/SDU_INTEGRATION_CLIENT_SECRET"),
+                ROOT.resolve("infra/moodle/.env.runtime/token"))) {
+            assertFalse(logs.contains(Files.readString(file).strip()), "A mounted secret appeared in application logs");
+        }
+        String basic = encode("integration:" + Files.readString(directory.resolve("soap")).strip());
+        assertFalse(logs.contains(basic), "SOAP Basic credential appeared in application logs");
+    }
+
     void assertPrivate(String service, int port) throws Exception {
         String id = command("ps", "-q", service).strip();
         assertTrue(!id.isEmpty(), service + " is missing");
@@ -202,7 +314,7 @@ final class FoundationCompose implements AutoCloseable {
         return ownerSql("enrollment", sql);
     }
 
-    private String ownerSql(String owner, String sql) throws Exception {
+    String ownerSql(String owner, String sql) throws Exception {
         return commandWithInput("""
                 export PGPASSWORD="$(cat "/run/secrets/sdu-db/${1}_migration")"
                 sql="$(printf '%s' "$2" | base64 -d)"
@@ -234,7 +346,7 @@ final class FoundationCompose implements AutoCloseable {
         return parts[1];
     }
 
-    private Path prepareEnvironment(int port, boolean s1) throws Exception {
+    private Path prepareEnvironment(int port, boolean s1, boolean s3) throws Exception {
         Path db = Files.createDirectory(directory.resolve("db"));
         Path rabbit = Files.createDirectory(directory.resolve("rabbit"));
         Path migration = Files.createDirectory(directory.resolve("migration"));
@@ -270,7 +382,7 @@ final class FoundationCompose implements AutoCloseable {
                 "-storepass", tlsPassword, "-file", tls.resolve("issuer-ca.pem").toString()));
         Path admin = Files.writeString(directory.resolve("postgres-admin"), secret());
 
-        return Files.write(directory.resolve("compose.env"), List.of(
+        var settings = new ArrayList<>(List.of(
                 setting("SDU_DB_PASSWORD_DIR", db),
                 setting("SDU_RABBIT_PASSWORD_DIR", rabbit),
                 setting("SDU_KEYCLOAK_MIGRATION_SECRETS", migration),
@@ -285,6 +397,16 @@ final class FoundationCompose implements AutoCloseable {
                 "SDU_GATEWAY_TLS_PORT=" + (s1 ? port : 8443),
                 "SDU_GATEWAY_PROFILES=" + (s1 ? "foundation,s1" : "foundation"),
                 "SDU_WEB_ORIGIN=" + origin));
+        if (s3) {
+            Path moodle = ROOT.resolve("infra/moodle/.env.runtime");
+            var fixture = moodleFixture();
+            settings.add(setting("SDU_MOODLE_TOKEN_FILE", moodle.resolve("token")));
+            settings.add("MOODLE_STUDENT_ROLE_ID=" + fixture.required("studentRole").asLong());
+            settings.add("MOODLE_COURSE_READBACK_WITNESS_ID=" + fixture.required("enrolled").asLong());
+            settings.add("SDU_GATEWAY_INTEGRATION_BASE_URL=http://camel-esb:8080");
+            settings.add(setting("SDU_ACCOUNTING_PASSWORD_FILE", Files.writeString(directory.resolve("soap"), secret())));
+        }
+        return Files.write(directory.resolve("compose.env"), settings);
     }
 
     private static String setting(String name, Path path) {

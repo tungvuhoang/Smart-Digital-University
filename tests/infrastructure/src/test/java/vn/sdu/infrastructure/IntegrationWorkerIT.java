@@ -69,6 +69,8 @@ class IntegrationWorkerIT {
                     Files.exists(observed) && stillOpen.equals(Files.readString(observed)));
             assertEquals(5, attempts(esb, key));
             assertEquals(6, remoteCalls.get());
+            assertEquals(1d, esb.metric("sdu.integration.breaker.state?tag=target:ACCOUNTING"));
+            assertEquals(6d, esb.metric("sdu.integration.retries"));
             makeDue(esb, other);
             Files.writeString(directory.resolve("clock"), START.plusSeconds(61).toString());
             await("exhaustion on a HALF_OPEN task turn", () -> "FAILED".equals(status(esb, key)));
@@ -77,6 +79,7 @@ class IntegrationWorkerIT {
             assertEquals(7, remoteCalls.get());
             assertEquals(0, esb.scalar("SELECT retry_cycle FROM integration_tasks WHERE resource_key=?", key));
             assertEquals(6L, esb.scalar("SELECT total_attempts FROM integration_tasks WHERE resource_key=?", key));
+            assertEquals(1d, esb.metric("sdu.integration.tasks?tag=state:FAILED"));
             assertEquals(1L, esb.scalar("""
                     SELECT count(*) FROM outbox_events WHERE payload->'data'->>'resourceKey'=?
                         AND payload->'data'->>'syncStatus'='FAILED'
@@ -124,6 +127,7 @@ class IntegrationWorkerIT {
             release.countDown();
             assertNotNull(old);
             assertEquals(2, attempts(esb, first));
+            assertEquals(1d, esb.metric("sdu.integration.expired.leases"));
             assertEquals(2, firstCalls.get(), "Expired worker must not execute the mutation");
             assertEquals(1L, esb.scalar("""
                     SELECT count(*) FROM outbox_events WHERE payload->'data'->>'resourceKey'=?

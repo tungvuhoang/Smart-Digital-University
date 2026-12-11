@@ -9,6 +9,7 @@ public final class IntegrationCircuit {
     private int consecutiveFailures;
     private long generation;
     private boolean probing;
+    private Boolean lastConnectivityFailure;
 
     public IntegrationCircuit(Clock clock) {
         this.clock = clock;
@@ -25,6 +26,7 @@ public final class IntegrationCircuit {
         if (generation != admission.generation()) return;
         if (admission.probe()) probing = false;
         if (transientConnectivityFailure == null) return;
+        lastConnectivityFailure = transientConnectivityFailure;
         if (Boolean.FALSE.equals(transientConnectivityFailure)) {
             consecutiveFailures = 0;
             if (admission.probe()) {
@@ -35,6 +37,16 @@ public final class IntegrationCircuit {
             opensUntil = clock.instant().plusSeconds(60);
             generation++;
         }
+    }
+
+    public synchronized int state() {
+        if (opensUntil == null) return 0;
+        return clock.instant().isBefore(opensUntil) ? 1 : 2;
+    }
+
+    public synchronized String healthStatus() {
+        if (opensUntil != null || Boolean.TRUE.equals(lastConnectivityFailure)) return "DEGRADED";
+        return lastConnectivityFailure == null ? "UNKNOWN" : "UP";
     }
 
     public record Admission(long generation, boolean probe) {}

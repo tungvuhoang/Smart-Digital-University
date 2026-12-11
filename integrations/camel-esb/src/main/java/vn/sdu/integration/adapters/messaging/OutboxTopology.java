@@ -22,7 +22,8 @@ public final class OutboxTopology implements OutboxPublisher.Topology {
     private final URI management;
     private final String authorization;
     private final Map<String, Set<String>> expected;
-    private Set<String> allowed = Set.of();
+    private volatile Set<String> allowed = Set.of();
+    private volatile Map<String, Double> depths = Map.of();
 
     public OutboxTopology(URI management, String account, String password, InputStream definitions, String namespace)
             throws IOException {
@@ -49,12 +50,16 @@ public final class OutboxTopology implements OutboxPublisher.Topology {
         allowed = Set.of();
         try {
             var queues = new HashSet<String>();
+            var observedDepths = new HashMap<String, Double>();
             for (var queue : query("/api/queues/sdu")) {
                 if ("quorum".equals(queue.path("type").asString()) && queue.path("durable").asBoolean()
                         && !queue.path("auto_delete").asBoolean()) {
-                    queues.add(queue.path("name").asString());
+                    var name = queue.path("name").asString();
+                    queues.add(name);
+                    observedDepths.put(name, queue.path("messages").asDouble(Double.NaN));
                 }
             }
+            depths = Map.copyOf(observedDepths);
             var actual = new HashMap<String, Set<String>>();
             for (var binding : query("/api/bindings/sdu")) {
                 String destination = binding.path("destination").asString();
@@ -73,8 +78,10 @@ public final class OutboxTopology implements OutboxPublisher.Topology {
             allowed = Set.copyOf(routes);
             return routes.size() == expected.size();
         } catch (IOException | tools.jackson.core.JacksonException failure) {
+            depths = Map.of();
             return false;
         } catch (InterruptedException interrupted) {
+            depths = Map.of();
             Thread.currentThread().interrupt();
             return false;
         }
@@ -83,6 +90,10 @@ public final class OutboxTopology implements OutboxPublisher.Topology {
     @Override
     public boolean permits(String routingKey) {
         return allowed.contains(routingKey);
+    }
+
+    double queueDepth(String queue) {
+        return depths.getOrDefault(queue, Double.NaN);
     }
 
     private JsonNode query(String path) throws IOException, InterruptedException {

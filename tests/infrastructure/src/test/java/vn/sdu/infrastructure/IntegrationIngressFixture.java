@@ -1,9 +1,14 @@
 package vn.sdu.infrastructure;
 
 import com.rabbitmq.client.AMQP;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
@@ -21,6 +26,7 @@ final class IntegrationIngressFixture implements AutoCloseable {
     static final String PAYMENT = "university.billing.payment-recorded.v1";
     private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root"));
     private static final JsonMapper JSON = new JsonMapper();
+    private static final HttpClient HTTP = HttpClient.newHttpClient();
     private final Path directory;
     private final BillingSchemaDatabase database;
     final CoreRecoveryBroker rabbit;
@@ -100,6 +106,14 @@ final class IntegrationIngressFixture implements AutoCloseable {
         var port = java.util.regex.Pattern.compile("Netty started on port (\\d+)").matcher(Files.readString(output));
         if (!port.find()) throw new AssertionError("Missing ESB HTTP port in " + output);
         return "http://localhost:" + port.group(1);
+    }
+
+    double metric(String name) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(origin() + "/actuator/metrics/" + name))
+                .timeout(Duration.ofSeconds(5)).build();
+        var response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), name);
+        return JSON.readTree(response.body()).required("measurements").required(0).required("value").asDouble();
     }
 
     static ObjectNode event(String name) {

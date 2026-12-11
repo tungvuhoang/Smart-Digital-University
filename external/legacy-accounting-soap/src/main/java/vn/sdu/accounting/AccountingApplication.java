@@ -17,7 +17,9 @@ import org.apache.cxf.bus.spring.SpringBus;
 import org.apache.cxf.jaxws.EndpointImpl;
 import org.apache.cxf.transport.servlet.CXFServlet;
 import org.flywaydb.core.Flyway;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -35,6 +37,7 @@ public class AccountingApplication {
     }
 
     @Bean(initMethod = "migrate")
+    @ConditionalOnProperty(name = "SDU_ACCOUNTING_MIGRATION_PASSWORD_FILE")
     Flyway accountingMigrations(Environment config) throws IOException {
         return Flyway.configure().dataSource(config.getRequiredProperty("SDU_ACCOUNTING_JDBC_URL"),
                         "legacy_accounting_migration", secret(config, "SDU_ACCOUNTING_MIGRATION_PASSWORD_FILE"))
@@ -42,7 +45,8 @@ public class AccountingApplication {
     }
 
     @Bean(destroyMethod = "close")
-    HikariDataSource dataSource(Environment config, Flyway accountingMigrations) throws IOException {
+    HikariDataSource dataSource(Environment config, ObjectProvider<Flyway> migrations) throws IOException {
+        migrations.getIfAvailable();
         var pool = new HikariDataSource();
         pool.setJdbcUrl(config.getRequiredProperty("SDU_ACCOUNTING_JDBC_URL"));
         pool.setUsername("legacy_accounting_runtime");

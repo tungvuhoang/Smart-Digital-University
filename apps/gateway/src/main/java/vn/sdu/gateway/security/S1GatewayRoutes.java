@@ -96,7 +96,10 @@ class S1GatewayRoutes {
                             }
                             return filters;
                         });
-                if (!GET.equals(route.method())) target.metadata("response-timeout", 7_000);
+                if (route.owner() == Owner.INTEGRATION) target.metadata("connect-timeout", 2_000);
+                if (!GET.equals(route.method()) || route.owner() == Owner.INTEGRATION) {
+                    target.metadata("response-timeout", 7_000);
+                }
                 return target.uri(upstreams.get(route.owner()));
             });
         }
