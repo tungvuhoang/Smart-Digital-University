@@ -307,29 +307,40 @@ class MoodleRuntimeAcceptance {
         }
     }
 
-    private static final class MoodleProxy implements AutoCloseable {
+    static final class MoodleProxy implements AutoCloseable {
         private final HttpServer server;
         private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
         final AtomicInteger mutations = new AtomicInteger();
         final CountDownLatch mutationAccepted = new CountDownLatch(1);
 
         MoodleProxy(URI upstream) throws Exception {
+            this(upstream, null, null);
+        }
+
+        MoodleProxy(URI upstream, CountDownLatch beforeFirstEnrol, CountDownLatch forward) throws Exception {
             var http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             server.setExecutor(executor);
             server.createContext("/webservice/rest/server.php", request -> {
                 try (request) {
                     var form = request.getRequestBody().readAllBytes();
+                    boolean enrol = new String(form, StandardCharsets.UTF_8).contains("wsfunction=enrol_manual_enrol_users&");
+                    boolean firstEnrol = enrol && mutations.incrementAndGet() == 1;
+                    if (firstEnrol && beforeFirstEnrol != null) {
+                        beforeFirstEnrol.countDown();
+                        if (!forward.await(16, TimeUnit.SECONDS)) throw new IOException("Moodle mutation barrier timed out");
+                    }
                     var response = http.send(HttpRequest.newBuilder(upstream.resolve("/webservice/rest/server.php"))
                             .timeout(Duration.ofSeconds(10))
                             .header("Content-Type", request.getRequestHeaders().getFirst("Content-Type"))
                             .POST(HttpRequest.BodyPublishers.ofByteArray(form)).build(), HttpResponse.BodyHandlers.ofByteArray());
-                    boolean enrol = new String(form, StandardCharsets.UTF_8).contains("wsfunction=enrol_manual_enrol_users&");
-                    if (enrol && mutations.incrementAndGet() == 1 && response.statusCode() == 200
+                    if (firstEnrol && response.statusCode() == 200
                             && JSON.readTree(response.body()).isNull()) {
                         mutationAccepted.countDown();
-                        Thread.sleep(Duration.ofSeconds(4));
-                        return;
+                        if (beforeFirstEnrol == null) {
+                            Thread.sleep(Duration.ofSeconds(4));
+                            return;
+                        }
                     }
                     request.getResponseHeaders().set("Content-Type", "application/json");
                     request.sendResponseHeaders(response.statusCode(), response.body().length);
@@ -380,6 +391,24 @@ class MoodleRuntimeAcceptance {
             return new HashMap<>(Map.of("MOODLE_BASE_URL", base.toString(), "MOODLE_WS_TOKEN", token,
                     "MOODLE_STUDENT_ROLE_ID", Long.toString(role), "MOODLE_COURSE_READBACK_WITNESS_ID",
                     Long.toString(witness), "SDU_INTEGRATION_WORKER_ENABLED", "true"));
+        }
+
+        long fixtureUser() { return user; }
+        long fixtureCourse() { return course; }
+        URI origin() { return base; }
+
+        Map<String, String> restrictedSettings() {
+            var settings = settings();
+            settings.put("MOODLE_WS_TOKEN", limited);
+            return settings;
+        }
+
+        void enrollFixtureUser() throws Exception {
+            if (enrolled(course)) return;
+            assertTrue(rest("enrol_manual_enrol_users", token,
+                    Map.of("enrolments[0][userid]", user, "enrolments[0][courseid]", course,
+                            "enrolments[0][roleid]", role)).isNull());
+            assertTrue(enrolled(course));
         }
 
         boolean enrolled(long courseId) throws Exception {

@@ -1,6 +1,6 @@
 # Tasks — Sprint S3 Apache Camel ESB
 
-**Batch 5A verified** · T-062–T-071 PASS · Separate Project Owner execution instruction required per batch.
+**Batch 5B verified** · T-062–T-072 PASS · Separate Project Owner execution instruction required per batch.
 
 [Specification](spec.md) · [Plan](plan.md) · [ADR](../../docs/adr/sdd-v2.0-s3-camel-esb-decisions.md) · [SDD](../../docs/sdd/SDD-v2.0.md) · [Fast-track](../../docs/adr/adr-fast-track-development.md)
 
@@ -39,7 +39,7 @@ Paths below are repo-relative. Module Java, resources and tests use each module'
 
 ## Batch 5B — Reconciliation and corrective recovery
 
-- [ ] T-072 [US3] Implement `sdu-integration-reconcile` and corrective/latest-state recovery. Gate `IntegrationReconciliationIT` against actual Moodle where required and the actual simulator. AC prove 30s Moodle reconciliation including SUCCESS drift, old in-flight remote mutation recovery, eligible new corrective cycle, no post-exhaustion mutation, authorized replay, and atomic D01 recovery on a fenced exact read-back for both targets. Assert unchanged counters, protected failure history, one new status version and audit, stale claim rejection and unavailable/insufficient read-back. For S3-C01 prove the fenced definitive conflict transition from FAILED, atomic incident audit/status event, unchanged history/counters and PAID invoice, insufficient-read-back rejection and replay only after verified correction. For S3-C02 prove that obsolescence of SUCCESS alone emits no latest status event, preserves history and cannot trigger stale mutation or corrective work. Depends Batch 5A PASS. FR-S3-05/06/07/09.
+- [x] T-072 [US3] Implement `sdu-integration-reconcile` and corrective/latest-state recovery. Gate `IntegrationReconciliationIT` against actual Moodle where required and the actual simulator. AC prove 30s Moodle reconciliation including SUCCESS drift, old in-flight remote mutation recovery, eligible new corrective cycle, no post-exhaustion mutation, authorized replay, and atomic D01 recovery on a fenced exact read-back for both targets. Assert unchanged counters, protected failure history, one new status version and audit, stale claim rejection and unavailable/insufficient read-back. For S3-C01 prove the fenced definitive conflict transition from FAILED, atomic incident audit/status event, unchanged history/counters and PAID invoice, insufficient-read-back rejection and replay only after verified correction. For S3-C02 prove that obsolescence of SUCCESS alone emits no latest status event, preserves history and cannot trigger stale mutation or corrective work. Depends Batch 5A PASS. FR-S3-05/06/07/09.
 
 ## Batch 6 — Deployment and operational evidence
 

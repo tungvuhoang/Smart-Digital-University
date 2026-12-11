@@ -169,6 +169,11 @@ final class IntegrationIngressFixture implements AutoCloseable {
                 Files.readString(output).contains("Integration worker turn interrupted"));
     }
 
+    void awaitReconciliationFailure() throws Exception {
+        BillingInboxFixture.await("reconciliation reports the rolled-back completion", () ->
+                Files.readString(output).contains("Integration reconciliation interrupted"));
+    }
+
     @Override
     public void close() throws Exception {
         try {

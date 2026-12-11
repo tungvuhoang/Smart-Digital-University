@@ -146,7 +146,10 @@ class AccountingSoapRoutes extends RouteBuilder {
         if (!UUID.fromString(payment.invoice()).equals(UUID.fromString(response.getInvoiceId()))
                 || payment.amount() != response.getAmountVnd()
                 || !Instant.parse(payment.paidAt()).equals(time(response.getPaidAt()))) {
-            throw new Failure("IDEMPOTENCY_CONFLICT", false, false);
+            exchange.getMessage().setBody(EventJson.JSON.createObjectNode()
+                    .put("outcome", "NONRETRYABLE").put("code", "IDEMPOTENCY_CONFLICT")
+                    .put("definitivePaymentConflict", true));
+            return;
         }
         exchange.getMessage().setBody(accepted);
     }

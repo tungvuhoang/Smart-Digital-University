@@ -1,6 +1,5 @@
 package vn.sdu.integration.adapters.messaging;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
@@ -11,7 +10,6 @@ import java.util.concurrent.Semaphore;
 import org.apache.camel.CamelContext;
 import org.apache.camel.ProducerTemplate;
 import org.apache.camel.builder.RouteBuilder;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.NestedExceptionUtils;
 import org.springframework.stereotype.Component;
@@ -20,6 +18,7 @@ import vn.sdu.integration.adapters.persistence.WorkerStore.Claim;
 import vn.sdu.integration.adapters.persistence.WorkerStore.Completion;
 import vn.sdu.integration.adapters.persistence.WorkerStore.Outcome;
 import vn.sdu.integration.application.IntegrationCircuit;
+import vn.sdu.integration.application.IntegrationCircuits;
 import vn.sdu.integration.application.IntegrationRetry;
 import vn.sdu.integration.domain.EventJson;
 import tools.jackson.databind.JsonNode;
@@ -34,11 +33,11 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, TargetWorker> targets;
 
-    IntegrationWorkerRoute(WorkerStore store, ProducerTemplate camel, ObjectProvider<Clock> clocks) {
+    IntegrationWorkerRoute(WorkerStore store, ProducerTemplate camel, IntegrationCircuits circuits) {
         this.store = store;
         this.camel = camel;
-        var clock = clocks.getIfAvailable(Clock::systemUTC);
-        targets = Map.of("MOODLE", new TargetWorker(clock), "ACCOUNTING", new TargetWorker(clock));
+        targets = Map.of("MOODLE", new TargetWorker(circuits.forTarget("MOODLE"), new Semaphore(4)),
+                "ACCOUNTING", new TargetWorker(circuits.forTarget("ACCOUNTING"), new Semaphore(4)));
     }
 
     @Override
@@ -172,9 +171,5 @@ class IntegrationWorkerRoute extends RouteBuilder implements AutoCloseable {
         executor.shutdownNow();
     }
 
-    private record TargetWorker(IntegrationCircuit circuit, Semaphore slots) {
-        TargetWorker(Clock clock) {
-            this(new IntegrationCircuit(clock), new Semaphore(4));
-        }
-    }
+    private record TargetWorker(IntegrationCircuit circuit, Semaphore slots) {}
 }
