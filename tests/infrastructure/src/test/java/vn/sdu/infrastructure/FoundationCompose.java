@@ -87,6 +87,16 @@ final class FoundationCompose implements AutoCloseable {
         upCore(true);
     }
 
+    void upAnalytics() throws Exception {
+        command("--profile", "s4", "config", "--quiet");
+        command("up", "--detach", "--wait", "--wait-timeout", "160", "postgres", "rabbitmq");
+        String runtimeImage = Files.readAllLines(ROOT.resolve("infra/images.lock.env")).stream()
+                .filter(line -> line.startsWith("JAVA_RUNTIME_IMAGE="))
+                .map(line -> line.substring("JAVA_RUNTIME_IMAGE=".length())).findFirst().orElseThrow();
+        migrate(runtimeImage, "analytics", "services/analytics", "services/analytics/target/analytics-service");
+        command("--profile", "s4", "up", "--detach", "--wait", "--wait-timeout", "160", "analytics-service");
+    }
+
     private void upCore(boolean s3) throws Exception {
         command("config", "--quiet");
         var services = command("config", "--services").lines().toList();
@@ -138,8 +148,12 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     private void migrate(String runtimeImage, String owner, String module) throws Exception {
+        migrate(runtimeImage, owner, module, "services/student/target/student-service");
+    }
+
+    private void migrate(String runtimeImage, String owner, String module, String flywayArtifact) throws Exception {
         run(List.of("docker", "run", "--rm", "--network", project + "_internal",
-                    "-v", mount(ROOT.resolve("services/student/target/student-service-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
+                    "-v", mount(ROOT.resolve(flywayArtifact + "-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
                     "-v", mount(ROOT.resolve("tests/infrastructure/target/test-classes"), "/s1-classes"),
                     "-v", mount(ROOT.resolve(module + "/src/main/resources/db/migration"), "/s1-migrations"),
                     "-v", mount(directory.resolve("db/" + owner + "_migration"), "/s1-migration-password"),

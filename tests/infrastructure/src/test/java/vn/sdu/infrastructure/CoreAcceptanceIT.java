@@ -117,7 +117,7 @@ class CoreAcceptanceIT {
         var before = httpMetrics();
         long rejectedBefore = apps.postgresConnectionRejections();
         long logOffset = Files.size(enrollmentLog);
-        var run = runK6(mode, section, principals);
+        var run = runBenchmark(mode, section, principals);
         HttpMetrics observed;
         long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
         do {
@@ -215,6 +215,46 @@ class CoreAcceptanceIT {
             for (var future : futures) tokens.add(future.get(60, TimeUnit.SECONDS));
             return List.copyOf(tokens);
         }
+    }
+
+    private static K6Run runBenchmark(String mode, Section section, List<String> tokens) throws Exception {
+        if (!"true".equals(System.getenv("SDU_CORE_BENCHMARK_ISOLATE_MOODLE"))) {
+            return runK6(mode, section, tokens);
+        }
+        var original = runningMoodleServices();
+        try {
+            if (!original.isEmpty()) {
+                moodleCompose("stop", original);
+            }
+            assertTrue(runningMoodleServices().isEmpty(), "Moodle fixture must be quiescent during the core-only benchmark");
+            System.out.printf("CoreAcceptanceIT isolation mode=%s Moodle stopped original=%s%n", mode, original);
+            return runK6(mode, section, tokens);
+        } finally {
+            if (!original.isEmpty()) {
+                moodleCompose("start", original, "--wait", "--wait-timeout", "90");
+            }
+            var restored = runningMoodleServices();
+            assertEquals(original, restored, "Restore the original Moodle services after k6");
+            System.out.printf("CoreAcceptanceIT isolation mode=%s Moodle restored=%s%n", mode, restored);
+        }
+    }
+
+    private static List<String> runningMoodleServices() throws Exception {
+        return moodleCompose("ps", List.of(), "--status", "running", "--services").strip().lines().sorted().toList();
+    }
+
+    private static String moodleCompose(String action, List<String> services, String... options) throws Exception {
+        var command = new ArrayList<>(List.of("docker", "compose", "-p", "sdu-s3-moodle", "-f",
+                ROOT.resolve("infra/moodle/compose.yaml").toString(), action));
+        command.addAll(List.of(options));
+        command.addAll(services);
+        var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        if (!process.waitFor(110, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new AssertionError("Moodle Compose " + action + " timed out");
+        }
+        assertEquals(0, process.exitValue(), "Moodle Compose " + action);
+        return new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
     }
 
     private static K6Run runK6(String mode, Section section, List<String> tokens) throws Exception {

@@ -1,5 +1,74 @@
 # Bằng chứng thực thi SDU
 
+## S4 Batch 1 — PASS · 2026-12-12
+
+Manual checkpoint `20261212T054243172Z-19836` do Project Owner chạy đạt checkpoint exit 0 và root exit 0. Root `clean verify` hoàn tất trong 1 giờ 54 phút, reactor 10/10 SUCCESS. Summary XML ghi 405 tests, 0 failure, 0 error, 0 skipped; raw log xác nhận 223 integration tests rồi lần lượt S1, S2, S3 acceptance gates đều PASS, tiếp đến `require-smoke-test-results`, Maven `BUILD SUCCESS`. Giữ nguyên [root log](../../logs/s4-batch-1/20261212T054243172Z-19836/root-verify.log), [summary XML](../../logs/s4-batch-1/20261212T054243172Z-19836/root-verify.summary.xml), exit codes, môi trường, performance, source manifest và equivalence CSV. [Checkpoint script](../../infra/verify-s4-batch-1.ps1)
+
+Manifest và equivalence cuối đều có 443 mục; mỗi path, source SHA-256 và snapshot SHA-256 trùng nhau trước/sau root. Integrity guard xác nhận các class/resources trong JAR Analytics 26/26, ESB 108/108 và Accounting 23/23 khớp snapshot SHA-256. Constitution 2.4.0 mirror cũng bằng byte và cùng SHA-256.
+
+`CoreAcceptanceIT` đạt healthy-50 50/50 accepted, p95 1.586,25 ms, 23,44 req/s; last-seat 1 accepted/99 business rejections, p95 1.869,40 ms. Cả hai k6 exit 0, không unexpected failure hay PostgreSQL connection rejection. Moodle chỉ bị cô lập trong benchmark core-only; được khôi phục trong `finally`, named volumes `sdu-s3-moodle_db` và `sdu-s3-moodle_data` được giữ nguyên. Runtime verification trước root và sau recovery PASS; inventory container/volume trước/sau recovery trùng nhau. AT-113 đạt 20/20 trong 60 giây (855–2.679 ms). Accounting, Moodle và ESB outage recovery đều PASS.
+
+Root đã xác minh targeted suites T-075–077 cùng regression `BillingFinalizationRecoveryIT` (5/5) và `CoreAcceptanceIT` (2/2). Kết quả targeted và nguyên nhân lượt root lỗi đầu được giữ bên dưới; evidence lượt lỗi đầu `20261212T032251138Z-12776` không bị thay thế. Vì mọi targeted và mandatory root gates đều PASS, T-075, T-076 và T-077 được hoàn tất. AT coverage Batch 1 nằm tại task definitions: AT-66–68, 70–76, 75, 109–110, 140, 148–149, 159 theo các phần áp dụng cho Inbox, projection và isolation; AT-113 cùng fault/recovery assertions có kết quả root nêu trên. D-04 runtime baseline/archive reconciliation vẫn thuộc T-082; full-system concurrent performance vẫn thuộc S5.
+
+## S4 Batch 1 — Root failure recovery · 2026-12-12
+
+Checkpoint đầu `20261212T032251138Z-12776` có checkpoint exit 1, Maven exit 1 và 403 ca đã có báo cáo, 2 failure, 1 error, 0 skip. Manifest của 443 tệp khớp SHA-256 trước/sau. JAR Analytics 26, ESB 108 và Accounting 23 mục khớp từng byte với class/resources. Moodle được phục hồi với hai volume gốc. [Root XML](../../logs/s4-batch-1/20261212T032251138Z-12776/root-verify.summary.xml) · [Raw log](../../logs/s4-batch-1/20261212T032251138Z-12776/root-verify.log)
+
+- **Primary** `BillingFinalizationRecoveryIT#staleWorkerCannotApplyAfterItsTokenIsReplaced` timeout tại dòng 229 khi tạo run rỗng thứ hai, sau khi replacement token của run đầu đã commit. Fixture dùng `freeze()` để đợi trạng thái tức thời `SNAPSHOT_VERIFIED` trong lúc issuer đang chạy và có thể chuyển ngay sang `PROCESSING` rồi `SUCCESS` giữa hai lần polling. XML cũ không lưu trạng thái cuối của run rỗng. Oracle mới đợi `SUCCESS` và kiểm một audit `FINALIZATION_SNAPSHOT_VERIFIED` đã commit cho chính run đó. Giữ các assertion replacement token, stale worker không ghi và recovery của run đầu. [XML gốc](../../logs/s4-batch-1/20261212T032251138Z-12776/verify-src/tests/infrastructure/target/failsafe-reports/TEST-vn.sdu.infrastructure.BillingFinalizationRecoveryIT.xml)
+- **Primary** `CoreAcceptanceIT#healthy50ConcurrentRegistrations` lỗi threshold với k6 exit 99, p95 3.017,75 ms so với ngưỡng < 2.000 ms, 50/50 accepted, zero unexpected failure và zero PostgreSQL connection rejection. Last-seat qua với 1 accepted và 99 business rejections. Mã benchmark, workload k6, fixture core, image lock và realm khớp SHA-256 với S3 Batch 7. Benchmark chỉ khởi chạy Student, Catalog, Enrollment, Billing, Gateway và fixture hạ tầng. Analytics thuộc profile s4 và không chạy trong benchmark. [XML gốc](../../logs/s4-batch-1/20261212T032251138Z-12776/verify-src/tests/infrastructure/target/failsafe-reports/TEST-vn.sdu.infrastructure.CoreAcceptanceIT.xml)
+- **Dây chuyền** `S1GateTest#requiredEvidenceAndNoSkippedTests` ném `IllegalStateException` từ `RequiredTestReports.requirePassed` tại XML Billing. Đó là guard báo cáo chạy bên trong S1 gate. Maven dừng trước các S2/S3 gates và guard tổng hợp tại cuối verify của infrastructure. [XML gốc](../../logs/s4-batch-1/20261212T032251138Z-12776/verify-src/tests/infrastructure/target/surefire-reports/TEST-vn.sdu.infrastructure.S1GateTest.xml)
+
+S3 Batch 7 đạt healthy p95 1.710,90 ms và 58,65 giây tổng handler time so với 106,64 giây ở lượt lỗi. Hai lượt cùng i5-13400F, Windows/JDK 21.0.9, Docker 29.9.3/Compose 5.7.1, 16 logical CPU và 15,53 GiB RAM Docker. Root lỗi thiếu số đo contention tại thời điểm k6. Quan sát recovery thấy Ubuntu WSL dừng, Docker Desktop WSL2 chạy, hai fixture Moodle và không có workload container ngoài test/fixture. Giới hạn isolation theo cách đã dùng ở S3, tạm dừng hai container Moodle trong `runK6`, khôi phục ngay trong `finally`. Checkpoint chỉ bật isolation cho `CoreAcceptanceIT`. Các bài kiểm thử Moodle thật vẫn chạy trong root. [S3 performance](../../logs/s3-batch-7/20261211T170513585Z-14344/root-performance.log) · [Môi trường recovery](../../logs/s4-batch-1/recovery-20261212/host-diagnosis.log)
+
+Ba suite Analytics trong root ban đầu đạt 7/7. AT-113 đạt 20/20 trong 60 giây và các ca phục hồi Accounting/Moodle/ESB đều qua.
+
+Recovery dùng `mvnw.cmd -B -ntp -o -pl apps/gateway,services/student,services/catalog,services/enrollment,services/billing -am package`, exit 0, reactor 6/6. Đối chiếu SHA-256 từng class/resource bên trong năm JAR core giữa package targeted, root lỗi và S3 Batch 7 đều khớp. Cả hai suite dùng `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=<suite> test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests`.
+
+| Suite | Exit | Kết quả targeted |
+|---|---|---|
+| `BillingFinalizationRecoveryIT` | 0 | 5/5, zero failure/error/skip. PostgreSQL, RabbitMQ và Keycloak thật. Dùng `-Djunit.jupiter.tempdir.cleanup.mode.default=ON_SUCCESS`. |
+| `CoreAcceptanceIT` | 0 | 2/2, zero failure/error/skip. `SDU_CORE_BENCHMARK_ISOLATE_MOODLE=true`. Healthy-50 p95 **1.548,75 ms**, 50 accepted. Last-seat-100 p95 **1.827,45 ms**, 1 accepted và 99 business rejections. Cả hai có k6 exit 0, zero unexpected failures và zero PostgreSQL connection rejections. |
+
+Probe isolation đầu dừng trước k6. Hai container đã dừng nhưng Compose `ps` trả LF cho danh sách rỗng. Sửa parsing bằng `strip()`, xác minh lại isolation và đo workload đúng một lượt. Sau cả hai benchmark, checksum của danh sách container/volume trước–sau khớp nhau và `infra/moodle/verify.ps1` exit 0 với năm REST functions. [Probe](../../logs/s4-batch-1/recovery-20261212/core-isolation-probe.log) · [Billing targeted](../../logs/s4-batch-1/recovery-20261212/billing-recovery.log) · [Core targeted](../../logs/s4-batch-1/recovery-20261212/core-recovery.log) · [Moodle sau recovery](../../logs/s4-batch-1/recovery-20261212/moodle-restored.log)
+
+Root tiếp theo vẫn là manual checkpoint do Project Owner thực thi. T-075–077 chờ root evidence.
+
+## T-077 — PASS
+
+Diff thêm `AcademicProjection`, nối projection vào transaction của Inbox, giữ full-state head cho ordering, thêm `AcademicProjectionIT` và tái sử dụng fixture runtime. Student, Section, Term Open/Close và Registration Create/Cancel được materialize từ canonical events. Closed ghi bền vững closure ID, closedAt, count, hash và snapshot work cùng Inbox. T-077 chỉ ghi handoff cho worker của T-078.
+
+| Lệnh | Exit | Kết quả |
+|---|---|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=AcademicProjectionIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | Red, 2 failure, 0 skip trên PostgreSQL/RabbitMQ. Thiếu tombstone, và Closed receipt commit khi quyền ghi snapshot work bị thu hồi do runtime cũ chưa thực hiện handoff. Trước lượt red có một lỗi compile khi tách fixture, đã sửa. |
+| `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` | 0 | Build/repackage mới qua. Lượt integration dùng JAR trước bản đồng nhất kiểu số JSONB đã được dừng. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=AcademicProjectionIT,AnalyticsInboxIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 7/7 IT, gồm academic 2, Inbox regression 3 và foundation 2. Zero failure/error/skip. |
+
+Windows, JDK 21.0.9, Docker Desktop 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4 theo image lock. Xác minh Section bất biến, Cancel trước Create, registration ID độc lập khi đăng ký lại, cộng tín chỉ không lặp, projection đến trước lifecycle, CLOSED trước OPEN, hash/count/closedAt bền vững, rollback toàn bộ khi lỗi local effect và restart/redelivery. Phủ phần Analytics của AT-70/75/140/159 và NV-11/19/24. Manual root checkout dùng [checkpoint Batch 1](../../infra/verify-s4-batch-1.ps1). Chỉ tick T-075–077 sau khi xác minh root evidence.
+
+## T-076 — PASS
+
+Diff gồm consumer Analytics, validation từ envelope và chín JSON Schema canonical, repository Inbox, Flyway V2 cho full-state heads, wiring RabbitMQ và `AnalyticsInboxIT` với socket barrier test-only. Receipt và lịch sử fingerprint append-only. Locks theo event ID rồi aggregate, so hash của version đã thấy trước khi phân loại stale. Receipt, fingerprint và full-state head cùng transaction. Xử lý poison dùng quarantine PostgreSQL, backoff khi DB không sẵn sàng và manual ACK sau commit.
+
+| Lệnh | Exit | Kết quả |
+|---|---|---|
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=AnalyticsInboxIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | Red sau khi sửa metadata AMQP của fixture. 1 failure, 0 skip, không có receipt khi runtime thiếu consumer. |
+| `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` | 0 | Build và repackage qua; oracle thực thi nằm trong module infrastructure. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dtest=EventContractTest -Dit.test=AnalyticsInboxIT,AnalyticsSchemaIT,FoundationSmokeIT,RabbitTopologyIT test-compile surefire:test@default-test failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 4 contract + 13 IT. Inbox 3, schema/runtime 2, foundation 2, topology 6. Zero failure/error/skip. |
+
+Windows, JDK 21.0.9, Docker Desktop 29.9.3, PostgreSQL 16.11, RabbitMQ 4.1.4 theo image lock. Bao phủ duplicate và canonical serialization, hai consumer song song, conflict receipt và known stale version, giữ head, sáu aggregate type qua đủ chín route, SQL rollback trước commit, restart/redelivery sau commit trước ACK, mất quyền ghi quarantine và mất quyền kết nối DB, broker DLQ tạm vắng và recovery. Truy vết phần Analytics của AT-66–68, 70–76, 149 và 159 trong phạm vi consumer. AT-148 và đối soát archive/baseline S4-D04 vẫn chờ T-082. Root checkpoint chờ Project Owner.
+
+## T-075 — PASS
+
+Baseline `951961b`, Constitution 2.4.0 với hai bản SHA-256 trùng. Diff gồm executable JAR, JDBC/transaction manager và Flyway V1 của Analytics, bootstrap/runtime Compose và ba fixture/test infrastructure. Schema dành cho projection, Inbox, lịch sử fingerprint, quarantine, closure và snapshot work/staging, cohort, Integration evidence và ba rule v1. Runtime dùng `analytics_runtime`. Flyway migrate/validate dùng `analytics_migration`.
+
+| Lệnh | Exit | Kết quả |
+|---|---|---|
+| `mvnw.cmd -B -ntp -pl tests/infrastructure -Dit.test=AnalyticsSchemaIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 1 | Red, 1 error, 0 skip vì thiếu Analytics migration. PostgreSQL thật đã khởi động. |
+| `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` | 0 | Compiler, Maven Enforcer và Spring Boot repackage qua. Integration suite của tính năng nằm trong module infrastructure. |
+| `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=AnalyticsSchemaIT,DatabaseIsolationIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` | 0 | 8/8, gồm 2 Analytics schema/runtime, 4 isolation và 2 foundation smoke, zero failure/error/skip. Lượt trước 6/7 do fixture dùng cổng trước khi restart. |
+
+Windows, JDK 21.0.9, Docker Desktop 29.9.3, PostgreSQL 16.11 và RabbitMQ 4.1.4 theo image lock. Compose `config --quiet`, migration launcher và actual readiness của JAR trên Compose đều qua. Xác minh role không DDL/cross-DB, ba seed v1, constraint Inbox, quyền append-only và dữ liệu còn sau PostgreSQL restart với Flyway idempotent. Phủ isolation §10 và phần persistence của AT-110. Quét log AT-109 và baseline/recovery S4-D04 chờ các gate có phạm vi tương ứng. Root checkpoint chờ Project Owner.
+
 ## T-074 — S3 Batch 7 PASS · 2026-12-12
 
 - Baseline `351f70a`, working tree sạch khi bắt đầu. T-062–T-073 verified, S0/S1/S2 GO và Batch 6 root 384/384. `check-prerequisites.ps1 -Json -RequireTasks -IncludeTasks` exit 0 với `specs/002-s3-camel-esb`. Hai bản Constitution 2.3.0 trùng SHA-256 `C679CB799B7D53171A6F7992D70286B53F5D318749CFA9E89B2E2D719C922572`.

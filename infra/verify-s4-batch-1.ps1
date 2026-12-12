@@ -1,0 +1,309 @@
+[CmdletBinding()]
+param([switch]$PrepareOnly)
+
+$ErrorActionPreference = 'Stop'
+$repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$runId = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ') + "-$PID"
+$evidence = Join-Path $repository "logs/s4-batch-1/$runId"
+$snapshot = Join-Path $evidence 'verify-src'
+$rootLog = Join-Path $evidence 'root-verify.log'
+$runtimeLog = Join-Path $evidence 'root-environment.log'
+$moodleCompose = Join-Path $repository 'infra/moodle/compose.yaml'
+$fixture = Join-Path $repository 'infra/moodle/.env.runtime'
+$moodle = @('sdu-s3-moodle-db-1', 'sdu-s3-moodle-web-1')
+$expectedHead = '951961b8b787a5a3cad11136a2d8ad814fc23839'
+$modules = @('apps/gateway','services/student','services/catalog','services/enrollment','services/billing',
+    'services/analytics','integrations/camel-esb','external/legacy-accounting-soap','tests/infrastructure')
+$mavenExit = $null
+$result = 1
+$restoreMoodle = $false
+$initialVolumes = $null
+$initialMoodleState = $null
+
+function Assert-Native([string]$operation, [int]$code) {
+    if ($code -ne 0) { throw "$operation exited with code $code" }
+}
+
+function Get-MoodleVolumes {
+    foreach ($name in $moodle) {
+        $mounts = docker inspect --format '{{json .Mounts}}' $name
+        Assert-Native "Inspect $name" $LASTEXITCODE
+        foreach ($mount in (ConvertFrom-Json -InputObject $mounts)) {
+            if ($mount.Type -eq 'volume') { "$name $($mount.Name)" }
+        }
+    }
+}
+
+function Get-MoodleRunningState {
+    docker inspect --format '{{.Name}} {{.State.Running}}' @moodle
+    Assert-Native 'Inspect Moodle original running state' $LASTEXITCODE
+}
+
+function Record-Environment([string]$stage) {
+    Add-Content -LiteralPath $runtimeLog -Value "$([DateTimeOffset]::UtcNow.ToString('o')) $stage"
+    docker ps -a --format '{{.Names}} {{.Status}}' | Add-Content -LiteralPath $runtimeLog
+    Assert-Native 'List container state' $LASTEXITCODE
+    Get-MoodleVolumes | Add-Content -LiteralPath $runtimeLog
+}
+
+function Start-Moodle {
+    docker compose -f $moodleCompose start --wait --wait-timeout 90
+    Assert-Native 'Start existing Moodle containers' $LASTEXITCODE
+}
+
+function Test-Moodle {
+    & (Join-Path $repository 'infra/moodle/verify.ps1') | ForEach-Object {
+        Add-Content -LiteralPath $runtimeLog -Value $_
+        Write-Output $_
+    }
+}
+
+function Get-SourceFiles {
+    $files = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard | Sort-Object -Unique)
+    Assert-Native 'List working-tree source files' $LASTEXITCODE
+    if ($files.Count -eq 0) { throw 'Empty source inventory' }
+    $files
+}
+
+function Write-SourceEquivalence([string[]]$files, [switch]$Copy, [string]$report) {
+    $rows = foreach ($relative in $files) {
+        $source = Join-Path $repository $relative
+        $destination = Join-Path $snapshot $relative
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) { throw "Missing source file $relative" }
+        if ($Copy) {
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+            Copy-Item -LiteralPath $source -Destination $destination
+        }
+        $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+        $snapshotHash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+        if ($sourceHash -ne $snapshotHash) { throw "Source changed or snapshot differs for $relative" }
+        [pscustomobject]@{ Path = $relative; SourceSHA256 = $sourceHash; SnapshotSHA256 = $snapshotHash }
+    }
+    $rows | Export-Csv -LiteralPath $report -NoTypeInformation -Encoding UTF8
+}
+
+function Write-VerificationSummary {
+    $xml = [xml]'<verification />'
+    $xml.DocumentElement.SetAttribute('exit', [string]$mavenExit)
+    $totals = @{ tests=0; failures=0; errors=0; skipped=0 }
+    foreach ($module in $modules) {
+        foreach ($phase in @('surefire','failsafe')) {
+            $reports = Join-Path $snapshot "$module/target/$phase-reports"
+            if (!(Test-Path -LiteralPath $reports)) { continue }
+            foreach ($report in Get-ChildItem -LiteralPath $reports -Filter 'TEST-*.xml' -File) {
+                $source = ([xml][IO.File]::ReadAllText($report.FullName)).DocumentElement
+                if ($source.LocalName -ne 'testsuite') { throw "Invalid test report $($report.Name)" }
+                $suite = $xml.CreateElement('suite')
+                $suite.SetAttribute('module', $module)
+                $suite.SetAttribute('phase', $phase)
+                $suite.SetAttribute('name', $source.GetAttribute('name'))
+                foreach ($key in @('tests','failures','errors','skipped')) {
+                    $count = [int]::Parse($source.GetAttribute($key))
+                    $suite.SetAttribute($key, [string]$count)
+                    $totals[$key] += $count
+                }
+                [void]$xml.DocumentElement.AppendChild($suite)
+            }
+        }
+    }
+    foreach ($key in $totals.Keys) { $xml.DocumentElement.SetAttribute($key, [string]$totals[$key]) }
+    $xml.Save((Join-Path $evidence 'root-verify.summary.xml'))
+    if ($mavenExit -eq 0) {
+        $unexpected = @($xml.DocumentElement.ChildNodes | Where-Object {
+            [int]$_.GetAttribute('tests') -le 0 -or [int]$_.GetAttribute('failures') -ne 0 -or
+            [int]$_.GetAttribute('errors') -ne 0 -or [int]$_.GetAttribute('skipped') -ne 0
+        })
+        if ($totals.tests -le 0 -or $unexpected.Count) { throw 'Root XML contains missing or unsuccessful tests' }
+        foreach ($required in @('S0GateTest','S1GateTest','S2GateTest','S3GateTest','CoreAcceptanceIT',
+                'MoodleRuntimeAcceptance','MoodleReconciliationRuntimeAcceptance','AccountingAdapterIT',
+                'AnalyticsSchemaIT','AnalyticsInboxIT','AcademicProjectionIT',
+                'DatabaseIsolationIT','FoundationSmokeIT','RabbitTopologyIT','EventContractTest')) {
+            $suite = $xml.SelectSingleNode("/verification/suite[@name='vn.sdu.infrastructure.$required']")
+            if (!$suite) { throw "Missing root report $required" }
+        }
+    }
+}
+
+function Assert-ExecutableJar([string]$module, [string]$artifact, [string]$startClass) {
+    $target = Join-Path $snapshot "$module/target"
+    $classes = Join-Path $target 'classes'
+    $jar = Join-Path $target "$artifact-0.1.0-SNAPSHOT.jar"
+    $archive = [IO.Compression.ZipFile]::OpenRead($jar)
+    $hasher = [Security.Cryptography.SHA256]::Create()
+    try {
+        $manifest = $archive.GetEntry('META-INF/MANIFEST.MF')
+        if (!$manifest) { throw "Missing JAR manifest in $module" }
+        $reader = New-Object IO.StreamReader($manifest.Open())
+        try { $manifestText = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        if (!$archive.GetEntry('org/springframework/boot/loader/launch/JarLauncher.class') -or
+            !$manifestText.Contains("Start-Class: $startClass") -or
+            !$archive.GetEntry("BOOT-INF/classes/$($startClass.Replace('.','/')).class")) {
+            throw "Invalid executable Spring Boot layout in $module"
+        }
+        $files = @(Get-ChildItem -LiteralPath $classes -File -Recurse)
+        $packaged = @($archive.Entries | Where-Object { $_.Name -and $_.FullName.StartsWith('BOOT-INF/classes/') })
+        $libraries = @($archive.Entries | Where-Object { $_.FullName -like 'BOOT-INF/lib/*.jar' })
+        if ($files.Count -eq 0 -or $files.Count -ne $packaged.Count -or $libraries.Count -eq 0) {
+            throw "Invalid executable class or dependency inventory in $module"
+        }
+        foreach ($file in $files) {
+            $relative = $file.FullName.Substring($classes.Length + 1).Replace('\', '/')
+            $entry = $archive.GetEntry("BOOT-INF/classes/$relative")
+            if (!$entry) { throw "Missing $relative in $module" }
+            $stream = $entry.Open()
+            try { $actual = [BitConverter]::ToString($hasher.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose() }
+            if ($actual -ne (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash) {
+                throw "Packaged bytes differ for $module/$relative"
+            }
+        }
+        "$module $($files.Count) classes/resources match SHA-256. JAR $((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash)" |
+            Add-Content -LiteralPath (Join-Path $evidence 'root-jar-integrity.log')
+    } finally {
+        $hasher.Dispose()
+        $archive.Dispose()
+    }
+}
+
+function Test-ExecutableJars {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $jars = @(
+        @{ module = 'services/analytics'; artifact = 'analytics-service'; startClass = 'vn.sdu.analytics.AnalyticsApplication' },
+        @{ module = 'integrations/camel-esb'; artifact = 'camel-esb'; startClass = 'vn.sdu.integration.IntegrationApplication' },
+        @{ module = 'external/legacy-accounting-soap'; artifact = 'legacy-accounting-soap'; startClass = 'vn.sdu.accounting.AccountingApplication' }
+    )
+    $errors = foreach ($jar in $jars) {
+        try { Assert-ExecutableJar @jar }
+        catch { "$($jar.module) $($_.Exception.Message)" }
+    }
+    if ($errors) {
+        $errors | Add-Content -LiteralPath (Join-Path $evidence 'root-jar-integrity.log')
+        throw 'Executable JAR integrity check failed'
+    }
+}
+
+New-Item -ItemType Directory -Path $evidence -Force | Out-Null
+Write-Host "Verification evidence: $evidence"
+Push-Location -LiteralPath $repository
+try {
+    foreach ($tool in @('git','docker','java','cmd.exe')) { Get-Command $tool -ErrorAction Stop | Out-Null }
+    $head = git rev-parse HEAD
+    Assert-Native 'Read Git HEAD' $LASTEXITCODE
+    if ($head -ne $expectedHead) { throw "Batch 1 expected HEAD $expectedHead but found $head" }
+    $jdk = cmd.exe /d /c 'java -version 2>&1'
+    Assert-Native 'Java version' $LASTEXITCODE
+    $jdk | Add-Content -LiteralPath $runtimeLog
+    if (($jdk -join ' ') -notmatch 'version "21[."]') { throw 'JDK 21 is required' }
+    docker version --format 'Docker {{.Server.Version}} ({{.Server.Os}})' | Add-Content -LiteralPath $runtimeLog
+    Assert-Native 'Docker Engine' $LASTEXITCODE
+    docker compose version | Add-Content -LiteralPath $runtimeLog
+    Assert-Native 'Docker Compose' $LASTEXITCODE
+    docker info --format 'Docker OS={{.OSType}} CPUs={{.NCPU}} RAM={{.MemTotal}}' | Add-Content -LiteralPath $runtimeLog
+    Assert-Native 'Docker runtime resources' $LASTEXITCODE
+    try {
+        Get-CimInstance -ClassName Win32_Processor | ForEach-Object {
+            "Host CPU=$($_.Name) cores=$($_.NumberOfCores) logical=$($_.NumberOfLogicalProcessors)"
+        } | Add-Content -LiteralPath $runtimeLog
+        "Host RAM=$((Get-CimInstance -ClassName Win32_ComputerSystem).TotalPhysicalMemory)" |
+            Add-Content -LiteralPath $runtimeLog
+    } catch {
+        Add-Content -LiteralPath $runtimeLog -Value "Host WMI metadata unavailable: $($_.Exception.Message)"
+    }
+    foreach ($required in @('fixture.json','token','limited-token','source/version.php','db-admin','db-runtime','moodle-admin')) {
+        if (!(Test-Path -LiteralPath (Join-Path $fixture $required) -PathType Leaf)) { throw "Missing Moodle fixture file $required" }
+    }
+    $initialVolumes = @(Get-MoodleVolumes)
+    if ($initialVolumes.Count -ne 2) { throw 'Expected both existing Moodle persistent volumes' }
+    $initialMoodleState = @(Get-MoodleRunningState)
+    $restoreMoodle = $true
+    Record-Environment 'Before root checkpoint'
+    docker compose -f $moodleCompose config --quiet
+    Assert-Native 'Validate Moodle Compose' $LASTEXITCODE
+    Start-Moodle
+    Test-Moodle
+    Record-Environment 'Moodle ready before verification'
+
+    Set-Content -LiteralPath (Join-Path $evidence 'source-baseline.txt') -Value @($head, $repository, $snapshot)
+    $files = @(Get-SourceFiles)
+    $manifest = Join-Path $evidence 'source-manifest.csv'
+    Write-SourceEquivalence $files -Copy -Report $manifest
+    New-Item -ItemType Junction -Path (Join-Path $snapshot 'infra/moodle/.env.runtime') -Target $fixture | Out-Null
+
+    $wrapper = cmd.exe /d /c '.\mvnw.cmd -B -ntp --version 2>&1'
+    Assert-Native 'Check Maven Wrapper runtime' $LASTEXITCODE
+    $wrapper | Add-Content -LiteralPath $runtimeLog
+    if (($wrapper -join ' ') -notmatch 'Java version: 21[.,]') { throw 'Maven Wrapper must use JDK 21' }
+    if (!$PrepareOnly) {
+        Push-Location -LiteralPath $snapshot
+        $previousCoreIsolation = $env:SDU_CORE_BENCHMARK_ISOLATE_MOODLE
+        try {
+            $env:SDU_CORE_BENCHMARK_ISOLATE_MOODLE = 'true'
+            Set-Content -LiteralPath (Join-Path $evidence 'root-verify.started.txt') -Value ([DateTimeOffset]::UtcNow.ToString('o'))
+            cmd.exe /d /c ('.\mvnw.cmd -B -ntp clean verify > "' + $rootLog + '" 2>&1')
+            $mavenExit = $LASTEXITCODE
+            Set-Content -LiteralPath (Join-Path $evidence 'root-verify.exit.txt') -Value $mavenExit
+        } finally {
+            $env:SDU_CORE_BENCHMARK_ISOLATE_MOODLE = $previousCoreIsolation
+            Pop-Location
+        }
+        $performanceLog = Join-Path $evidence 'root-performance.log'
+        Set-Content -LiteralPath $performanceLog -Value 'Root performance and fault evidence' -Encoding utf8
+        Select-String -LiteralPath $rootLog -Pattern 'CoreAcceptanceIT (mode=|PostgreSQL|k6 exit=|isolation)|AT-113 |AT-17/114 fault=|AT-18/19/158 fault=|S3 fault=' |
+            ForEach-Object Line | Add-Content -LiteralPath $performanceLog
+        Select-String -LiteralPath $rootLog -SimpleMatch 'S3 Compose runtime resource snapshot' -Context 0,9 |
+            ForEach-Object { $_.Line; $_.Context.PostContext } | Add-Content -LiteralPath $performanceLog
+        Write-VerificationSummary
+    }
+    if (Compare-Object $files @(Get-SourceFiles) -CaseSensitive) { throw 'Source inventory changed during verification' }
+    $headAfter = git rev-parse HEAD
+    Assert-Native 'Read Git HEAD after checkpoint' $LASTEXITCODE
+    if ($headAfter -ne $head) { throw 'Git HEAD changed during verification' }
+    $finalManifest = Join-Path $evidence 'source-equivalence-final.csv'
+    Write-SourceEquivalence $files -Report $finalManifest
+    if ((Get-FileHash -LiteralPath $manifest).Hash -ne (Get-FileHash -LiteralPath $finalManifest).Hash) {
+        throw 'Source bytes changed during verification'
+    }
+    if (!$PrepareOnly) {
+        Test-ExecutableJars
+        Assert-Native 'Root clean verify' $mavenExit
+    }
+    $result = 0
+} catch {
+    $_ | Out-String | Add-Content -LiteralPath (Join-Path $evidence 'checkpoint-errors.log')
+    [Console]::Error.WriteLine($_.Exception.Message)
+} finally {
+    if ($restoreMoodle) {
+        try {
+            try {
+                Start-Moodle
+                if (!$PrepareOnly) { Test-Moodle }
+                docker stats --no-stream --format '{{.Name}} CPU={{.CPUPerc}} Memory={{.MemUsage}}' @moodle |
+                    Add-Content -LiteralPath $runtimeLog
+                Assert-Native 'Collect Moodle runtime resources' $LASTEXITCODE
+            } finally {
+                $initiallyStopped = @($initialMoodleState | Where-Object { $_ -match ' false$' } |
+                    ForEach-Object { ($_.Split(' ')[0]).TrimStart('/') })
+                if ($initiallyStopped.Count) {
+                    docker stop @initiallyStopped | Out-Null
+                    Assert-Native 'Restore initially stopped Moodle containers' $LASTEXITCODE
+                }
+            }
+            Record-Environment 'After checkpoint and Moodle restoration'
+            if (Compare-Object $initialVolumes @(Get-MoodleVolumes) -CaseSensitive) { throw 'Moodle volumes changed' }
+            if (Compare-Object $initialMoodleState @(Get-MoodleRunningState) -CaseSensitive) {
+                throw 'Moodle running state did not match the original state'
+            }
+        } catch {
+            $result = 1
+            $_ | Out-String | Add-Content -LiteralPath (Join-Path $evidence 'checkpoint-errors.log')
+            [Console]::Error.WriteLine($_.Exception.Message)
+        }
+    }
+    if ($null -eq $mavenExit) {
+        Set-Content -LiteralPath (Join-Path $evidence 'root-verify.exit.txt') -Value 'NOT_RUN'
+    }
+    Set-Content -LiteralPath (Join-Path $evidence 'checkpoint.exit.txt') -Value $result
+    Pop-Location
+}
+if (Test-Path -LiteralPath $rootLog) { Get-Content -LiteralPath $rootLog -Tail 25 }
+exit $result

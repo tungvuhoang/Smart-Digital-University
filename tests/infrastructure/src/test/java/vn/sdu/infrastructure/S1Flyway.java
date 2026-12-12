@@ -11,7 +11,7 @@ public final class S1Flyway {
 
     public static void main(String[] arguments) throws Exception {
         if (arguments.length != 1 || !Set.of("student", "catalog", "enrollment", "billing",
-                "integration", "legacy_accounting").contains(arguments[0])) {
+                "analytics", "integration", "legacy_accounting").contains(arguments[0])) {
             throw new IllegalArgumentException("Expected one supported database owner");
         }
         String owner = arguments[0];

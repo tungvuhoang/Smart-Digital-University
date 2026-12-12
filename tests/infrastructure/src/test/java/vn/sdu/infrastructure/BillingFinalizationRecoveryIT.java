@@ -226,8 +226,12 @@ class BillingFinalizationRecoveryIT {
                 await("replacement token committed", () -> replacement.equals(fixture.scalar(
                         "SELECT claim_token FROM billing_finalization_runs WHERE run_id=?", run)));
                 // A second run completing demonstrates the stale call has returned to the scheduler.
-                UUID empty = freeze(UUID.randomUUID(), List.of());
+                UUID empty = requestWithSnapshot(UUID.randomUUID(), List.of());
                 awaitStatus(empty, "SUCCESS");
+                assertEquals(1, fixture.number("""
+                        SELECT count(*) FROM audit_records
+                        WHERE resource_id=? AND action='FINALIZATION_SNAPSHOT_VERIFIED' AND outcome='SUCCESS'
+                        """, empty));
                 assertEquals("PENDING", fixture.scalar(
                         "SELECT status FROM finalization_students WHERE run_id=?", run));
                 assertEquals(replacement, fixture.scalar(
@@ -309,6 +313,12 @@ class BillingFinalizationRecoveryIT {
     }
 
     private static UUID freeze(UUID term, List<ObjectNode> registrations) throws Exception {
+        UUID run = requestWithSnapshot(term, registrations);
+        awaitStatus(run, "SNAPSHOT_VERIFIED");
+        return run;
+    }
+
+    private static UUID requestWithSnapshot(UUID term, List<ObjectNode> registrations) throws Exception {
         UUID fee = fixture.policy(term, PRICE);
         var ordered = registrations.stream().map(registration -> {
             var row = registration.deepCopy();
@@ -324,9 +334,7 @@ class BillingFinalizationRecoveryIT {
                 .put("totalRegistrations", ordered.size()).putNull("nextCursor");
         page.putArray("items").addAll(ordered);
         INPUTS.put(term, new Input(lifecycle, page));
-        UUID run = request(term);
-        awaitStatus(run, "SNAPSHOT_VERIFIED");
-        return run;
+        return request(term);
     }
 
     private static UUID request(UUID term) throws Exception {

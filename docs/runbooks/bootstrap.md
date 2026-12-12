@@ -98,3 +98,7 @@ Collect Actuator from inside the private deployment network. ESB `/actuator/heal
 | Reconciliation and latency | `sdu.integration.reconciliation.drift`, `sdu.integration.accounting.conflicts`, `sdu.integration.sync.latency` from durable task creation to worker success |
 
 Raise an operational alert when the oldest unpublished event exceeds 60 seconds, a task reaches `FAILED`, an Accounting conflict is recorded, a required RabbitMQ binding is missing, or storage failure persists. Use the messaging health and centrally provisioned binding definitions to diagnose the broker condition. Query the approved metrics with `/actuator/metrics/{name}` and optional `tag` parameters. Use the existing [messaging recovery procedure](core-messaging-recovery.md) before any archive replay. Keep alert payloads and collected JSON logs free of credentials, request or response bodies and student profile data.
+
+### S4 Analytics storage bootstrap
+
+Use the same Compose project and deployment environment with the `s4` profile enabled. Apply and validate Flyway through the existing launcher with owner `analytics` and migrations at `services/analytics/src/main/resources/db/migration`. Mount only the `analytics_migration` password for that invocation. Then start `analytics-service` with `docker compose @sduCompose --profile s4 up --detach --wait analytics-service`. The Analytics process uses the `analytics_runtime` password and reports its local storage readiness at `/actuator/health/readiness` on the private network.
