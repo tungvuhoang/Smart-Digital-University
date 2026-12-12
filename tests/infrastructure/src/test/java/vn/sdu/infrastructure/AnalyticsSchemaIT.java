@@ -9,11 +9,13 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.DriverManager;
+import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
@@ -44,10 +46,32 @@ class AnalyticsSchemaIT {
             String jdbc = "jdbc:postgresql://%s:%d/analytics_db".formatted(
                     postgres.getHost(), postgres.getMappedPort(5432));
             var flyway = flyway(jdbc, migrations);
-            assertEquals(2, flyway.migrate().migrationsExecuted);
+            var batchOne = Flyway.configure().configuration(flyway.getConfiguration()).target("2").load();
+            assertEquals(2, batchOne.migrate().migrationsExecuted);
+            var snapshot = Flyway.configure().configuration(flyway.getConfiguration()).target("3").load();
+            assertEquals(1, snapshot.migrate().migrationsExecuted);
+            var paid = AnalyticsInboxIT.event("payment-recorded-v1");
+            try (var runtime = database.connect(postgres, "analytics_db", "analytics_runtime")) {
+                seedAcceptedHead(runtime, paid);
+            }
+            var finance = Flyway.configure().configuration(flyway.getConfiguration()).target("4").load();
+            assertEquals(1, finance.migrate().migrationsExecuted);
+            var integration = IntegrationProjectionIT.state(AnalyticsInboxIT.event("integration-status-changed-v1"),
+                    4,1,"FAILED_NONRETRYABLE","INVOICE_ALREADY_POSTED");
+            try (var runtime = database.connect(postgres, "analytics_db", "analytics_runtime")) {
+                seedAcceptedHead(runtime, integration);
+            }
+            assertEquals(1, flyway.migrate().migrationsExecuted);
             flyway.validate();
             try (var runtime = database.connect(postgres, "analytics_db", "analytics_runtime");
                  var sql = runtime.createStatement()) {
+                assertEquals("PAID:3", OverduePaymentIT.scalar(runtime,
+                        "SELECT status||':'||aggregate_version FROM invoice_projection WHERE invoice_id=?::uuid",
+                        paid.required("aggregateId").asString()));
+                assertEquals("OPEN:CRITICAL:INVOICE_ALREADY_POSTED", OverduePaymentIT.scalar(runtime,"""
+                        SELECT status||':'||severity||':'||(evidence->>'lastErrorCode')
+                        FROM alerts WHERE rule_code='INTEGRATION_FAILURE'
+                        """));
                 var seeds = new LinkedHashMap<String, Long>();
                 try (var rows = sql.executeQuery("SELECT rule_code, rule_version FROM alert_rules WHERE enabled")) {
                     while (rows.next()) {
@@ -83,7 +107,7 @@ class AnalyticsSchemaIT {
                      var sql = runtime.createStatement();
                      var rows = sql.executeQuery("SELECT count(*) FROM inbox_events")) {
                     rows.next();
-                    assertEquals(1, rows.getInt(1));
+                    assertEquals(3, rows.getInt(1));
                     break;
                 } catch (SQLException startup) {
                     if (attempt == 39) {
@@ -97,6 +121,42 @@ class AnalyticsSchemaIT {
             assertEquals(0, flyway.migrate().migrationsExecuted);
             assertPackagedRuntimeReady(restartedJdbc);
         }
+    }
+
+    static void seedAcceptedHead(Connection db, tools.jackson.databind.node.ObjectNode event) throws Exception {
+        var id = UUID.fromString(event.required("eventId").asString());
+        var aggregate = UUID.fromString(event.required("aggregateId").asString());
+        String type = event.required("aggregateType").asString();
+        long version = event.required("aggregateVersion").asLong();
+        String data = event.required("data").toString();
+        String consumer = "sdu.analytics.events.v1";
+        try (var receipt = db.prepareStatement("""
+                INSERT INTO inbox_events(consumer_name,event_id,event_type,payload_hash,outcome)
+                VALUES (?,?,?,?,'APPLIED')
+                """); var fingerprint = db.prepareStatement("INSERT INTO inbox_fingerprints VALUES (?,?,?,?,?)");
+             var head = db.prepareStatement("INSERT INTO event_projection_heads VALUES (?,?,?,?,?,?::jsonb)")) {
+            receipt.setString(1,consumer);
+            receipt.setObject(2,id);
+            receipt.setString(3,event.required("eventType").asString());
+            receipt.setString(4,canonicalHash(event.toString()));
+            assertEquals(1,receipt.executeUpdate());
+            for (var statement : java.util.List.of(fingerprint,head)) {
+                statement.setString(1,consumer);
+                statement.setString(2,type);
+                statement.setObject(3,aggregate);
+                statement.setLong(4,version);
+            }
+            fingerprint.setString(5,canonicalHash(data));
+            assertEquals(1,fingerprint.executeUpdate());
+            head.setObject(5,id);
+            head.setString(6,data);
+            assertEquals(1,head.executeUpdate());
+        }
+    }
+
+    private static String canonicalHash(String json) throws Exception {
+        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(new org.erdtman.jcs.JsonCanonicalizer(json).getEncodedUTF8()));
     }
 
     private Flyway flyway(String jdbc, Path migrations) throws Exception {

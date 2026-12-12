@@ -1,5 +1,52 @@
 # Bằng chứng thực thi SDU
 
+## S4 Batch 2 — manual root checkpoint
+
+From the repository root, Project Owner runs `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\infra\verify-s4-batch-2.ps1`. Running the same command with `-PrepareOnly` checks preflight and source equivalence. The checkpoint uses an isolated copy of the tracked and relevant untracked source and preserves the Batch 1 clean verify, acceptance, executable JAR, and Moodle restoration checks. It additionally requires the three Analytics unit suites and the four Batch 2 integration suites.
+
+Evidence for each invocation is written under `logs/s4-batch-2/<run-id>/`. The root result requires both exit files to report 0, matching SHA-256 source manifests, all reactor modules successful, successful mandatory acceptance and positive XML suite counts with zero failures, errors and skips. Inspect `root-verify.log`, `root-verify.summary.xml`, `root-jar-integrity.log`, `root-performance.log` and `root-environment.log` for acceptance, JAR integrity, performance and Moodle restoration. T-078–080 remain unchecked until this root evidence is confirmed.
+
+## T-080 — IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING
+
+Diff adds the latest logical Integration target projection, the S4-D02 failure rule, and V5 to materialize accepted Integration heads and evaluate latest failures at upgrade. Inbox, immutable fingerprint, target head, and alert effects share the existing transaction. Canonical producer schemas and events are unchanged.
+
+| Gate | Command and result |
+|---|---|
+| Test-first | `mvnw.cmd -B -ntp -o -pl services/analytics test` exited 1 while the severity rule was absent. `IntegrationProjectionIT` against the T-079 JAR exited 1 with 2 failures, 0 errors/skips. Receipts were present without Integration alerts. |
+| Module | `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` exited 0, 4/4. See `t080-module.log`. |
+| Targeted and infrastructure | `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=IntegrationProjectionIT,AnalyticsInboxIT,AnalyticsSchemaIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` exited 0, 9/9 with zero failures, errors or skips. See `t080-targeted.log`. |
+| Final AT-141 oracle | Same command with `-Dit.test=IntegrationProjectionIT` exited 0, 2/2 with zero failures, errors or skips. See `t080-oracle-final.log`. |
+
+AT-141 uses FAILED v4, SUCCESS v5, and redelivery of FAILED v4 with a new event ID. PostgreSQL records `IGNORED_STALE`, retains SUCCESS v5 in both heads, and retains the RESOLVED alert ID, severity, full last-violation evidence, resolvedAt and updatedAt after restart. The suite also proves unseen stale classification, known-version conflict quarantine, statusVersion/envelope mismatch quarantine, one Moodle target across re-enrollment, obsolescence resolution and reopening. Revoking alert INSERT induces rollback of receipt, fingerprint and both projection heads while RabbitMQ holds the delivery unacknowledged. A retry applies after restoration. AT-141 dashboard and API assertions remain assigned to T-081/T-088. T-082 owns D-04 runtime baseline/archive reconciliation. Full-system concurrent performance stays in S5.
+
+## T-079 — IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING
+
+Diff adds the Invoice full-state materializer, `OVERDUE_PAYMENT` v1 scheduler and rule, alert persistence, V4 backfill from accepted Inbox heads, the Billing fixture and targeted tests. Runtime and tools match T-078. The scheduler evaluates every 60 seconds, and invoice event evaluation is part of the Inbox transaction. Both paths serialize against Invoice rows. Payment resolves an existing alert while retaining its last violation evidence.
+
+| Gate | Command and result |
+|---|---|
+| Test-first | `mvnw.cmd -B -ntp -o -pl services/analytics test` exited 1 while the overdue rule was absent. The first infrastructure red exited 1 (1 failure, 0 skip). Its event fixture used nanosecond timestamps for two deliveries and was corrected to canonical UTC precision. |
+| Module | `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` exited 0, 3/3. See `t079-module-final.log`. |
+| First green | `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=OverduePaymentIT,AnalyticsInboxIT,AnalyticsSchemaIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` exited 0, 8/8 with zero failures, errors or skips. See `t079-targeted.log`. |
+| Final infrastructure run | Same command with `-Dit.test=OverduePaymentIT,AnalyticsInboxIT,AnalyticsSchemaIT` exited 0, 6/6 with zero failures, errors or skips. See `t079-targeted-final.log`. |
+
+AT-59 Analytics resolve, AT-104/105/106/144 and the applicable ordering/integrity assertions of AT-70/75/159: inclusive due boundary, scheduler without a new event, concurrent scheduler and Payment while the invoice row is locked, exact integer VND at maximum valid 24-credit pricing, Payment before Issued, stale and duplicate receipts, conflicting historical fingerprint quarantine, DRAFT/VOID absence, and resolved evidence after restart. The Billing fixtures pass the real Billing schema and have no producer event for DRAFT/VOID. API and frontend assertions stay at the mapped later tasks.
+
+## T-078 — IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING
+
+Baseline `9963e590e99c09099db4975c6c8fb6141693c425`, working tree clean before implementation. S4 Batch 1 root checkpoint `20261212T054243172Z-19836` passed 405/405, reactor 10/10. Constitution mirrors share SHA-256 `A1F62E34983769043A190CD127A8FFE77606ED2A5B85BD3E0334CCC1246F0752`. Windows, Java 21.0.9, Docker Engine 29.9.3, pinned PostgreSQL 16.11, RabbitMQ 4.1.4 and Keycloak fixture. Local targeted logs are under `logs/s4-batch-2/targeted/`.
+
+Diff covers the Analytics scoped HTTP client, canonical page and ACTIVE cohort validators, fenced snapshot worker and persistence, LOW_CREDITS v1 and Flyway V3. V3 retains course code in staging for the §11.5 digest after restart. Test changes cover the Analytics unit suite, `CohortEvaluationIT`, `SnapshotProgressIT`, the migration upgrade oracle and the shared real-provider harness.
+
+| Gate | Command and result |
+|---|---|
+| Test-first | `mvnw.cmd -B -ntp -o -pl services/analytics test` exited 1 with the rule missing. The initial `CohortEvaluationIT` against the Batch 1 JAR exited 1 (1 failure, 0 skipped). Its first polling query also asserted on an absent projection before the receipt arrived. The revised poll allows an absent row while waiting for VERIFIED. |
+| Module | `mvnw.cmd -B -ntp -o -pl services/analytics clean verify` exited 0, 2/2 unit tests, JAR repackaged. |
+| First infrastructure run | `mvnw.cmd -B -ntp -o -pl tests/infrastructure -Dit.test=CohortEvaluationIT,SnapshotProgressIT,AcademicProjectionIT,AnalyticsSchemaIT,FoundationSmokeIT test-compile failsafe:integration-test@infrastructure-integration-tests failsafe:verify@infrastructure-integration-tests` exited 1, 8 tests, 1 failure, 0 errors/skips. The fresh-schema oracle counted 3 migrations where Batch 1 expected 2. The upgrade oracle now runs the 2 baseline migrations first and checks exactly 1 subsequent migration and 0 after restart. |
+| Final infrastructure run | Same command exited 0, 8/8 with zero failures, errors or skips. `t078-targeted-final.log` includes the V3 upgrade and real Compose readiness. |
+
+AT-24/103/142/143 and the Analytics snapshot portions of AT-129–131: scoped Enrollment and Student calls with real Keycloak, empty and multi-page snapshots, identity/count/hash checks, duplicate and conflicting rows, timeout, invalid cursor and restart from committed cursor. A replaced claim could write neither staging/cursor nor VERIFIED. A rejected cursor write rolled back the page. No early publication or cohort fabrication. Cohort reflects Student status at capture and survives restart. LOW_CREDITS evidence includes the zero- and 11-credit cases, while 12 credits passes the rule. Late registration delivery leaves final rows and alert evidence intact. API/dashboard assertions remain at their mapped tasks.
+
 ## S4 Batch 1 — PASS · 2026-12-12
 
 Manual checkpoint `20261212T054243172Z-19836` do Project Owner chạy đạt checkpoint exit 0 và root exit 0. Root `clean verify` hoàn tất trong 1 giờ 54 phút, reactor 10/10 SUCCESS. Summary XML ghi 405 tests, 0 failure, 0 error, 0 skipped; raw log xác nhận 223 integration tests rồi lần lượt S1, S2, S3 acceptance gates đều PASS, tiếp đến `require-smoke-test-results`, Maven `BUILD SUCCESS`. Giữ nguyên [root log](../../logs/s4-batch-1/20261212T054243172Z-19836/root-verify.log), [summary XML](../../logs/s4-batch-1/20261212T054243172Z-19836/root-verify.summary.xml), exit codes, môi trường, performance, source manifest và equivalence CSV. [Checkpoint script](../../infra/verify-s4-batch-1.ps1)

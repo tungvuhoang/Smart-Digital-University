@@ -69,7 +69,7 @@ class BillingSnapshotIT {
         assertTrue(billing.process().waitFor(10, TimeUnit.SECONDS));
         UUID term = UUID.randomUUID();
         UUID fee = fixture.policy(term, 450000);
-        seedReadyTerm(term, fee);
+        seedReadyTerm(fixture.apps, term, fee);
         var enrollment = fixture.apps.launch("enrollment", Map.of());
         var realBilling = fixture.launch(enrollment.origin().toString(),
                 Map.of("SDU_BILLING_INBOX_ENABLED", "false"));
@@ -96,7 +96,7 @@ class BillingSnapshotIT {
         }
     }
 
-    private static void seedReadyTerm(UUID term, UUID fee) throws Exception {
+    static void seedReadyTerm(S1Applications apps, UUID term, UUID fee) throws Exception {
         UUID section = UUID.randomUUID();
         UUID course = UUID.randomUUID();
         String openAt = "2026-12-01T00:00:00Z";
@@ -110,7 +110,7 @@ class BillingSnapshotIT {
                 .put("registrationOpenAt", openAt).put("registrationCloseAt", closeAt).put("paymentDueAt", DUE_AT);
         manifest.putArray("expectedSections").addObject().put("sectionId", section.toString())
                 .put("snapshotVersion", 1).put("snapshotHash", sectionHash);
-        try (var db = fixture.apps.connection("enrollment")) {
+        try (var db = apps.connection("enrollment")) {
             db.setAutoCommit(false);
             execute(db, """
                     INSERT INTO enrollment_terms(term_id,lifecycle_status,lifecycle_version,manifest_version,manifest_hash,

@@ -8,20 +8,27 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import vn.sdu.analytics.adapters.persistence.InboxRepository;
 import vn.sdu.analytics.adapters.persistence.AcademicProjection;
+import vn.sdu.analytics.adapters.persistence.FinanceProjection;
+import vn.sdu.analytics.adapters.persistence.IntegrationProjection;
 
 final class InboxProcessor {
     private final InboxRepository repository;
     private final InboxEventValidator validator;
     private final AcademicProjection academic;
+    private final FinanceProjection finance;
+    private final IntegrationProjection integration;
     private final TransactionTemplate transactions;
     private final Counter duplicates;
     private final Counter quarantines;
 
-    InboxProcessor(InboxRepository repository, InboxEventValidator validator, AcademicProjection academic,
+    InboxProcessor(InboxRepository repository, InboxEventValidator validator, AcademicProjection academic, FinanceProjection finance,
+                   IntegrationProjection integration,
                    PlatformTransactionManager manager, MeterRegistry metrics) {
         this.repository = repository;
         this.validator = validator;
         this.academic = academic;
+        this.finance = finance;
+        this.integration = integration;
         transactions = new TransactionTemplate(manager);
         transactions.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -69,7 +76,11 @@ final class InboxProcessor {
             return quarantine(event, route, "AGGREGATE_VERSION_CONFLICT");
         }
         var head = repository.head(event);
-        String conflict = academic.conflict(event, head);
+        String conflict = switch (event.aggregateType()) {
+            case "Invoice" -> finance.conflict(event, head);
+            case "IntegrationTargetState" -> integration.conflict(event, head);
+            default -> academic.conflict(event, head);
+        };
         if (conflict != null) {
             return quarantine(event, route, conflict);
         }
@@ -80,7 +91,11 @@ final class InboxProcessor {
         if (event.version() > previousVersion) {
             repository.insertReceipt(event, "APPLIED");
             repository.replaceHead(event);
-            academic.apply(event);
+            switch (event.aggregateType()) {
+                case "Invoice" -> finance.apply(event);
+                case "IntegrationTargetState" -> integration.apply(event);
+                default -> academic.apply(event);
+            }
         } else {
             repository.insertReceipt(event, event.version() == previousVersion ? "IGNORED_EQUAL" : "IGNORED_STALE");
         }

@@ -85,8 +85,12 @@ final class S1Applications implements AutoCloseable {
         foundation.up();
         issuer = foundation.issuer();
 
-        Path log = directory.resolve("seed.log");
-        var seed = command(serviceJar("student"), log, "seed", ROOT.resolve("infra/keycloak/sdu-realm.json").toString());
+        seedStudents(ROOT.resolve("infra/keycloak/sdu-realm.json"));
+    }
+
+    void seedStudents(Path manifest) throws Exception {
+        Path log = Files.createTempFile(directory, "seed-", ".log");
+        var seed = command(serviceJar("student"), log, "seed", manifest.toString());
         seed.environment().putAll(serviceEnvironment("student"));
         seed.environment().put("SDU_STUDENT_SEED_ACTOR_ISSUER", issuer);
         seed.environment().put("SDU_STUDENT_SEED_ACTOR_SUBJECT", "integration-fixture");
@@ -101,6 +105,13 @@ final class S1Applications implements AutoCloseable {
 
     FoundationCompose foundation() {
         return foundation;
+    }
+
+    void migrateAnalytics() throws Exception {
+        var migration = Flyway.configure().dataSource(jdbc("analytics"), "analytics_migration", password("analytics", "migration"))
+                .locations("filesystem:" + ROOT.resolve("services/analytics/src/main/resources/db/migration")).load();
+        migration.migrate();
+        migration.validate();
     }
 
     Path serviceSecret(String service) {

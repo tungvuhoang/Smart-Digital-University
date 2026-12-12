@@ -51,9 +51,7 @@ public final class AcademicProjection {
             case "Section" -> section(event);
             case "EnrollmentTerm" -> term(event);
             case "Registration" -> registration(event);
-            default -> {
-                // The full-state head remains the local effect for the other event groups in this batch.
-            }
+            default -> throw new IllegalArgumentException("Unsupported academic aggregate type");
         }
     }
 

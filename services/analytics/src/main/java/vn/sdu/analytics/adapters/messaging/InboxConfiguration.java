@@ -16,6 +16,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import vn.sdu.analytics.adapters.persistence.AcademicProjection;
+import vn.sdu.analytics.adapters.persistence.FinanceProjection;
+import vn.sdu.analytics.adapters.persistence.IntegrationProjection;
 import vn.sdu.analytics.adapters.persistence.InboxRepository;
 
 @Configuration(proxyBeanMethods = false)
@@ -43,7 +45,8 @@ class InboxConfiguration {
                                                   JdbcTransactionManager manager, MeterRegistry metrics) throws Exception {
         var validator = new InboxEventValidator();
         var processor = new InboxProcessor(new InboxRepository(jdbc, InboxEventValidator.QUEUE),
-                validator, new AcademicProjection(jdbc), manager, metrics);
+                validator, new AcademicProjection(jdbc), new FinanceProjection(jdbc),
+                new IntegrationProjection(jdbc), manager, metrics);
         var failures = metrics.counter("sdu.inbox.processing.failures");
         var container = new SimpleMessageListenerContainer(connection);
         container.setQueueNames(InboxEventValidator.QUEUE);
