@@ -201,7 +201,11 @@ final class InboxEventValidator {
     }
 
     private static String canonicalHash(JsonNode value) {
-        return hash(JSON.writeValueAsBytes(canonical(value)));
+        return hash(canonicalBytes(value));
+    }
+
+    static byte[] canonicalBytes(JsonNode value) {
+        return JSON.writeValueAsBytes(canonical(value));
     }
 
     private static UUID tryUuid(String raw) {

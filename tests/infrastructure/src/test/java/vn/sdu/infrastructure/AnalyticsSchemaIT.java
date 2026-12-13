@@ -61,10 +61,15 @@ class AnalyticsSchemaIT {
             try (var runtime = database.connect(postgres, "analytics_db", "analytics_runtime")) {
                 seedAcceptedHead(runtime, integration);
             }
-            assertEquals(1, flyway.migrate().migrationsExecuted);
+            var integrationSchema = Flyway.configure().configuration(flyway.getConfiguration()).target("5").load();
+            assertEquals(1, integrationSchema.migrate().migrationsExecuted);
+            assertEquals(2, flyway.migrate().migrationsExecuted);
             flyway.validate();
             try (var runtime = database.connect(postgres, "analytics_db", "analytics_runtime");
                  var sql = runtime.createStatement()) {
+                assertEquals(0L, OverduePaymentIT.scalar(runtime, "SELECT count(*) FROM analytics_baseline"));
+                assertEquals("42501", assertThrows(SQLException.class,
+                        () -> sql.execute("DELETE FROM analytics_baseline")).getSQLState());
                 assertEquals("PAID:3", OverduePaymentIT.scalar(runtime,
                         "SELECT status||':'||aggregate_version FROM invoice_projection WHERE invoice_id=?::uuid",
                         paid.required("aggregateId").asString()));

@@ -11,10 +11,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
+import vn.sdu.analytics.adapters.messaging.AnalyticsArchiveVerifier;
 
 @SpringBootApplication
 public class AnalyticsApplication {
-    public static void main(String[] arguments) {
+    public static void main(String[] arguments) throws IOException {
+        if (arguments.length > 0 && ("verify-archive".equals(arguments[0]) || "replay-archive".equals(arguments[0]))) {
+            AnalyticsArchiveVerifier.run(arguments);
+            return;
+        }
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         SpringApplication.run(AnalyticsApplication.class, arguments);
     }

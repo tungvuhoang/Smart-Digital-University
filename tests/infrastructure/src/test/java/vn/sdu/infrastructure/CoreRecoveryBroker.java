@@ -82,6 +82,26 @@ final class CoreRecoveryBroker implements AutoCloseable {
         return client.newConnection();
     }
 
+    String installQuorumObserver() throws Exception {
+        String password = UUID.randomUUID().toString();
+        Files.writeString(secrets.resolve("quorum-observer"), password);
+        rabbit.copyFileToContainer(MountableFile.forHostPath(ROOT.resolve("infra/rabbitmq/observer")),
+                "/opt/sdu/rabbitmq/observer");
+        rabbit.copyFileToContainer(MountableFile.forHostPath(secrets.resolve("quorum-observer"), 0440),
+                "/run/secrets/sdu-rabbit/quorum-observer");
+        assertEquals(0, rabbit.execInContainer("chown", "rabbitmq:rabbitmq",
+                "/run/secrets/sdu-rabbit/quorum-observer").getExitCode());
+        var install = rabbit.execInContainer("bash", "/opt/sdu/rabbitmq/observer/install.sh");
+        assertEquals(0, install.getExitCode(), install.getStdout() + install.getStderr());
+        return password;
+    }
+
+    void freeze(boolean frozen) {
+        var docker = DockerClientFactory.instance().client();
+        if (frozen) docker.pauseContainerCmd(rabbit.getContainerId()).exec();
+        else docker.unpauseContainerCmd(rabbit.getContainerId()).exec();
+    }
+
     int ready(String queue) throws Exception {
         try (var connection = connect(); var channel = connection.createChannel()) {
             return channel.queueDeclarePassive(queue).getMessageCount();

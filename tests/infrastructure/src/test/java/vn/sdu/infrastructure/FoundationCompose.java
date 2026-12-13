@@ -88,13 +88,28 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     void upAnalytics() throws Exception {
+        Files.writeString(directory.resolve("rabbit/quorum-observer"), secret());
         command("--profile", "s4", "config", "--quiet");
-        command("up", "--detach", "--wait", "--wait-timeout", "160", "postgres", "rabbitmq");
+        command("up", "--detach", "--wait", "--wait-timeout", "160", "postgres", "rabbitmq", "keycloak");
         String runtimeImage = Files.readAllLines(ROOT.resolve("infra/images.lock.env")).stream()
                 .filter(line -> line.startsWith("JAVA_RUNTIME_IMAGE="))
                 .map(line -> line.substring("JAVA_RUNTIME_IMAGE=".length())).findFirst().orElseThrow();
+        migrate(runtimeImage, "student", "services/student");
+        migrate(runtimeImage, "enrollment", "services/enrollment");
         migrate(runtimeImage, "analytics", "services/analytics", "services/analytics/target/analytics-service");
-        command("--profile", "s4", "up", "--detach", "--wait", "--wait-timeout", "160", "analytics-service");
+        try {
+            command("--profile", "s1", "--profile", "s4", "up", "--detach", "--wait", "--wait-timeout", "160",
+                    "student-service", "enrollment-service", "analytics-service");
+            BillingInboxFixture.await("valid Compose Analytics sample", () -> "t".equals(ownerSql("analytics", """
+                    SELECT EXISTS (SELECT FROM analytics_operational_sample WHERE valid)
+                    """)));
+        } catch (AssertionError failed) {
+            var diagnostics = command("--profile", "s1", "--profile", "s4", "logs", "--no-color", "--tail", "100",
+                    "analytics-service");
+            diagnostics.lines().filter(line -> line.contains("Caused by:") || line.contains("required property"))
+                    .forEach(System.out::println);
+            throw failed;
+        }
     }
 
     private void upCore(boolean s3) throws Exception {

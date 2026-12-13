@@ -29,6 +29,7 @@ class SnapshotProgressIT {
             fixture.start();
             var apps = fixture.apps;
             apps.migrateAnalytics();
+            apps.authorizeFirstAnalyticsBoot();
             var term = UUID.randomUUID();
             var data = lifecycle(term, UUID.randomUUID(), true, 4, 450000);
             var closure = id(data, "closureId");

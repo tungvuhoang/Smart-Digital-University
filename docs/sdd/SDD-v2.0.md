@@ -6645,6 +6645,10 @@ Establish baseline with a bounded inventory from the producer-owned archives and
 
 An operational sample includes successful topology/binding, processing and dependency checks and observed ready plus unacknowledged delivery depth. A sample expires after 60 seconds. For nonempty backlog, use the last verified empty-queue observation to bound backlog age conservatively. Missing or untrustworthy age evidence is insufficient. Preserve baseline, gap and observation evidence across restart. [S4-D04 operational oracle](../adr/sdd-v2.0-s4-analytics-frontend-decisions.md#s4-d04--freshness-and-auditable-baseline)
 
+Under S4-D04-A on the pinned RabbitMQ 4.1.4 image, read both counts from one bounded Ra consistent query on the allowlisted Analytics quorum queue. Authenticate the private observer and validate the response identity and request interval. Use the UTC lower bound of a verified empty measurement for backlog age. Failed, expired or unverifiable measurements leave the durable empty boundary untouched. Archive coverage requires the separate reconciliation above.
+
+S4-D04-B applies the archive procedure to operational recovery with the Analytics store intact. Destructive loss of Analytics-owned evidence requires the verified Analytics restore point under §30.6. If a committed required cohort cannot be verified after restore, keep the affected term INCOMPLETE and omit academic metrics. Evaluate snapshotComplete independently. Record the blocker and prohibit replacement capture for that closure.
+
 ---
 
 # 26. Frontend Architecture
@@ -7222,6 +7226,8 @@ Database backups and broker backups are not assumed to be atomic across systems.
 Never automatically delete an external Accounting ledger entry because a restored local database does not contain its payment.
 
 Such discrepancies require operator investigation.
+
+For destructive Analytics recovery, verify the restore point's integrity and reconcile the original committed cohort identity, capture time, membership, closure and linked effects. Require positive evidence of first deployment before allowing bootstrap capture on an empty database. Recheck archive coverage, bindings, receipt and fingerprint equivalence, replay completion and a current operational sample before certifying the restored system. The original evidence remains authoritative if Student membership has since changed.
 
 ---
 

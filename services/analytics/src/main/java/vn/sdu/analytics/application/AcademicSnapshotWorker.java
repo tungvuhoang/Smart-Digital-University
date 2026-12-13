@@ -68,7 +68,9 @@ public class AcademicSnapshotWorker {
                 WITH due AS (
                     SELECT w.closure_id FROM snapshot_work w
                     JOIN term_projection t USING(closure_id)
+                    JOIN term_closures c USING(closure_id)
                     WHERE t.lifecycle_status='CLOSED' AND t.cohort_as_of IS NULL
+                    AND (t.snapshot_status<>'VERIFIED' OR analytics_capture_allowed(c.closed_at))
                     AND w.next_attempt_at <= clock_timestamp()
                     AND (w.lease_until IS NULL OR w.lease_until <= clock_timestamp())
                     ORDER BY w.next_attempt_at,w.closure_id LIMIT 1 FOR UPDATE OF w SKIP LOCKED
@@ -87,7 +89,9 @@ public class AcademicSnapshotWorker {
     private boolean current(Claim c) {
         return !jdbc.queryForList("""
                 SELECT w.closure_id FROM snapshot_work w JOIN term_projection t USING(closure_id)
+                JOIN term_closures closure USING(closure_id)
                 WHERE w.closure_id=? AND t.term_id=? AND t.lifecycle_status='CLOSED' AND t.cohort_as_of IS NULL
+                  AND (t.snapshot_status<>'VERIFIED' OR analytics_capture_allowed(closure.closed_at))
                   AND (t.snapshot_status='VERIFIED')=? AND w.claim_token=? AND w.lease_until>clock_timestamp()
                 FOR UPDATE OF w,t
                 """,UUID.class,c.closure(),c.term(),c.verified(),c.token()).isEmpty();

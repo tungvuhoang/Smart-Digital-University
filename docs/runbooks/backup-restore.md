@@ -15,4 +15,10 @@
 4. For deployed Billing and external integration, reconcile invoices to immutable closing snapshots, Moodle to the latest desired version for each student/section pair and Accounting by immutable payment ID. Escalate unmatched external records as integrity incidents. Preserve evidence and resolve discrepancies before resuming processing.
 5. Verify health, IAM, DB isolation, broker topology, pending outbox/inbox and business invariants. Resume consumers and workers, then restore mutation traffic after the integrity checks pass.
 
+### Analytics evidence
+
+With Analytics quiesced for the dump, export the cohort checkpoint using `psql -X -q -f analytics-cohort-checkpoint.sql` on Analytics' own database. Retain its SHA-256 alongside the dump checksum and checkpoint metadata in the approved backup store. The evidence identifies committed captures and their closure, snapshot, membership and LOW_CREDITS effects. Keep independent evidence for any committed captures required after the selected checkpoint. The backup interval alone cannot prove which captures committed after it.
+
+Before starting any restored Analytics worker, run `analytics-restore-fence.sql` against the restored Analytics database as the authorized operator with `-v actor=...` and `-v audit_reference=...`. It fences capture and invalidates the historical sample. Re-export the cohort checkpoint and compare it with independent expected evidence. Keep the fence and recovery gap if any required capture is absent or mismatched. After checking the dump and original captures, record the two independently obtained cohort SHA-256 values and the checkpoint audit reference using `analytics-restore-authorize.sql`. This permits future closure captures. Dashboard baseline certification still requires archive reconciliation and a new operational sample. For a verified first deployment, record the deployment audit reference through `analytics-bootstrap-authorization.sql` before admitting events.
+
 S0 verifies the bootstrap and persistence smoke scenarios. Full coordinated restore and event replay acceptance under AT-111 is **DEFERRED TO S5**. [SDD §§30.5–30.6 and AT-111](../sdd/SDD-v2.0.md)

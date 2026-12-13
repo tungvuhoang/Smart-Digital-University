@@ -55,6 +55,7 @@ services:
 
   rabbitmq:
     image: ${RABBITMQ_IMAGE:?Load infra/images.lock.env}
+    entrypoint: [/bin/bash, /opt/sdu/rabbitmq/start.sh]
     hostname: sdu-rabbitmq
     profiles: [foundation, s1, s3, s4]
     environment:
@@ -263,17 +264,37 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      keycloak:
+        condition: service_healthy
     environment:
+      <<: *s1-rabbit
       SDU_ANALYTICS_JDBC_URL: jdbc:postgresql://postgres:5432/analytics_db
       SDU_ANALYTICS_DB_PASSWORD_FILE: /run/secrets/db-runtime
-      SDU_RABBIT_HOST: rabbitmq
+      SDU_ANALYTICS_ISSUER: ${SDU_IAM_BASE_URL:?Set the HTTPS issuer base URL}/realms/sdu
+      SDU_ANALYTICS_JWKS_URI: https://${SDU_IAM_HOST:?Set the TLS DNS name for Keycloak}:8443/realms/sdu/protocol/openid-connect/certs
+      SDU_ANALYTICS_ISSUER_CA: file:/run/sdu/issuer-ca.pem
+      SDU_ANALYTICS_ENROLLMENT_BASE_URL: http://enrollment-service:8080
+      SDU_ANALYTICS_STUDENT_BASE_URL: http://student-service:8080
+      SDU_ANALYTICS_CLIENT_SECRET_FILE: /run/secrets/oidc-client
       SDU_ANALYTICS_RABBIT_PASSWORD_FILE: /run/secrets/rabbit-runtime
       SDU_ANALYTICS_INBOX_ENABLED: 'true'
+      SDU_ANALYTICS_OPERATIONS_ENABLED: 'true'
+      MANAGEMENT_ENDPOINT_HEALTH_GROUP_MESSAGING_INCLUDE: analyticsOperations
+      SDU_RABBIT_QUORUM_OBSERVER_PASSWORD_FILE: /run/secrets/rabbit-quorum-observer
     volumes:
       - ../../services/analytics/target/analytics-service-0.1.0-SNAPSHOT.jar:/opt/sdu/service.jar:ro
       - ./http-ready.sh:/opt/sdu/http-ready.sh:ro
+      - ${SDU_TLS_DIR:?Set the HTTPS material directory}/issuer-ca.pem:/run/sdu/issuer-ca.pem:ro
       - ${SDU_DB_PASSWORD_DIR:?Set the PostgreSQL role secrets directory}/analytics_runtime:/run/secrets/db-runtime:ro
       - ${SDU_RABBIT_PASSWORD_DIR:?Set the RabbitMQ password directory}/analytics:/run/secrets/rabbit-runtime:ro
+      - ${SDU_RABBIT_PASSWORD_DIR:?Set the RabbitMQ password directory}/observer:/run/secrets/rabbit-observer:ro
+      - type: bind
+        source: ${SDU_RABBIT_PASSWORD_DIR:?Set the RabbitMQ password directory}/quorum-observer
+        target: /run/secrets/rabbit-quorum-observer
+        read_only: true
+        bind:
+          create_host_path: false
+      - ${SDU_KEYCLOAK_MIGRATION_SECRETS:?Set the migration secrets directory}/SDU_ANALYTICS_CLIENT_SECRET:/run/secrets/oidc-client:ro
 
   legacy-accounting-soap:
     <<: *s1-runtime
@@ -373,6 +394,7 @@ services:
       SDU_GATEWAY_ENROLLMENT_BASE_URL: ${SDU_GATEWAY_ENROLLMENT_BASE_URL:-http://enrollment-service:8080}
       SDU_GATEWAY_BILLING_BASE_URL: ${SDU_GATEWAY_BILLING_BASE_URL:-http://billing-service:8080}
       SDU_GATEWAY_INTEGRATION_BASE_URL:
+      SDU_GATEWAY_ANALYTICS_BASE_URL:
     ports:
       - "${SDU_HTTPS_BIND:-127.0.0.1}:${SDU_HTTPS_PORT:-443}:${SDU_GATEWAY_TLS_PORT:-8443}"
     volumes:

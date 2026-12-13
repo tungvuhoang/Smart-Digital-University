@@ -3,6 +3,7 @@ package vn.sdu.analytics.adapters.messaging;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -41,8 +42,14 @@ class InboxConfiguration {
     }
 
     @Bean
+    AtomicBoolean analyticsInboxRetrying() {
+        return new AtomicBoolean();
+    }
+
+    @Bean
     SimpleMessageListenerContainer analyticsInbox(CachingConnectionFactory connection, JdbcTemplate jdbc,
-                                                  JdbcTransactionManager manager, MeterRegistry metrics) throws Exception {
+                                                  JdbcTransactionManager manager, MeterRegistry metrics,
+                                                  AtomicBoolean analyticsInboxRetrying) throws Exception {
         var validator = new InboxEventValidator();
         var processor = new InboxProcessor(new InboxRepository(jdbc, InboxEventValidator.QUEUE),
                 validator, new AcademicProjection(jdbc), new FinanceProjection(jdbc),
@@ -56,19 +63,24 @@ class InboxConfiguration {
         container.setMissingQueuesFatal(false);
         container.setMessageListener((ChannelAwareMessageListener) (delivery, channel) -> {
             int delaySeconds = 1;
-            while (channel.isOpen()) {
-                try {
-                    processor.process(delivery);
-                } catch (RuntimeException failure) {
-                    failures.increment();
-                    LOG.warn("Analytics delivery remains unacknowledged after {}. Retrying in {} seconds.",
-                            failure.getClass().getSimpleName(), delaySeconds);
-                    Thread.sleep(delaySeconds * 1000L);
-                    delaySeconds = Math.min(60, delaySeconds * 2);
-                    continue;
+            try {
+                while (channel.isOpen()) {
+                    try {
+                        processor.process(delivery);
+                    } catch (RuntimeException failure) {
+                        analyticsInboxRetrying.set(true);
+                        failures.increment();
+                        LOG.warn("Analytics delivery remains unacknowledged after {}. Retrying in {} seconds.",
+                                failure.getClass().getSimpleName(), delaySeconds);
+                        Thread.sleep(delaySeconds * 1000L);
+                        delaySeconds = Math.min(60, delaySeconds * 2);
+                        continue;
+                    }
+                    channel.basicAck(delivery.getMessageProperties().getDeliveryTag(), false);
+                    return;
                 }
-                channel.basicAck(delivery.getMessageProperties().getDeliveryTag(), false);
-                return;
+            } finally {
+                analyticsInboxRetrying.set(false);
             }
         });
         return container;

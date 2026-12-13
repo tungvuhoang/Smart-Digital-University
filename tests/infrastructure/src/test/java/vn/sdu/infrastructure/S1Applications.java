@@ -114,6 +114,46 @@ final class S1Applications implements AutoCloseable {
         migration.validate();
     }
 
+    void authorizeFirstAnalyticsBoot() throws Exception {
+        try (var db = connection("analytics"); var sql = db.createStatement()) {
+            sql.executeUpdate("""
+                    INSERT INTO analytics_capture_authorization(mode, boundary, actor, audit_reference)
+                    VALUES ('FRESH_BOOTSTRAP', clock_timestamp(), 'fixture', 'isolated-first-deployment')
+                    """);
+        }
+    }
+
+    Connection restoreAnalyticsCheckpoint() throws Exception {
+        var backup = postgres.execInContainer("pg_dump", "-U", "sdu_admin", "--format=custom",
+                "--file=/tmp/analytics-checkpoint.dump", "analytics_db");
+        assertEquals(0, backup.getExitCode(), backup.getStderr());
+        var inventory = postgres.execInContainer("pg_restore", "--list", "/tmp/analytics-checkpoint.dump");
+        assertEquals(0, inventory.getExitCode(), inventory.getStderr());
+        assertTrue(inventory.getStdout().contains("TABLE DATA public term_cohorts analytics_migration"));
+        var checksum = postgres.execInContainer("sha256sum", "/tmp/analytics-checkpoint.dump");
+        assertEquals(0, checksum.getExitCode(), checksum.getStderr());
+        var created = postgres.execInContainer("createdb", "-U", "sdu_admin", "-O", "analytics_migration",
+                "analytics_restore_witness");
+        assertEquals(0, created.getExitCode(), created.getStderr());
+        var restored = postgres.execInContainer("pg_restore", "-U", "sdu_admin", "--exit-on-error",
+                "--dbname=analytics_restore_witness", "/tmp/analytics-checkpoint.dump");
+        assertEquals(0, restored.getExitCode(), restored.getStderr());
+        var checked = postgres.execInContainer("sha256sum", "/tmp/analytics-checkpoint.dump");
+        assertEquals(0, checked.getExitCode(), checked.getStderr());
+        assertEquals(checksum.getStdout(), checked.getStdout());
+        return DriverManager.getConnection(jdbc("analytics").replace("/analytics_db", "/analytics_restore_witness"),
+                "analytics_migration", password("analytics", "migration"));
+    }
+
+    void fenceRestoredAnalytics() throws Exception {
+        postgres.copyFileToContainer(MountableFile.forHostPath(ROOT.resolve("docs/runbooks/analytics-restore-fence.sql")),
+                "/tmp/analytics-restore-fence.sql");
+        var fenced = postgres.execInContainer("psql", "-Xq", "-U", "analytics_migration", "-d",
+                "analytics_restore_witness", "-v", "actor=restore-test", "-v", "audit_reference=restore-test-checkpoint",
+                "-f", "/tmp/analytics-restore-fence.sql");
+        assertEquals(0, fenced.getExitCode(), fenced.getStderr());
+    }
+
     Path serviceSecret(String service) {
         return identity.resolve("migration/SDU_" + service.toUpperCase(Locale.ROOT) + "_CLIENT_SECRET");
     }

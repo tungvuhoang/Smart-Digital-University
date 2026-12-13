@@ -22,6 +22,7 @@ class CohortEvaluationIT {
             fixture.start();
             var apps = fixture.apps;
             apps.migrateAnalytics();
+            apps.authorizeFirstAnalyticsBoot();
             var term = UUID.randomUUID();
             var fee = UUID.randomUUID();
             BillingSnapshotIT.seedReadyTerm(apps, term, fee);
@@ -57,6 +58,12 @@ class CohortEvaluationIT {
                     """,id));
             assertEquals(0L, apps.scalar("analytics", "SELECT count(*) FROM alerts WHERE term_id=?", id));
             assertEquals(0L, apps.scalar("analytics", "SELECT count(*) FROM term_cohorts WHERE term_id=?", id));
+            String academic = apps.foundation().academicAdminToken();
+            String dashboardPath = "/api/v1/dashboard?termId=" + id;
+            var withoutCohort = expect(get(analytics.origin(), dashboardPath, academic), 200);
+            assertEquals("INCOMPLETE", withoutCohort.required("freshnessStatus").asString());
+            assertTrue(withoutCohort.required("snapshotComplete").asBoolean());
+            assertFalse(withoutCohort.has("academic"));
             AnalyticsRuntimeFixture.stop(analytics.process());
             Path realm = Path.of(System.getProperty("sdu.repository.root"), "infra/keycloak/sdu-realm.json");
             var change = JSON.createObjectNode().put("realm","sdu");
@@ -85,14 +92,90 @@ class CohortEvaluationIT {
                     WHERE term_id=? AND evidence->>'activeCredits'='0' AND evidence->>'threshold'='12'
                       AND (evidence->>'cohortAsOf')::timestamptz=c.cohort_as_of AND a.status='OPEN'
                     """, id));
+            var withCohort = expect(get(first.origin(), dashboardPath, academic), 200);
+            assertTrue(withCohort.required("snapshotComplete").asBoolean());
+            assertEquals(0L, withCohort.at("/academic/activeRegistrations").longValue());
+            assertEquals(count, withCohort.at("/academic/lowCreditAlerts").longValue());
+            var page = expect(get(first.origin(), "/api/v1/alerts?termId=" + id + "&size=1", academic), 200);
+            assertEquals(count, page.required("totalElements").asLong());
+            var evidence = page.required("items").required(0).required("evidence");
+            assertEquals(0, evidence.required("activeCredits").asInt());
+            assertEquals(12, evidence.required("threshold").asInt());
+            assertEquals(closedEvent.at("/data/closureId"), evidence.required("closureId"));
             AnalyticsRuntimeFixture.stop(first.process());
             AnalyticsRuntimeFixture.stop(second.process());
             change.putArray("users").add(original);
             Files.writeString(manifest, change.toString());
             apps.seedStudents(manifest);
-            apps.launch("analytics", config);
+            var operational = apps.launch("analytics", config);
             assertEquals(authoritative, apps.scalar("analytics", cohortQuery, id));
             assertEquals(0L,apps.scalar("analytics","SELECT count(*) FROM term_cohort_students WHERE student_id=?",changedStudent));
+
+            var cohortToken = apps.foundation().serviceToken("analytics", "student.cohort.read");
+            String cohortPath = "/internal/v1/students?status=ACTIVE";
+            var current = expect(get(student.origin(), cohortPath, cohortToken), 200);
+            var repeated = expect(get(student.origin(), cohortPath, cohortToken), 200);
+            assertTrue(current.required("students").valueStream()
+                    .anyMatch(entry -> changedStudent.equals(entry.required("studentId").asString())));
+            assertEquals(current.required("students"), repeated.required("students"));
+            assertNotEquals(current.required("cohortId"), repeated.required("cohortId"));
+            assertNotEquals(authoritative.toString(), current.required("cohortId").asString());
+            String checkpoint = """
+                    SELECT jsonb_build_object('closure',t.closure_id,'capture',to_jsonb(c),
+                        'memberships', (SELECT jsonb_agg(student_id ORDER BY student_id)
+                            FROM term_cohort_students WHERE cohort_id=c.cohort_id),
+                        'lowCredits', (SELECT jsonb_agg(to_jsonb(a) ORDER BY alert_id)
+                            FROM alerts a WHERE a.term_id=t.term_id AND rule_code='LOW_CREDITS'))::text
+                    FROM term_projection t JOIN term_cohorts c USING(term_id)
+                    """;
+            try (var originalDb = apps.connection("analytics"); var sql = originalDb.createStatement()) {
+                Object committed = OverduePaymentIT.scalar(originalDb, checkpoint);
+                String system = apps.foundation().systemAdminToken();
+                String duplicates = "/actuator/metrics/sdu.inbox.duplicates";
+                var beforeReplay = expect(get(operational.origin(), duplicates, system), 200)
+                        .at("/measurements/0/value").asDouble(-1);
+                assertTrue(beforeReplay >= 0);
+                fixture.publish(closedEvent);
+                await("duplicate closure replay processed", () ->
+                        expect(get(operational.origin(), duplicates, system), 200)
+                            .at("/measurements/0/value").asDouble(-1) == beforeReplay + 1);
+                assertEquals(committed, OverduePaymentIT.scalar(originalDb, checkpoint));
+                sql.executeUpdate("""
+                        INSERT INTO analytics_operational_sample(observed_at,valid,ready_depth,unacked_depth)
+                        VALUES (clock_timestamp(),true,0,0)
+                        """);
+            }
+            try (var originalDb = apps.connection("analytics"); var restoredDb = apps.restoreAnalyticsCheckpoint();
+                 var sql = restoredDb.createStatement()) {
+                assertEquals(OverduePaymentIT.scalar(originalDb, checkpoint), OverduePaymentIT.scalar(restoredDb, checkpoint));
+                assertEquals(1L, OverduePaymentIT.scalar(restoredDb, "SELECT count(*) FROM analytics_operational_sample"));
+                apps.fenceRestoredAnalytics();
+                assertEquals(0L, OverduePaymentIT.scalar(restoredDb, "SELECT count(*) FROM analytics_operational_sample"));
+                assertEquals(1L, OverduePaymentIT.scalar(restoredDb,
+                        "SELECT count(*) FROM analytics_recovery_gap WHERE reason_code='RESTORE_UNVERIFIED' AND repaired_by IS NULL"));
+                try (var row = sql.executeQuery("""
+                        SELECT analytics_capture_allowed(closed_at)
+                        FROM term_closures
+                        """)) {
+                    assertTrue(row.next());
+                    assertFalse(row.getBoolean(1));
+                }
+                sql.executeUpdate("DELETE FROM term_cohort_students");
+                sql.executeUpdate("DELETE FROM term_cohorts");
+                sql.executeUpdate("UPDATE term_projection SET cohort_as_of=NULL");
+                assertEquals(0L, OverduePaymentIT.scalar(restoredDb, "SELECT count(*) FROM term_cohorts"));
+                assertEquals(false, OverduePaymentIT.scalar(restoredDb,
+                        "SELECT analytics_capture_allowed(closed_at) FROM term_closures"));
+                var restoredConfig = new HashMap<>(config);
+                restoredConfig.put("SDU_ANALYTICS_JDBC_URL", restoredDb.getMetaData().getURL());
+                restoredConfig.put("SDU_ANALYTICS_INBOX_ENABLED", "false");
+                var restored = apps.launch("analytics", restoredConfig);
+                var missing = expect(get(restored.origin(), dashboardPath, academic), 200);
+                assertEquals("INCOMPLETE", missing.required("freshnessStatus").asString());
+                assertTrue(missing.required("snapshotComplete").asBoolean());
+                assertFalse(missing.has("academic"));
+                assertEquals(0L, OverduePaymentIT.scalar(restoredDb, "SELECT count(*) FROM term_cohorts"));
+            }
         }
     }
 }

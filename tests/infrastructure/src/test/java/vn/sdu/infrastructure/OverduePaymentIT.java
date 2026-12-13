@@ -46,7 +46,12 @@ class OverduePaymentIT {
                 var paid = payment(issued);
                 String invoice = issued.required("aggregateId").asString();
                 var outOfOrder = issue(Instant.now().minusSeconds(120));
-                send(broker,channel,payment(outOfOrder));
+                var paidFirst = payment(outOfOrder);
+                send(broker,channel,paidFirst);
+                // Two consumers can commit in a different order from the broker's publish confirms.
+                BillingInboxFixture.await("PAID receipt committed before stale issuance", () ->
+                        "APPLIED".equals(scalar(db, "SELECT outcome FROM inbox_events WHERE event_id=?::uuid",
+                                paidFirst.required("eventId").asString())));
                 send(broker,channel,outOfOrder);
                 send(broker,channel,issued);
                 awaitCount(db,"inbox_events",3);
