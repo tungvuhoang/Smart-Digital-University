@@ -17,8 +17,10 @@ import org.springframework.web.server.ServerWebInputException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import vn.sdu.catalog.adapters.persistence.CatalogRepository.Page;
+import vn.sdu.catalog.adapters.persistence.CatalogRepository.TermOption;
 import vn.sdu.catalog.api.CatalogAdminController.SectionResponse;
 import vn.sdu.catalog.api.CatalogAdminController.TermResponse;
+import vn.sdu.catalog.api.CatalogAdminController.CourseResponse;
 import vn.sdu.catalog.application.CatalogFailure;
 import vn.sdu.catalog.application.CatalogReads;
 import vn.sdu.catalog.application.CatalogReads.RegistrationStatus;
@@ -40,6 +42,26 @@ class CatalogReadController {
         int limit = (int) integer(size, 20, 1, 100);
         return Mono.fromSupplier(() -> reads.terms(academicAdmin(caller), index, limit)
                 .map(CatalogAdminController::termBody)).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @GetMapping("/admin/courses")
+    Mono<Page<CourseResponse>> courses(@RequestParam(name = "page", required = false) String page,
+                                       @RequestParam(name = "size", required = false) String size) {
+        long index = integer(page, 0, 0, 9_007_199_254_740_991L);
+        int limit = (int) integer(size, 20, 1, 100);
+        return Mono.fromSupplier(() -> reads.courses(index, limit).map(course ->
+                new CourseResponse(course.id(), course.code(), course.name(), course.defaultCredits(), course.version())))
+                .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @GetMapping("/admin/term-options")
+    Mono<Page<TermOption>> termOptions(@RequestParam(name = "page", required = false) String page,
+                                       @RequestParam(name = "size", required = false) String size,
+                                       Authentication caller) {
+        long index = integer(page, 0, 0, 9_007_199_254_740_991L);
+        int limit = (int) integer(size, 20, 1, 100);
+        boolean finance = caller.getAuthorities().stream().anyMatch(role -> "FINANCE_ADMIN".equals(role.getAuthority()));
+        return Mono.fromSupplier(() -> reads.termOptions(finance, index, limit)).subscribeOn(Schedulers.boundedElastic());
     }
 
     @GetMapping("/sections")

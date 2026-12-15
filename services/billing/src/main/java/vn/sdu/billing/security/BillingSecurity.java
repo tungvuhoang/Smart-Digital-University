@@ -61,6 +61,8 @@ class BillingSecurity {
                         .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.PUT, "/api/v1/admin/terms/*/fee-policy")
                         .access(access(BillingSecurity::financeAdmin))
+                        .pathMatchers(HttpMethod.GET, "/api/v1/admin/terms/*/fee-policy")
+                        .access(access(BillingSecurity::financeAdmin))
                         .pathMatchers(HttpMethod.GET, "/internal/v1/terms/*/fee-policy")
                         .access(service("catalog", "billing.fee-policy.read"))
                         .pathMatchers(HttpMethod.POST, "/internal/v1/terms/*/fee-policy/freeze")

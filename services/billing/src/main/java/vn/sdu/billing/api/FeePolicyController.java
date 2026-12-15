@@ -56,6 +56,15 @@ final class FeePolicyController {
         return run(() -> commands.read(BillingHttp.uuid(id), actor(jwt, exchange)));
     }
 
+    @GetMapping("/api/v1/admin/terms/{id}/fee-policy")
+    Mono<ResponseEntity<FeePolicy>> readAdmin(@PathVariable("id") String id, @AuthenticationPrincipal Jwt jwt,
+            ServerWebExchange exchange) {
+        return run(() -> {
+            var policy = commands.read(BillingHttp.uuid(id), actor(jwt, exchange));
+            return ResponseEntity.ok().eTag("\"" + policy.version() + "\"").body(policy);
+        });
+    }
+
     @ExceptionHandler(BillingFailure.Rejected.class)
     ResponseEntity<BillingHttp.Error> rejected(BillingFailure.Rejected failure, ServerWebExchange exchange) {
         var status = HttpStatus.valueOf(failure.status());

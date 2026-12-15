@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.reactive.ReactorClientHttpConnector;
@@ -32,6 +34,7 @@ import vn.sdu.enrollment.application.RegistrationValidation.Rejected;
 import static vn.sdu.enrollment.application.RegistrationValidation.Failure.*;
 
 public final class StudentClient {
+    private static final Logger LOG = LoggerFactory.getLogger(StudentClient.class);
     private static final JsonMapper JSON = JsonMapper.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private static final Set<String> IDENTITY_FIELDS = Set.of("studentId", "issuer", "subject");
@@ -60,15 +63,18 @@ public final class StudentClient {
             student = client("https".equals(this.studentAddress.getScheme()) ? tls : null);
         }
         // A concurrent burst shares a refresh. Each caller still observes its own preflight deadline.
-        registrationToken = Mono.deferContextual(context -> issueServiceToken(context.get(UUID.class), REGISTRATION_SCOPE))
-                .timeout(Duration.ofSeconds(2))
+        registrationToken = Mono.deferContextual(context -> {
+            UUID correlation = context.get(UUID.class);
+            return reportFailure(issueServiceToken(correlation, REGISTRATION_SCOPE).timeout(Duration.ofSeconds(2)),
+                    "token", correlation);
+        })
                 .cache(ServiceToken::reuseFor, error -> Duration.ZERO, () -> Duration.ZERO);
     }
 
     // The resource server verifies the JWT. Invoke after syntax and the committed-result
     // lookup, on a blocking worker, before entering Enrollment's write transaction.
     public Evidence prepare(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
-        return lookup(caller, deadline, subject ->
+        return lookup(caller, correlation, deadline, subject ->
                 registrationToken.contextWrite(context -> context.put(UUID.class, correlation))
                         .timeout(deadline.studentTimeout()).map(ServiceToken::value)
                         .flatMap(token -> identity(subject, correlation, deadline, token)
@@ -76,19 +82,19 @@ public final class StudentClient {
     }
 
     public UUID resolveIdentity(Jwt caller, UUID correlation, RegistrationDeadline deadline) {
-        return lookup(caller, deadline, subject -> issueServiceToken(correlation, IDENTITY_SCOPE)
-                .timeout(deadline.studentTimeout()).map(ServiceToken::value)
+        return lookup(caller, correlation, deadline, subject -> reportFailure(issueServiceToken(correlation, IDENTITY_SCOPE)
+                .timeout(deadline.studentTimeout()), "token", correlation).map(ServiceToken::value)
                 .flatMap(token -> identity(subject, correlation, deadline, token)));
     }
 
-    private <T> T lookup(Jwt caller, RegistrationDeadline deadline,
+    private <T> T lookup(Jwt caller, UUID correlation, RegistrationDeadline deadline,
                          java.util.function.Function<String, Mono<T>> request) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Student lookup requires a call outside the transaction");
         }
         String subject = requireStudent(caller);
         try {
-            T result = request.apply(subject).timeout(deadline.remaining()).block();
+            T result = reportFailure(request.apply(subject).timeout(deadline.remaining()), "preflight", correlation).block();
             if (result == null || deadline.remaining().isZero()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
             return result;
         } catch (Rejected rejection) {
@@ -96,6 +102,18 @@ public final class StudentClient {
         } catch (RuntimeException failure) {
             throw STUDENT_SERVICE_UNAVAILABLE.reject();
         }
+    }
+
+    private static <T> Mono<T> reportFailure(Mono<T> call, String step, UUID correlation) {
+        return call.doOnError(failure -> {
+            if (failure instanceof Rejected rejected) {
+                if (rejected.failure() != STUDENT_SERVICE_UNAVAILABLE || "preflight".equals(step)) return;
+            } else if ("preflight".equals(step) && !(failure instanceof java.util.concurrent.TimeoutException)) {
+                return;
+            }
+            LOG.warn("Student dependency failure step={} correlationId={} failureType={}", step, correlation,
+                    failure.getClass().getSimpleName());
+        });
     }
 
     private String requireStudent(Jwt caller) {
@@ -142,7 +160,7 @@ public final class StudentClient {
         String segment = UriUtils.encode(subject, StandardCharsets.UTF_8).replace(".", "%2E");
         String query = UriUtils.encode(issuer, StandardCharsets.UTF_8);
         var uri = studentAddress.resolve("/internal/v1/students/by-sub/" + segment + "?issuer=" + query);
-        return get(uri, correlation, token).map(body -> {
+        return reportFailure(get(uri, correlation, token).map(body -> {
             requireFields(body, IDENTITY_FIELDS);
             if (!issuer.equals(text(body, "issuer")) || !subject.equals(text(body, "subject"))) {
                 throw STUDENT_SERVICE_UNAVAILABLE.reject();
@@ -151,12 +169,12 @@ public final class StudentClient {
             var id = UUID.fromString(rawId);
             if (!id.toString().equals(rawId)) throw STUDENT_SERVICE_UNAVAILABLE.reject();
             return id;
-        }).timeout(deadline.studentTimeout());
+        }).timeout(deadline.studentTimeout()), "identity", correlation);
     }
 
     private Mono<Evidence> eligibility(UUID id, UUID correlation, RegistrationDeadline deadline, String token) {
         long requestStarted = System.nanoTime();
-        return get(studentAddress.resolve("/internal/v1/students/" + id + "/eligibility"), correlation, token)
+        return reportFailure(get(studentAddress.resolve("/internal/v1/students/" + id + "/eligibility"), correlation, token)
                 .map(body -> {
                     requireFields(body, ELIGIBILITY_FIELDS);
                     String status = text(body, "status");
@@ -173,7 +191,7 @@ public final class StudentClient {
                     if ("INACTIVE".equals(status) && !eligible.asBoolean()) throw STUDENT_INACTIVE.reject();
                     if (!"ACTIVE".equals(status) || !eligible.asBoolean()) throw STUDENT_SERVICE_UNAVAILABLE.reject();
                     return new Evidence(id, version.asLong(), checked, requestStarted);
-                }).timeout(deadline.studentTimeout());
+                }).timeout(deadline.studentTimeout()), "eligibility", correlation);
     }
 
     private Mono<JsonNode> get(URI uri, UUID correlation, String token) {

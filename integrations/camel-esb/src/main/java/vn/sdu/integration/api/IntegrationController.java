@@ -151,6 +151,17 @@ class IntegrationController {
         return run(exchange, () -> ResponseEntity.ok(views.deadMessages(page(exchange), size(exchange))));
     }
 
+    @GetMapping("/integrations/audit")
+    Mono<ResponseEntity<?>> audit(ServerWebExchange exchange) {
+        return run(exchange, () -> ResponseEntity.ok(views.audit(optionalUuid(exchange, "taskId"),
+                optionalUuid(exchange, "correlationId"), page(exchange), size(exchange))));
+    }
+
+    private UUID optionalUuid(ServerWebExchange exchange, String name) {
+        String value = single(exchange.getRequest().getQueryParams().get(name));
+        return value == null ? null : uuid(value);
+    }
+
     @PostMapping("/integrations/tasks/{id}/replay")
     Mono<ResponseEntity<?>> replay(@PathVariable("id") String id, @AuthenticationPrincipal Jwt caller,
                                    ServerWebExchange exchange) {

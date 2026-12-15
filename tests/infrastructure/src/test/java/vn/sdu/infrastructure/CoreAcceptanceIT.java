@@ -83,7 +83,17 @@ class CoreAcceptanceIT {
                 "SDU_GATEWAY_ENROLLMENT_BASE_URL", enrollment.origin().toString(),
                 "SDU_GATEWAY_CATALOG_BASE_URL", catalog.origin().toString()));
         var warmup = openSection(1);
-        request("POST", REGISTRATIONS, apps.foundation().studentToken(), sectionBody(warmup), 201, UUID.randomUUID());
+        try {
+            request("POST", REGISTRATIONS, apps.foundation().studentToken(), sectionBody(warmup), 201, UUID.randomUUID());
+        } catch (Exception | AssertionError failure) {
+            try (var lines = Files.lines(enrollmentLog)) {
+                lines.filter(line -> line.matches(".*Student dependency failure step=(token|identity|eligibility|preflight) "
+                        + "correlationId=[0-9a-f-]{36} failureType=[A-Za-z0-9]+$")).forEach(System.out::println);
+            } catch (java.io.IOException diagnosticFailure) {
+                failure.addSuppressed(diagnosticFailure);
+            }
+            throw failure;
+        }
         assertEffects(warmup, 1, 0, null);
         assertEquals(1, number("SELECT (current_setting('fsync')='on' AND current_setting('synchronous_commit')='on')::integer"));
         System.out.printf("CoreAcceptanceIT PostgreSQL max_connections=%d fsync=on synchronous_commit=on JVM fixture max heap=256MiB%n",
@@ -138,11 +148,27 @@ class CoreAcceptanceIT {
         }
         assertEffects(section, (int) metric(run, "accepted_registrations", "count"),
                 (int) metric(run, "business_rejections", "count"), run.id());
+        recordLatencyMetrics(mode);
         assertWorkload(run, clients, accepted, rejected);
         assertEquals(clients, observed.count(), "Enrollment's HTTP request count");
         assertEquals(accepted, observed.successes(), "Enrollment's HTTP 201 count");
         assertTrue(observed.totalSeconds() > 0, "Enrollment's combined handler duration");
         return run;
+    }
+
+    private static void recordLatencyMetrics(String mode) throws Exception {
+        try (var connector = JMXConnectorFactory.connect(enrollmentMetrics)) {
+            var server = connector.getMBeanServerConnection();
+            var name = new ObjectName("org.springframework.boot:type=Endpoint,name=Metrics");
+            var signature = new String[]{String.class.getName(), List.class.getName()};
+            for (String metric : List.of("hikaricp.connections.acquire", "sdu.enrollment.registration.student.preflight",
+                    "sdu.enrollment.registration.transaction.start", "sdu.enrollment.registration.seat.lock")) {
+                var value = JSON.valueToTree(server.invoke(name, "metric",
+                        new Object[]{metric, List.of()}, signature));
+                System.out.printf("CoreAcceptanceIT mode=%s diagnostic=%s %s%n", mode, metric,
+                        value.path("measurements"));
+            }
+        }
     }
 
     private static HttpMetrics httpMetrics() throws Exception {

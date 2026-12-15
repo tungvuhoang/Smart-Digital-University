@@ -2,6 +2,7 @@ package vn.sdu.enrollment.application;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.UUID;
@@ -41,6 +42,7 @@ public final class RegistrationCommand {
     private final TransactionTemplate rejectionAudit;
     private final MeterRegistry metrics;
     private final Counter accepted;
+    private final Timer seatLockTime;
 
     public RegistrationCommand(RegistrationIdempotency idempotency, RegistrationRepository repository,
                                RegistrationDecision decision, EnrollmentCreatedOutbox outbox,
@@ -51,6 +53,7 @@ public final class RegistrationCommand {
         this.outbox = outbox;
         this.metrics = metrics;
         accepted = metrics.counter("sdu.enrollment.registration.accepted");
+        seatLockTime = metrics.timer("sdu.enrollment.registration.seat.lock");
         rejectionAudit = new TransactionTemplate(transactions);
         rejectionAudit.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         rejectionAudit.setTimeout(1);
@@ -89,7 +92,8 @@ public final class RegistrationCommand {
 
         var student = eligibility.studentId();
         int credits = repository.lockCredits(student, expectedTerm);
-        Integer seats = repository.lockSeats(sectionId);
+        Supplier<Integer> lockSeats = () -> repository.lockSeats(sectionId);
+        Integer seats = seatLockTime.record(lockSeats);
         if (seats == null) decision.rejectIncomplete(eligibility, term.state(), RESOURCE_INTEGRITY_BLOCKED);
         var pair = repository.lockPair(student, sectionId);
         if (pair != null && !repository.lockRegistration(pair.latest())) {

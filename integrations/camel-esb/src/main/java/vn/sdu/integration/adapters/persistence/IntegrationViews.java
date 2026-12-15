@@ -57,8 +57,17 @@ public class IntegrationViews {
                         row.getString(3), row.getString(4), row.getString(5), row.getString(6), timestamp(row, 7)));
     }
 
+    public Page<AuditItem> audit(UUID taskId, UUID correlationId, long page, int size) {
+        return page("integration_audit", "audit_id,task_id,event_id,action,outcome,correlation_id,created_at",
+                "created_at DESC, audit_id DESC", page, size, List.of("task_id", "correlation_id"),
+                java.util.Arrays.asList(taskId, correlationId),
+                (row, index) -> new AuditItem(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
+                        row.getObject(3, UUID.class), row.getString(4), row.getString(5),
+                        row.getObject(6, UUID.class), timestamp(row, 7)));
+    }
+
     private <T> Page<T> page(String table, String projection, String order, long page, int size,
-                              List<String> columns, List<String> filters, RowMapper<T> mapper) {
+                              List<String> columns, List<?> filters, RowMapper<T> mapper) {
         var terms = new ArrayList<String>();
         var parameters = new ArrayList<Object>();
         for (int index = 0; index < columns.size(); index++) {
@@ -106,4 +115,6 @@ public class IntegrationViews {
                           long mappingVersion, String status, boolean immutable, String verifiedAt) {}
     public record DeadMessage(UUID deadMessageId, UUID eventId, String sourceQueue, String routingKey,
                               String errorCode, String status, String receivedAt) {}
+    public record AuditItem(UUID auditId, UUID taskId, UUID eventId, String action, String outcome,
+                            UUID correlationId, String createdAt) {}
 }

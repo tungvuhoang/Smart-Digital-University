@@ -68,6 +68,63 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(30)
 class EnrollmentInboxIT {
+    @Test
+    void pooledRegistrationConnectionIsReusableAfterRollbackAndExhaustion() throws Exception {
+        var config = new com.zaxxer.hikari.HikariConfig();
+        config.setJdbcUrl(dataSource.getUrl());
+        config.setUsername(dataSource.getUsername());
+        config.setPassword(dataSource.getPassword());
+        config.setMaximumPoolSize(1);
+        config.setConnectionTimeout(1_000);
+        var pool = new com.zaxxer.hikari.HikariDataSource(config);
+        try (pool) {
+            var pooledJdbc = new RegistrationJdbc(pool);
+            var tx = new org.springframework.transaction.support.TransactionTemplate(
+                    new org.springframework.jdbc.support.JdbcTransactionManager(pool));
+            tx.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            var plain = new JdbcTemplate(pool);
+            Integer process = plain.queryForObject("select pg_backend_pid()", Integer.class);
+            String lock = plain.queryForObject("show lock_timeout", String.class);
+            String statement = plain.queryForObject("show statement_timeout", String.class);
+            var failure = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                    () -> RegistrationJdbc.within(vn.sdu.enrollment.application.RegistrationDeadline.start(),
+                        () -> tx.execute(status -> {
+                            assertEquals(process, pooledJdbc.queryForObject("select pg_backend_pid()", Integer.class));
+                            assertEquals("repeatable read",
+                                    pooledJdbc.queryForObject("show transaction_isolation", String.class));
+                            org.junit.jupiter.api.Assertions.assertNotEquals(lock,
+                                    pooledJdbc.queryForObject("show lock_timeout", String.class));
+                            throw new IllegalStateException("force rollback");
+                        })));
+            assertEquals("force rollback", failure.getMessage());
+            assertEquals(process, plain.queryForObject("select pg_backend_pid()", Integer.class));
+            assertEquals(lock, plain.queryForObject("show lock_timeout", String.class));
+            assertEquals(statement, plain.queryForObject("show statement_timeout", String.class));
+            assertEquals("read committed", plain.queryForObject("show transaction_isolation", String.class));
+            RegistrationJdbc.within(vn.sdu.enrollment.application.RegistrationDeadline.start(), () -> {
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    tx.executeWithoutResult(status -> {
+                        assertEquals(process, pooledJdbc.queryForObject("select pg_backend_pid()", Integer.class));
+                        assertEquals("1s", plain.queryForObject("show lock_timeout", String.class));
+                        assertEquals("3s", plain.queryForObject("show statement_timeout", String.class));
+                        status.setRollbackOnly();
+                    });
+                }
+                return null;
+            });
+            assertEquals(lock, plain.queryForObject("show lock_timeout", String.class));
+            assertEquals(statement, plain.queryForObject("show statement_timeout", String.class));
+            try (var held = pool.getConnection()) {
+                org.junit.jupiter.api.Assertions.assertTrue(held.getAutoCommit());
+                org.junit.jupiter.api.Assertions.assertFalse(held.isReadOnly());
+                org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLTransientConnectionException.class,
+                        pool::getConnection);
+            }
+            assertEquals(process, plain.queryForObject("select pg_backend_pid()", Integer.class));
+        }
+        org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class, pool::getConnection);
+    }
+
     private static final Path ROOT = Path.of(System.getProperty("sdu.repository.root"));
     private static final JsonMapper JSON = new JsonMapper();
     private static final UUID LEGACY = UUID.randomUUID();
@@ -338,7 +395,7 @@ class EnrollmentInboxIT {
     class IdempotencyIT {
         private RegistrationIdempotency service() {
             return new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc),
-                    new JdbcTransactionManager(dataSource));
+                    new JdbcTransactionManager(dataSource), new SimpleMeterRegistry());
         }
 
         @Test
@@ -730,7 +787,7 @@ class EnrollmentInboxIT {
                     @Override
                     protected void doCommit(DefaultTransactionStatus status) {
                         // The decision, writes, and audit are already in this transaction.
-                        sourceActive.set(false);
+                        if (!status.isReadOnly()) sourceActive.set(false);
                         super.doCommit(status);
                     }
                 };
@@ -1070,7 +1127,7 @@ class EnrollmentInboxIT {
         }
 
         private RegistrationCommand command(JdbcTransactionManager manager) {
-            return new RegistrationCommand(new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc), manager),
+            return new RegistrationCommand(new RegistrationIdempotency(new RegistrationIdempotencyRepository(jdbc), manager, metrics),
                     new RegistrationRepository(jdbc), new RegistrationDecision(new TermOpenRepository(jdbc)),
                     new EnrollmentCreatedOutbox(jdbc), manager, metrics);
         }
@@ -2048,8 +2105,10 @@ class EnrollmentInboxIT {
 
             @Override
             protected void doCommit(DefaultTransactionStatus status) {
-                admitted.countDown();
-                await(finish);
+                if (!status.isReadOnly()) {
+                    admitted.countDown();
+                    await(finish);
+                }
                 super.doCommit(status);
             }
         }

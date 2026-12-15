@@ -1,5 +1,7 @@
 package vn.sdu.enrollment;
 
+import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -9,7 +11,7 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import javax.sql.DataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import vn.sdu.enrollment.adapters.persistence.RegistrationJdbc;
 
@@ -20,21 +22,28 @@ public class EnrollmentApplication {
         SpringApplication.run(EnrollmentApplication.class, args);
     }
 
-    @Bean
-    DriverManagerDataSource enrollmentDataSource(@Value("${SDU_ENROLLMENT_JDBC_URL}") String url,
-            @Value("${SDU_ENROLLMENT_DB_PASSWORD_FILE}") Path secret) throws IOException {
-        var dataSource = new DriverManagerDataSource(url, "enrollment_runtime", Files.readString(secret).strip());
-        dataSource.setDriverClassName("org.postgresql.Driver");
-        return dataSource;
+    @Bean(destroyMethod = "close")
+    HikariDataSource enrollmentDataSource(@Value("${SDU_ENROLLMENT_JDBC_URL}") String url,
+            @Value("${SDU_ENROLLMENT_DB_PASSWORD_FILE}") Path secret, MeterRegistry metrics) throws IOException {
+        var pool = new HikariDataSource();
+        pool.setPoolName("enrollment-runtime");
+        pool.setJdbcUrl(url);
+        pool.setUsername("enrollment_runtime");
+        pool.setPassword(Files.readString(secret).strip());
+        pool.setMaximumPoolSize(24);
+        pool.setConnectionTimeout(1_000);
+        pool.setValidationTimeout(500);
+        pool.setMetricRegistry(metrics);
+        return pool;
     }
 
     @Bean
-    JdbcTemplate enrollmentJdbc(DriverManagerDataSource dataSource) {
+    JdbcTemplate enrollmentJdbc(DataSource dataSource) {
         return new RegistrationJdbc(dataSource);
     }
 
     @Bean
-    JdbcTransactionManager enrollmentTransactions(DriverManagerDataSource dataSource) {
+    JdbcTransactionManager enrollmentTransactions(DataSource dataSource) {
         return new JdbcTransactionManager(dataSource);
     }
 }

@@ -19,6 +19,8 @@ build/
 node_modules/
 dist/
 coverage/
+test-results/
+playwright-report/
 .next/
 .vite/
 

@@ -8,7 +8,9 @@ import vn.sdu.catalog.adapters.http.EnrollmentTermClient;
 import vn.sdu.catalog.adapters.persistence.CatalogRepository;
 import vn.sdu.catalog.adapters.persistence.CatalogRepository.Page;
 import vn.sdu.catalog.adapters.persistence.CatalogRepository.SectionListing;
+import vn.sdu.catalog.adapters.persistence.CatalogRepository.TermOption;
 import vn.sdu.catalog.domain.CatalogRecords.Term;
+import vn.sdu.catalog.domain.CatalogRecords.Course;
 
 @Service
 public class CatalogReads {
@@ -22,6 +24,14 @@ public class CatalogReads {
 
     public Page<Term> terms(boolean admin, long page, int size) {
         return repository.listTerms(admin, page, size);
+    }
+
+    public Page<Course> courses(long page, int size) {
+        return repository.listCourses(page, size);
+    }
+
+    public Page<TermOption> termOptions(boolean finance, long page, int size) {
+        return repository.listTermOptions(finance, page, size);
     }
 
     public Page<SectionListing> sections(UUID term, boolean admin, long page, int size) {

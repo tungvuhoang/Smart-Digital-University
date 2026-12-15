@@ -1,0 +1,11 @@
+.system-page { display: grid; gap: 1.25rem; }
+.system-list { display: grid; gap: .55rem; margin: 1rem 0; }
+.system-item { display: grid; gap: .25rem; width: 100%; padding: .85rem 1rem; text-align: left; border: 1px solid var(--border, #ccd4dc); border-radius: .6rem; background: #fff; color: inherit; overflow-wrap: anywhere; }
+.system-item.selected { border-color: #17669a; background: #eff7fc; }
+.system-item small { color: #526174; }
+.system-form { display: grid; gap: .8rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #d7e0e8; }
+.system-form label { display: grid; gap: .35rem; }
+.system-form input, .system-form select { width: 100%; min-width: 0; }
+.system-form button { justify-self: start; }
+.system-audit-note { font-size: .9rem; color: #536273; }
+@media (max-width: 640px) { .system-item { padding: .75rem; } }

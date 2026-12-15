@@ -514,12 +514,17 @@ class MoodleRuntimeAcceptance {
         }
 
         boolean seesCourse(long userId, long courseId, String credential) throws Exception {
-            var courses = rest("core_enrol_get_users_courses", credential, Map.of("userid", userId, "returnusercount", 0));
-            assertTrue(courses.isArray());
-            for (var course : courses) {
-                if (course.required("id").asLong() == courseId) return true;
+            // Read-back may follow a long wait for the worker. Don't carry an idle
+            // fixture socket across the Apache keep-alive boundary.
+            try (var readback = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
+                var courses = rest(readback, "core_enrol_get_users_courses", credential,
+                        Map.of("userid", userId, "returnusercount", 0));
+                assertTrue(courses.isArray());
+                for (var course : courses) {
+                    if (course.required("id").asLong() == courseId) return true;
+                }
+                return false;
             }
-            return false;
         }
 
         void restore(long courseId) throws Exception {
@@ -537,6 +542,10 @@ class MoodleRuntimeAcceptance {
         }
 
         JsonNode rest(String function, String credential, Map<String, ?> fields) throws Exception {
+            return rest(http, function, credential, fields);
+        }
+
+        private JsonNode rest(HttpClient client, String function, String credential, Map<String, ?> fields) throws Exception {
             var form = new LinkedHashMap<String, Object>();
             form.put("wstoken", credential);
             form.put("wsfunction", function);
@@ -545,7 +554,7 @@ class MoodleRuntimeAcceptance {
             var body = form.entrySet().stream().map(field -> URLEncoder.encode(field.getKey(), StandardCharsets.UTF_8)
                     + "=" + URLEncoder.encode(field.getValue().toString(), StandardCharsets.UTF_8))
                     .collect(Collectors.joining("&"));
-            var response = http.send(HttpRequest.newBuilder(base.resolve("/webservice/rest/server.php"))
+            var response = client.send(HttpRequest.newBuilder(base.resolve("/webservice/rest/server.php"))
                     .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofByteArray());
             assertEquals(200, response.statusCode());

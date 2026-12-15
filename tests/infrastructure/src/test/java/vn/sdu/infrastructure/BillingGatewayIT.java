@@ -19,6 +19,25 @@ class BillingGatewayIT {
     @TempDir Path directory;
 
     @Test
+    void financeReadsLocalFeePolicyWithStrongBrowserEtag() throws Exception {
+        try (var stack = new FoundationCompose(directory, null, true)) {
+            stack.upS1();
+            String finance = stack.financeAdminToken();
+            String student = stack.studentToken();
+            String path = "/api/v1/admin/terms/" + UUID.randomUUID() + "/fee-policy";
+            expect(stack.request("GET", path, finance, null, Map.of()), 404, "RESOURCE_NOT_FOUND");
+            expect(stack.request("GET", path, student, null, Map.of()), 403, "FORBIDDEN");
+            assertEquals(201, stack.status("PUT", path, finance,
+                    "{\"unitPriceVnd\":480000,\"currency\":\"VND\"}", null));
+            var read = stack.request("GET", path, finance, null, Map.of());
+            assertEquals(200, read.statusCode(), read.body());
+            assertEquals("\"1\"", read.headers().firstValue("ETag").orElseThrow());
+            assertEquals(480000, JSON.readTree(read.body()).required("unitPriceVnd").asLong());
+            assertEquals("DRAFT", JSON.readTree(read.body()).required("status").asString());
+        }
+    }
+
+    @Test
     void composeRoutesOnlyPublicBillingOperationsWithTheirAuthorizedRoles() throws Exception {
         try (var stack = new FoundationCompose(directory, null, true)) {
             stack.upS1();

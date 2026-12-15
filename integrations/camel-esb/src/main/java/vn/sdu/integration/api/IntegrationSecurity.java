@@ -65,7 +65,8 @@ class IntegrationSecurity {
                                 .pathMatchers(GET, "/api/v1/invoices/{id}/sync-status")
                                 .access(roles("STUDENT", "FINANCE_ADMIN", "SYSTEM_ADMIN"))
                                 .pathMatchers(GET, "/api/v1/integrations/tasks", "/api/v1/integrations/tasks/{id}",
-                                        "/api/v1/integrations/mappings", "/api/v1/integrations/dead-messages")
+                                        "/api/v1/integrations/mappings", "/api/v1/integrations/dead-messages",
+                                        "/api/v1/integrations/audit")
                                 .access(roles("SYSTEM_ADMIN"))
                                 .pathMatchers(POST, "/api/v1/integrations/tasks/{id}/replay",
                                         "/api/v1/integrations/reconcile").access(roles("SYSTEM_ADMIN"))

@@ -1,5 +1,8 @@
 package vn.sdu.infrastructure;
 
+import java.io.IOException;
+import java.net.BindException;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +13,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import tools.jackson.databind.json.JsonMapper;
 import org.testcontainers.DockerClientFactory;
@@ -28,6 +32,7 @@ final class FoundationCompose implements AutoCloseable {
     private final String project;
     private final String origin;
     private final String issuerOrigin;
+    private final String webOrigin;
     private final String brokerProbePassword = secret();
     private KeycloakTokens tokens;
 
@@ -44,18 +49,25 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3) throws Exception {
+        this(directory, realmFixture, s1, s3, null);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3, String webOrigin) throws Exception {
+        this(directory, realmFixture, s1, s3, webOrigin, false);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3, String webOrigin,
+                      boolean analyticsGateway) throws Exception {
         this.directory = directory;
-        int port;
-        try (var available = new ServerSocket(0)) {
-            port = available.getLocalPort();
-        }
+        int port = gatewayPort();
         origin = "https://localhost:" + port;
         issuerOrigin = s1 ? "https://sdu-s1.test:" + port : origin;
+        this.webOrigin = webOrigin == null ? origin : webOrigin;
         project = "sdu-s0-smoke-" + UUID.randomUUID();
         DockerClientFactory.instance().client();
         ResourceReaper.instance().registerLabelsFilterForCleanup(
                 Map.of("com.docker.compose.project", project));
-        Path env = prepareEnvironment(port, s1, s3);
+        Path env = prepareEnvironment(port, s1, s3, analyticsGateway);
         var command = new ArrayList<>(List.of("docker", "compose", "--project-name", project,
                 "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
                 "-f", "infra/compose/compose.yaml", "--profile", s1 ? "s1" : "foundation"));
@@ -71,12 +83,55 @@ final class FoundationCompose implements AutoCloseable {
         compose = List.copyOf(command);
     }
 
+    private static int gatewayPort() throws IOException {
+        if (!System.getProperty("os.name").startsWith("Windows")) {
+            try (var available = new ServerSocket(0)) {
+                return available.getLocalPort();
+            }
+        }
+        // Keycloak needs the final HTTPS issuer well before Compose binds the Gateway.
+        // On Windows, avoid the default outbound ephemeral port range during that gap.
+        for (int probe = 0; probe < 32; probe++) {
+            int port = ThreadLocalRandom.current().nextInt(20_000, 30_000);
+            try (var available = new ServerSocket()) {
+                available.setReuseAddress(false);
+                available.bind(new InetSocketAddress("127.0.0.1", port));
+                return port;
+            } catch (BindException occupied) {
+                // Probe another port before starting any containers.
+            }
+        }
+        throw new BindException("No available loopback Gateway port in Windows fixture range 20000-29999");
+    }
+
     void up() throws Exception {
         command("config", "--quiet");
         var services = command("config", "--services").lines().toList();
         assertTrue(services.containsAll(List.of("postgres", "rabbitmq", "keycloak-migrate",
                 "keycloak-grants", "keycloak", "gateway")), () -> "Incomplete foundation: " + services);
-        command("up", "--detach", "--wait", "--wait-timeout", "160");
+        try {
+            command("up", "--detach", "--wait", "--wait-timeout", "160");
+        } catch (AssertionError | Exception startupFailure) {
+            try {
+                String postgres = command("ps", "--all", "--quiet", "postgres").strip();
+                if (!postgres.isEmpty()) {
+                    String state = run(List.of("docker", "inspect", "--format",
+                            "status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} "
+                                    + "health={{json .State.Health}}", postgres));
+                    // Keep startup signals without including SQL statements or fixture secret values.
+                    String logs = run(List.of("docker", "logs", "--timestamps", "--tail", "80", postgres))
+                            .lines().filter(line -> line.matches(".*(database system is ready to accept connections|"
+                                    + "PostgreSQL init process complete|No space left on device|Cannot allocate memory|"
+                                    + "Missing or unreadable PostgreSQL password file for [a-z_]+).*"))
+                            .collect(java.util.stream.Collectors.joining("\n"));
+                    startupFailure.addSuppressed(new IllegalStateException("PostgreSQL fixture " + state + logs));
+                }
+            } catch (Exception | AssertionError diagnosticFailure) {
+                startupFailure.addSuppressed(new IllegalStateException("PostgreSQL fixture diagnostics unavailable",
+                        diagnosticFailure));
+            }
+            throw startupFailure;
+        }
     }
 
     void upS1() throws Exception {
@@ -199,7 +254,7 @@ final class FoundationCompose implements AutoCloseable {
     private KeycloakTokens newTokens() throws Exception {
         return new KeycloakTokens(origin, directory.resolve("tls/https.p12"),
                 Files.readString(directory.resolve("runtime/KC_HTTPS_KEY_STORE_PASSWORD")),
-                issuerOrigin + "/realms/sdu", origin + "/callback");
+                issuerOrigin + "/realms/sdu", webOrigin.equals(origin) ? origin + "/callback" : webOrigin + "/auth/callback");
     }
 
     String studentToken() throws Exception {
@@ -375,7 +430,7 @@ final class FoundationCompose implements AutoCloseable {
         return parts[1];
     }
 
-    private Path prepareEnvironment(int port, boolean s1, boolean s3) throws Exception {
+    private Path prepareEnvironment(int port, boolean s1, boolean s3, boolean analyticsGateway) throws Exception {
         Path db = Files.createDirectory(directory.resolve("db"));
         Path rabbit = Files.createDirectory(directory.resolve("rabbit"));
         Path migration = Files.createDirectory(directory.resolve("migration"));
@@ -425,7 +480,7 @@ final class FoundationCompose implements AutoCloseable {
                 "SDU_IAM_PUBLIC_HOST=" + (s1 ? "sdu-s1.test" : "gateway"),
                 "SDU_GATEWAY_TLS_PORT=" + (s1 ? port : 8443),
                 "SDU_GATEWAY_PROFILES=" + (s1 ? "foundation,s1" : "foundation"),
-                "SDU_WEB_ORIGIN=" + origin));
+                "SDU_WEB_ORIGIN=" + webOrigin));
         if (s3) {
             Path moodle = ROOT.resolve("infra/moodle/.env.runtime");
             var fixture = moodleFixture();
@@ -435,6 +490,7 @@ final class FoundationCompose implements AutoCloseable {
             settings.add("SDU_GATEWAY_INTEGRATION_BASE_URL=http://camel-esb:8080");
             settings.add(setting("SDU_ACCOUNTING_PASSWORD_FILE", Files.writeString(directory.resolve("soap"), secret())));
         }
+        if (analyticsGateway) settings.add("SDU_GATEWAY_ANALYTICS_BASE_URL=http://analytics-service:8080");
         return Files.write(directory.resolve("compose.env"), settings);
     }
 

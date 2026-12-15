@@ -13,11 +13,14 @@ function Invoke-Moodle($function, $fields, $credential = $token) {
     }
     foreach ($field in $fields.Keys) { $body[$field] = [string]$fields[$field] }
     try {
-        $response = Invoke-WebRequest -UseBasicParsing -Method Post -MaximumRedirection 0 -TimeoutSec 10 `
+        $response = Invoke-WebRequest -UseBasicParsing -DisableKeepAlive -Method Post -MaximumRedirection 0 -TimeoutSec 10 `
             -Uri "$baseUrl/webservice/rest/server.php" -ContentType 'application/x-www-form-urlencoded' -Body $body
         return $response.Content
     } catch {
-        throw "Moodle transport failure during $function."
+        $failure = $_.Exception
+        $kind = $failure.GetType().Name
+        if ($failure -is [Net.WebException]) { $kind += "/$($failure.Status)" }
+        throw "Moodle transport failure during $function ($kind)."
     }
 }
 

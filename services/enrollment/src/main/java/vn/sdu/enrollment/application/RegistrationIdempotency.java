@@ -1,5 +1,7 @@
 package vn.sdu.enrollment.application;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
@@ -29,11 +31,20 @@ public final class RegistrationIdempotency {
     private static final JsonMapper JSON = new JsonMapper();
     private final RegistrationIdempotencyRepository repository;
     private final TransactionTemplate transaction;
+    private final TransactionTemplate lookup;
+    private final Timer preflightTime;
+    private final Timer transactionStartTime;
 
-    public RegistrationIdempotency(RegistrationIdempotencyRepository repository, PlatformTransactionManager manager) {
+    public RegistrationIdempotency(RegistrationIdempotencyRepository repository, PlatformTransactionManager manager,
+                                   MeterRegistry metrics) {
         this.repository = repository;
         transaction = new TransactionTemplate(manager);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        lookup = new TransactionTemplate(manager);
+        lookup.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        lookup.setReadOnly(true);
+        preflightTime = metrics.timer("sdu.enrollment.registration.student.preflight");
+        transactionStartTime = metrics.timer("sdu.enrollment.registration.transaction.start");
     }
 
     public <Evidence> Execution execute(Request request, RegistrationDeadline deadline, Supplier<Evidence> preflight,
@@ -47,9 +58,10 @@ public final class RegistrationIdempotency {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Registration preflight must start outside a transaction");
         }
-        var stored = RegistrationJdbc.within(deadline, () -> repository.find(request));
+        // Return the connection and discard transaction-local settings before calling Student.
+        var stored = RegistrationJdbc.within(deadline, () -> lookup.execute(status -> repository.find(request)));
         if (stored.isPresent()) return replay(request, stored.get());
-        var evidence = preflight.get();
+        var evidence = preflightTime.record(preflight);
         return RegistrationJdbc.within(deadline, () -> {
             for (int attempt = 0; ; attempt++) {
                 deadline.requireDatabaseMillis();
@@ -63,7 +75,7 @@ public final class RegistrationIdempotency {
                     observeFailure.accept(failure);
                     if (attempt > 0 || !retryable(failure)) throw failure;
                     deadline.requireDatabaseMillis();
-                    validateRetry.accept(evidence);
+                    lookup.executeWithoutResult(status -> validateRetry.accept(evidence));
                 }
             }
         });
@@ -71,7 +83,9 @@ public final class RegistrationIdempotency {
 
     private <Evidence> Execution attempt(Request request, RegistrationDeadline deadline, Evidence evidence,
                                          Function<Evidence, Mutation> apply, Consumer<Response> audit) {
+        long starting = System.nanoTime();
         return transaction.execute(status -> {
+            transactionStartTime.record(System.nanoTime() - starting, java.util.concurrent.TimeUnit.NANOSECONDS);
             while (!deadline.remaining().isZero()) {
                 var claim = repository.claim(request);
                 if (claim != null) {

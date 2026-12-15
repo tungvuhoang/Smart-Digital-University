@@ -6,6 +6,7 @@
       "ES2022"
     ],
     "jsx": "react-jsx",
+    "types": ["vite/client"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "strict": true,

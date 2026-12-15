@@ -180,6 +180,43 @@ class CatalogAdminIT {
     }
 
     @Test
+    void academicCourseDiscoveryExposesCurrentVersionForConditionalEdit() throws Exception {
+        var created = result(post(COURSES, UUID.randomUUID(), course(UUID.randomUUID().toString(), 3)), 201, 1);
+        String id = created.required("courseId").asString();
+        var listing = send("GET", COURSES + "?page=0&size=100", admin, null, null, null);
+        assertEquals(200, listing.statusCode(), listing.body());
+        var items = JSON.readTree(listing.body()).required("items");
+        var selected = java.util.stream.IntStream.range(0, items.size()).mapToObj(items::get)
+                .filter(item -> id.equals(item.required("courseId").asString())).findFirst().orElseThrow();
+        assertEquals(1, selected.required("version").asLong());
+        assertError(send("GET", COURSES, foundation.studentToken(), null, null, null), 403, "FORBIDDEN");
+        result(send("PATCH", COURSES + "/" + id, admin, "\"1\"", UUID.randomUUID(),
+                "{\"name\":\"Updated from list\"}"), 200, 2);
+        assertError(send("PATCH", COURSES + "/" + id, admin, "\"1\"", UUID.randomUUID(),
+                "{\"name\":\"Stale\"}"), 412, "VERSION_MISMATCH");
+    }
+
+    @Test
+    void financeTermOptionsIncludeDraftsButSystemOptionsDoNot() throws Exception {
+        var created = result(post(TERMS, UUID.randomUUID(), term(UUID.randomUUID().toString())), 201, 1);
+        String id = created.required("termId").asString();
+        var finance = send("GET", "/api/v1/admin/term-options?page=0&size=100",
+                foundation.financeAdminToken(), null, null, null);
+        assertEquals(200, finance.statusCode(), finance.body());
+        var items = JSON.readTree(finance.body()).required("items");
+        var selected = java.util.stream.IntStream.range(0, items.size()).mapToObj(items::get)
+                .filter(item -> id.equals(item.required("termId").asString())).findFirst().orElseThrow();
+        assertEquals(created.required("code").asString(), selected.required("code").asString());
+        assertEquals(created.required("name").asString(), selected.required("name").asString());
+        var system = send("GET", "/api/v1/admin/term-options?page=0&size=100",
+                foundation.systemAdminToken(), null, null, null);
+        assertEquals(200, system.statusCode(), system.body());
+        assertEquals(0, JSON.readTree(system.body()).required("totalElements").asInt());
+        assertError(send("GET", "/api/v1/admin/term-options", foundation.studentToken(), null, null, null),
+                403, "FORBIDDEN");
+    }
+
+    @Test
     void duplicateCode409() throws Exception {
         var code = UUID.randomUUID().toString();
         for (String path : List.of(TERMS, COURSES)) {

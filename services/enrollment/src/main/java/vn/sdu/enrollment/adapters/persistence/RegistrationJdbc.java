@@ -7,31 +7,42 @@ import java.util.function.Supplier;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import javax.sql.DataSource;
 import vn.sdu.enrollment.application.RegistrationDeadline;
 
 /** Applies PostgreSQL timeouts from one monotonic budget on the command's JDBC thread. */
 public final class RegistrationJdbc extends JdbcTemplate {
-    private static final ThreadLocal<RegistrationDeadline> DEADLINE = new ThreadLocal<>();
+    private static final ThreadLocal<Limits> COMMAND = new ThreadLocal<>();
 
-    // An autocommit lookup uses a fresh physical connection that closes after the read.
-    public RegistrationJdbc(DriverManagerDataSource dataSource) {
+    private static final class Limits {
+        private final RegistrationDeadline deadline;
+        private Object fixedLimitsTransaction;
+
+        private Limits(RegistrationDeadline deadline) {
+            this.deadline = deadline;
+        }
+    }
+
+    public RegistrationJdbc(DataSource dataSource) {
         super(dataSource);
     }
 
     public static <T> T within(RegistrationDeadline deadline, Supplier<T> databaseWork) {
-        DEADLINE.set(deadline);
+        var previous = COMMAND.get();
+        COMMAND.set(new Limits(deadline));
         try {
             deadline.requireDatabaseMillis();
             return databaseWork.get();
         } finally {
-            DEADLINE.remove();
+            if (previous == null) COMMAND.remove();
+            else COMMAND.set(previous);
         }
     }
 
     static void prepareCommit(JdbcOperations jdbc) {
         jdbc.execute((ConnectionCallback<Void>) connection -> {
-            applyLimits(connection);
+            applyLimits(connection, null);
             return null;
         });
     }
@@ -39,23 +50,32 @@ public final class RegistrationJdbc extends JdbcTemplate {
     @Override
     protected void applyStatementSettings(Statement statement) throws SQLException {
         super.applyStatementSettings(statement);
-        if (DEADLINE.get() != null) applyLimits(statement.getConnection());
+        if (COMMAND.get() != null) {
+            applyLimits(statement.getConnection(), TransactionSynchronizationManager.getResource(obtainDataSource()));
+        }
     }
 
-    private static void applyLimits(Connection connection) throws SQLException {
-        var deadline = DEADLINE.get();
-        if (deadline == null) return;
-        boolean local = !connection.getAutoCommit();
-        try (var limits = connection.prepareStatement("""
+    private static void applyLimits(Connection connection, Object transaction) throws SQLException {
+        var limits = COMMAND.get();
+        if (limits == null) return;
+        long remaining = limits.deadline.requireDatabaseMillis();
+        // The Spring connection holder is reused within a transaction, not across retries.
+        // Below the statement cap, every statement must use the remaining deadline.
+        if (remaining >= 3_000 && transaction != null && transaction == limits.fixedLimitsTransaction) return;
+        if (connection.getAutoCommit()) {
+            throw new SQLException("Registration deadline requires transaction-local timeouts");
+        }
+        try (var settings = connection.prepareStatement("""
                 SELECT set_config('lock_timeout', ?, ?), set_config('statement_timeout', ?, ?)
                 """)) {
-            long remaining = deadline.requireDatabaseMillis();
-            limits.setString(1, Math.min(1_000, remaining) + "ms");
-            limits.setBoolean(2, local);
-            limits.setString(3, Math.min(3_000, remaining) + "ms");
-            limits.setBoolean(4, local);
-            limits.execute();
+            remaining = limits.deadline.requireDatabaseMillis();
+            settings.setString(1, Math.min(1_000, remaining) + "ms");
+            settings.setBoolean(2, true);
+            settings.setString(3, Math.min(3_000, remaining) + "ms");
+            settings.setBoolean(4, true);
+            settings.execute();
         }
-        deadline.requireDatabaseMillis();
+        limits.fixedLimitsTransaction = remaining >= 3_000 ? transaction : null;
+        limits.deadline.requireDatabaseMillis();
     }
 }

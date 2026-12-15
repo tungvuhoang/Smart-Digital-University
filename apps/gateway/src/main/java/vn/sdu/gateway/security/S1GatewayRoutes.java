@@ -41,10 +41,12 @@ class S1GatewayRoutes {
             new PublicRoute("putMapping", Owner.INTEGRATION, PUT,
                     "/api/v1/integrations/mappings/{entityType}/{internalId}", SYSTEM),
             new PublicRoute("listDeadMessages", Owner.INTEGRATION, GET, "/api/v1/integrations/dead-messages", SYSTEM),
+            new PublicRoute("listIntegrationAudit", Owner.INTEGRATION, GET, "/api/v1/integrations/audit", SYSTEM),
             new PublicRoute("scheduleReconciliation", Owner.INTEGRATION, POST, "/api/v1/integrations/reconcile", SYSTEM));
 
     static final List<PublicRoute> ROUTES = List.of(
             new PublicRoute("putFeePolicy", Owner.BILLING, PUT, "/api/v1/admin/terms/{id}/fee-policy", FINANCE),
+            new PublicRoute("getAdminFeePolicy", Owner.BILLING, GET, "/api/v1/admin/terms/{id}/fee-policy", FINANCE),
             new PublicRoute("listMyInvoices", Owner.BILLING, GET, "/api/v1/invoices/me", STUDENT),
             new PublicRoute("listInvoices", Owner.BILLING, GET, "/api/v1/admin/invoices", FINANCE),
             new PublicRoute("finalizeInvoices", Owner.BILLING, POST, "/api/v1/admin/terms/{id}/finalize-invoices", FINANCE),
@@ -60,6 +62,8 @@ class S1GatewayRoutes {
             new PublicRoute("createTerm", Owner.CATALOG, POST, "/api/v1/admin/terms", ACADEMIC),
             new PublicRoute("patchTerm", Owner.CATALOG, PATCH, "/api/v1/admin/terms/{id}", ACADEMIC),
             new PublicRoute("createCourse", Owner.CATALOG, POST, "/api/v1/admin/courses", ACADEMIC),
+            new PublicRoute("listAdminCourses", Owner.CATALOG, GET, "/api/v1/admin/courses", ACADEMIC),
+            new PublicRoute("listAdminTermOptions", Owner.CATALOG, GET, "/api/v1/admin/term-options", List.of("FINANCE_ADMIN", "SYSTEM_ADMIN")),
             new PublicRoute("patchCourse", Owner.CATALOG, PATCH, "/api/v1/admin/courses/{id}", ACADEMIC),
             new PublicRoute("createSection", Owner.CATALOG, POST, "/api/v1/admin/sections", ACADEMIC),
             new PublicRoute("patchSection", Owner.CATALOG, PATCH, "/api/v1/admin/sections/{id}", ACADEMIC),

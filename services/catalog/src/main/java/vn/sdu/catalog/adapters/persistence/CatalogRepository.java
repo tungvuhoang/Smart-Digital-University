@@ -72,6 +72,43 @@ public final class CatalogRepository {
         }, admin, size, Math.multiplyExact(page, size));
     }
 
+    public Page<Course> listCourses(long page, int size) {
+        return jdbc.query("""
+                WITH totals AS (SELECT count(*) AS total FROM courses),
+                selected AS (SELECT * FROM courses ORDER BY course_id LIMIT ? OFFSET ?)
+                SELECT totals.total, selected.* FROM totals LEFT JOIN selected ON true ORDER BY selected.course_id
+                """, rows -> {
+            var items = new ArrayList<Course>();
+            long total = 0;
+            while (rows.next()) {
+                total = rows.getLong("total");
+                if (rows.getObject("course_id") != null) items.add(COURSE.mapRow(rows, items.size()));
+            }
+            return new Page<>(List.copyOf(items), page, size, total, Math.ceilDiv(total, size));
+        }, size, Math.multiplyExact(page, size));
+    }
+
+    public Page<TermOption> listTermOptions(boolean finance, long page, int size) {
+        return jdbc.query("""
+                WITH visible AS NOT MATERIALIZED (
+                    SELECT term_id,code,name FROM terms WHERE ? OR preparation_status='PREPARED'
+                ), totals AS (SELECT count(*) AS total FROM visible),
+                selected AS (SELECT * FROM visible ORDER BY term_id LIMIT ? OFFSET ?)
+                SELECT totals.total,selected.* FROM totals LEFT JOIN selected ON true ORDER BY selected.term_id
+                """, rows -> {
+            var items = new ArrayList<TermOption>();
+            long total = 0;
+            while (rows.next()) {
+                total = rows.getLong("total");
+                if (rows.getObject("term_id") != null) items.add(new TermOption(
+                        rows.getObject("term_id", UUID.class), rows.getString("code"), rows.getString("name")));
+            }
+            return new Page<>(List.copyOf(items), page, size, total, Math.ceilDiv(total, size));
+        }, finance, size, Math.multiplyExact(page, size));
+    }
+
+    public record TermOption(UUID termId, String code, String name) {}
+
     public Optional<Page<SectionListing>> listSections(UUID term, boolean admin, long page, int size) {
         return jdbc.query("""
                 WITH visible_term AS (
