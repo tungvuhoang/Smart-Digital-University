@@ -1,5 +1,37 @@
 # Bằng chứng thực thi SDU
 
+## T-090 — S5 Batch A fixture
+
+**PASS · S5 Batch A acceptance gate · 2026-12-15.** Project Owner phê duyệt S5-DEC-01 cho Batch A tại baseline `b63fffd`. Hai bản Constitution 2.4.0 cùng SHA-256 `A1F62E34983769043A190CD127A8FFE77606ED2A5B85BD3E0334CCC1246F0752`. [Quyết định](../../specs/004-s5-system-verification/plan.md#6-governance-và-quyết-định) · [Môi trường và seed](../../logs/s5-batch-a/t090-environment.json).
+
+Diff chuẩn hóa script bootstrap, Compose và đích runtime Moodle dùng chung cho Java harness, smoke kết hợp S1/S3/S4 và checkpoint. Fixture dùng Docker Linux, PostgreSQL/RabbitMQ và Keycloak thật, TLS cho Gateway, Accounting simulator độc lập và Moodle 4.5.16 trên `127.0.0.1:18881`. Project `sdu-s5-a-20261215-02` sở hữu riêng network, PostgreSQL volume, Moodle data volume và credentials. Trước và sau restart, hai course giữ witness membership, phân biệt read-back bị lọc theo quyền, và enrol/unenrol trả hiệu ứng thực. Container IDs, start times và volume inventory của Moodle S3 trùng trước/sau. [Moodle bootstrap và restart](../../logs/s5-batch-a/fixture-02/t090-moodle-lab.log).
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Maven Wrapper, `MoodleTestTargetTest` và test-first Compose | Hai lượt red exit 1 lần lượt thiếu helper và `upSystem()`. Test cấu hình 3/3, Compose Failsafe 2/2, exit 0. Compose config kiểm bằng pinned profiles. [Target](../../logs/s5-batch-a/t090-target-green.log) · [Compose](../../logs/s5-batch-a/t090-compose-smoke.log) |
+| Build và artifact | Snapshot khớp 562/562 tệp. `clean package` exit 0, reactor 10/10, 68/68 unit, zero failure/error/skip. Guard xác minh 8/8 executable JAR. Build trực tiếp tạo JAR Camel thiếu class/resource; build lại từ snapshot khớp byte đã đạt guard. [Manifest](../../logs/s5-batch-a/t090-snapshot-manifest.csv) · [Build](../../logs/s5-batch-a/t090-snapshot-package.log) · [JAR](../../logs/s5-batch-a/t090-artifacts/root-jar-integrity.log) |
+| Hạ tầng và frontend | `FoundationSmokeIT` và `AccountingSimulatorIT` 4/4, zero failure/error/skip. `npm ci` và `npm run build` exit 0. [JUnit](../../logs/s5-batch-a/t090-infrastructure.log) · [Web build](../../logs/s5-batch-a/t090-web-build.log) |
+| Traceability | 160/160 AT với scenario/oracle khớp SDD §31. Inventory ghi 159 AT có report tham chiếu lịch sử, gồm evidence thành phần cho AT-111. Coordinated recovery AT-111 và missing payment AT-160 thuộc Batch B. [Inventory](../../logs/s5-batch-a/t090-at-inventory.csv) |
+
+## T-091 — S5 functional và contract regression
+
+**PASS · S5 Batch A acceptance gate · 2026-12-15.** Bổ sung assertion AT-82 trong `MoodleRuntimeAcceptance` trên Moodle thật. Mapping trùng trả `MAPPING_CONFLICT`, không có row cho internal ID thứ hai, và mapping gốc giữ nguyên. Source Java và fixtures của snapshot khớp working tree khi resume. Diff sau snapshot chỉ thêm hồ sơ evidence này.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Module `verify` cho Catalog, Enrollment và Analytics | Exit 0, 139/139 gồm 28 unit và 111 IT. PostgreSQL/RabbitMQ thật kiểm race, lock/clock, counter, rollback, audit và idempotency. [Module log](../../logs/s5-batch-a/t091-modules.log) |
+| Failsafe regression chính | Exit 0, 64/64 IT và 39/39 unit/contract, zero failure/error/skip. Contract guard xác minh 12 schema, 11 event identities, references, OpenAPI và SOAP. Migration, immutable snapshots và exact VND được kiểm trên fixtures thật. [Regression log](../../logs/s5-batch-a/t091-functional.log) · [XML](../../logs/s5-batch-a/t091-raw/) |
+| Nested test supplement | Lượt đầu chỉ chạy outer classes cho hai suite. Chạy đích riêng cho `CatalogAdminIT$PrepareIT`, `CatalogAdminIT$SectionPublishIT` và `StudentApiIT$RegistrationEndpointIT`: exit 0, 4/4 IT, zero failure/error/skip. [Supplement](../../logs/s5-batch-a/t091-nested.log) |
+| Runtime và traceability | AT-14/15 và AT-82 qua Moodle thật. AT-18/19/158 xác minh PAID giữ bền, SUCCESS sau recovery và một ledger row qua Accounting simulator độc lập. Audit đối chiếu đủ 55/55 AT thuộc T-091 tới XML và exact selector. [Oracle và raw locator](../../logs/s5-batch-a/t091-oracle-results.csv) · [Audit exit](../../logs/s5-batch-a/t091-recovery-audit.exit.txt) |
+
+## T-092 — S5 fault, restart và redelivery
+
+**PASS · S5 Batch A acceptance gate · 2026-12-15.** T-092 ghép 27 integration tests mới, zero failure/error/skip, với evidence T-091 và các assertion S4 có cùng nguồn/fixture áp dụng. Accounting read-back sau mất phản hồi giữ ledger một dòng. RabbitMQ outage, confirm/return, claim expiry, restart, DLX outage và replay kiểm ID/bytes, receipts, audit và atomic effects. Moodle/ESB outage giữ ACTIVE/CANCELLED, worker fencing giữ phiên bản hiện tại, và read-back sau restart xác nhận kết quả remote. AT-55 chạy qua relay làm mất phản hồi HTTP sau commit, sau đó cùng key trả lại cùng payment, event và audit duy nhất. [IT](../../logs/s5-batch-a/t092-fault.log) · [AT-55](../../logs/s5-batch-a/t092-supplement.log) · [84 AT và XML](../../logs/s5-batch-a/t092-oracle-results.csv).
+
+S3 giữ nguyên container IDs, start times và hai volumes trong suốt xác minh. S5 Moodle kiểm đủ chức năng trước/sau fault. Batch A giữ evidence single-node với synthetic fixtures. Coordinated backup/restore, replay gián đoạn quanh checkpoint, RPO/RTO và missing payment sau restore tiếp tục thuộc Batch B. Full-system concurrent workload, security disposition và release giữ theo plan.
+
+Checkpoint chung T-090–T-092 chạy Maven Wrapper clean verify, exit 0, 440 JUnit (71 Surefire, 369 Failsafe), zero failure/error/skip. npm ci/build, Vitest và 15 Playwright tests đạt guard. Snapshot SHA-256 khớp 562 tệp và executable JAR 8/8. [Root log](../../logs/s5-batch-a/20261215T085100666Z-15700/root-verify.log) · [JUnit](../../logs/s5-batch-a/20261215T085100666Z-15700/root-verify.summary.xml) · [Source](../../logs/s5-batch-a/20261215T085100666Z-15700/source-equivalence-final.csv) · [JAR](../../logs/s5-batch-a/20261215T085100666Z-15700/root-jar-integrity.log) · [Frontend](../../logs/s5-batch-a/20261215T085100666Z-15700/frontend-unit.summary.txt) · [Checkpoint exit](../../logs/s5-batch-a/20261215T085100666Z-15700/checkpoint.exit.txt).
+
 ## T-089 — S4 Acceptance Gate
 
 **PASS · S4 Acceptance Gate GO · 2026-12-15.** Project Owner chỉ thị riêng Batch 7. Baseline `bc2cfa6` clean, T-001–T-088 đã tick và S0–S3 GO. Hai bản Constitution 2.4.0 cùng SHA-256 `A1F62E34983769043A190CD127A8FFE77606ED2A5B85BD3E0334CCC1246F0752`. Hồ sơ Combined Acceptance Batch 4–6 được dùng cho prerequisite và truy vết. Đối chiếu toàn bộ 551 path của manifest cũ với HEAD hiện tại và snapshot cũ, 549 path khớp byte và hai khác biệt chỉ ở `task-evidence.md` và S4 `tasks.md`. [Đối chiếu nguồn](../../logs/s4-batch-7/20261215T035440020Z-21428/combined-source-review.csv) · [Audit báo cáo Batch 4–6](../../logs/s4-batch-7/20261215T035440020Z-21428/combined-raw-audit.log)

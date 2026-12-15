@@ -1,6 +1,6 @@
 # Tasks — S5 System Verification & Release
 
-T-090–T-101 là 12 task dự kiến sau T-089. Tất cả chờ ủy quyền thực thi. Tham chiếu [spec](spec.md), [plan](plan.md), [AT matrix](acceptance-traceability.md) và [Fast-track ADR](../../docs/adr/adr-fast-track-development.md).
+T-090–T-092 đã qua Batch A acceptance gate. Batch B–D chờ chỉ thị thực thi riêng. Tham chiếu [spec](spec.md), [plan](plan.md), [AT matrix](acceptance-traceability.md) và [Fast-track ADR](../../docs/adr/adr-fast-track-development.md).
 
 ## Completion gate chung
 
@@ -13,15 +13,15 @@ T-090–T-101 là 12 task dự kiến sau T-089. Tất cả chờ ủy quyền t
 
 Điều kiện vào là T-089 verified, S0–S4 GO, S5-DEC-01 được đáp ứng và có chỉ thị Batch A. Gate cuối batch bao phủ T-090–092.
 
-- [ ] T-090 Chuẩn hóa fixture và evidence inventory trong `tests/infrastructure/`, `infra/` và `docs/runbooks/task-evidence.md` cho full stack S5. FR-S5-01/03/06/09, SC-S5-01/02/03.
+- [x] T-090 Chuẩn hóa fixture và evidence inventory trong `tests/infrastructure/`, `infra/` và `docs/runbooks/task-evidence.md` cho full stack S5. FR-S5-01/03/06/09, SC-S5-01/02/03.
   - **Prerequisite/fixture** · Dựa trên baseline S4 đã phê duyệt, chốt environment manifest, quyền backup/replay, đủ disk/CPU/RAM, pins, isolated volumes, TLS, Keycloak test principals, Moodle course/user/witness và simulator probe. Chốt run ID, synthetic seeds, workload mix và evidence namespace.
   - **AC và bắt buộc** · Link mỗi AT tới report/selector hoặc ghi evidence gap. Đối chiếu SHA/runtime version, render Compose config, chạy actual smoke/test harness thật và xác minh restricted network, fixture persistence/visibility và isolation. Xuất inventory, commands/exit, report IDs, host/config, input/output references và khoảng khác baseline.
   - **Khi lỗi** · Chặn regression nếu prerequisite/fixture không tương đương hoặc thiếu quyền/môi trường. Giữ thông tin chẩn đoán đã redact.
-- [ ] T-091 [US1] Thực thi functional và contract regression theo AT matrix bằng `tests/infrastructure/`, suites của services, `contracts/` và evidence runbook. FR-S5-01/07/09, SC-S5-01/05.
+- [x] T-091 [US1] Thực thi functional và contract regression theo AT matrix bằng `tests/infrastructure/`, suites của services, `contracts/` và evidence runbook. FR-S5-01/07/09, SC-S5-01/05.
   - **Prerequisite/fixture** · T-090. Dùng fixtures immutable term/closure, same-key retries, ACTIVE/CANCELLED histories, concurrency barriers, Billing/Analytics rules và ownership.
   - **AC và bắt buộc** · Mỗi AT thuộc task có test selector, kiểm DB/event/audit khi applicable và raw output. Verify NV-01–24 trong phạm vi suite, hợp đồng OpenAPI/async schema/WSDL/XSD và migration validate. Chạy exact race/counter/credit/clock, Billing snapshots/lines, alerts/freshness và Moodle/SOAP workflows theo matrix. Bổ sung verification test theo SDD nếu evidence/oracle còn thiếu. Giữ 12 schema, 11 event identities và correct refs. Ghi bảng oracle/expected/actual.
   - **Khi lỗi** · Ghi case ID, raw mismatch, scope không đạt và cause. Dừng nếu đòi correction ở baseline, contracts hoặc production ngoài task.
-- [ ] T-092 [US1] Thực thi fault/restart/redelivery suite theo [plan §1](plan.md#1-acceptance-và-fault-strategy), dùng `tests/infrastructure/` và `docs/runbooks/core-messaging-recovery.md`. FR-S5-01/02/04, SC-S5-01.
+- [x] T-092 [US1] Thực thi fault/restart/redelivery suite theo [plan §1](plan.md#1-acceptance-và-fault-strategy), dùng `tests/infrastructure/` và `docs/runbooks/core-messaging-recovery.md`. FR-S5-01/02/04, SC-S5-01.
   - **Prerequisite/fixture** · T-091. Dùng barrier, real dependency process/volume, commit controls và pre/post-owned snapshots. Có evidence handoff cho fault riêng ở T-094–096.
   - **AC và bắt buộc** · Đối chiếu mọi branch đã liệt kê với accepted results và trực tiếp diễn tập thiếu proof hoặc khác scope, gồm dependency outages, confirm/claim/ACK ordering, recovery sau restart, DLX outage, read-back/retry/fence và core independence. Thu raw outcomes, before/after effects, publisher/inbox/dedup, audit, metrics và no partial mutation, kể cả mandatory failure oracle.
   - **Khi lỗi** · Khôi phục availability của lab, giữ failed evidence và chặn tiến độ đến khi kiểm lại đạt. Root cuối Batch A.

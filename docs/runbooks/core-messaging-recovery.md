@@ -22,6 +22,8 @@ During broker recovery, inspect the owning publisher and the broker's queue dept
 
 After a broker restart, retain the broker volumes and confirm durable messages are still present. After a publisher restart, allow the expired claim to be recovered by the normal lease and fencing protocol. Verify the original event ID and payload when it is delivered again.
 
+S5 Batch A verified broker outage, confirm timeout, publisher lease reclaim, delivery on both sides of the consumer commit, DLX outage and archive replay on isolated fixtures. Reconciliation preserved the original event identity and a single local effect. The coordinated restore rehearsal in T-094 still requires its own checkpoint and must verify recovery from an interruption before certification, original cohort evidence and a fresh operational sample. [Batch A fault evidence](task-evidence.md#t-092--s5-fault-restart-và-redelivery) · [Batch B scope](../../specs/004-s5-system-verification/tasks.md#batch-b--recovery-và-payment-incident-t-093t-096)
+
 For Integration status, read the archive from `integration_db.outbox_events` and use `university.integration.status-changed.v1` on `sdu.domain.events.v1`. The required consumer queue is `sdu.analytics.events.v1`. Compare the original payload SHA-256 with the canonical bytes before replay. Verify the required binding through the read-only Rabbit observer. A positive broker confirm can coexist with a missing consumer binding when another queue still matches. After repair and replay, compare the consumer receipt and latest status version with Integration's authoritative target state and record the recovery audit. Keep the published archive row and its original publication metadata.
 
 ## S4 Analytics baseline and recovery

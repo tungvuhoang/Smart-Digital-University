@@ -1,4 +1,4 @@
-name: sdu-s3-moodle
+name: ${SDU_TEST_MOODLE_PROJECT:-sdu-s3-moodle}
 services:
   db:
     image: postgres:16.11@sha256:468e1f126ca5af849799cda06ac9b03d8090aae9fa5163408b3e8da44fad0702
@@ -21,11 +21,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    ports: ['127.0.0.1:18880:80']
+    ports: ['127.0.0.1:${SDU_TEST_MOODLE_PORT:-18880}:80']
+    environment:
+      SDU_TEST_MOODLE_PORT: ${SDU_TEST_MOODLE_PORT:-18880}
     security_opt: [no-new-privileges:true]
     secrets: [db_runtime, moodle_admin]
     volumes:
-      - ./.env.runtime/source:/var/www/html:ro
+      - ./.env.runtime${SDU_TEST_MOODLE_PROJECT:+-${SDU_TEST_MOODLE_PROJECT}}/source:/var/www/html:ro
       - ./bootstrap.php:/opt/sdu-moodle/bootstrap.php:ro
       - ./git-deny.conf:/etc/apache2/conf-enabled/sdu-git-deny.conf:ro
       - data:/var/moodledata
@@ -39,8 +41,8 @@ networks:
   frontend:
 secrets:
   db_admin:
-    file: ./.env.runtime/db-admin
+    file: ./.env.runtime${SDU_TEST_MOODLE_PROJECT:+-${SDU_TEST_MOODLE_PROJECT}}/db-admin
   db_runtime:
-    file: ./.env.runtime/db-runtime
+    file: ./.env.runtime${SDU_TEST_MOODLE_PROJECT:+-${SDU_TEST_MOODLE_PROJECT}}/db-runtime
   moodle_admin:
-    file: ./.env.runtime/moodle-admin
+    file: ./.env.runtime${SDU_TEST_MOODLE_PROJECT:+-${SDU_TEST_MOODLE_PROJECT}}/moodle-admin

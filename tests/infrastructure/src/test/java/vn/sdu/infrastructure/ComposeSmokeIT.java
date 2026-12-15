@@ -44,6 +44,31 @@ class ComposeSmokeIT {
     }
 
     @Test
+    void systemProfilesStartTogetherWithBothPrivateRemotes() throws Exception {
+        try (var stack = new FoundationCompose(directory, null, true, true, null, true)) {
+            stack.upSystem();
+            String system = stack.systemAdminToken();
+            assertEquals(200, stack.status("GET", "/api/v1/dashboard?termId=" + UUID.randomUUID(), system, null, null));
+            assertEquals(200, stack.status("GET", "/api/v1/integrations/tasks", system, null, null));
+            assertEquals(200, stack.status("GET", "/api/v1/me", stack.studentToken(), null, null));
+            assertTrue(stack.privateGet("legacy-accounting-soap", "/ws/accounting?wsdl")
+                    .matches("(?s)HTTP/1\\.[01] 401 .*"));
+
+            var moodle = stack.moodleFixture();
+            stack.verifyMapping("STUDENT", UUID.randomUUID(), moodle.required("enrolled").asLong(), system);
+            stack.verifyMapping("SECTION", UUID.randomUUID(), moodle.required("courses").required(0).asLong(), system);
+            for (String service : FoundationCompose.S1_SERVICES) stack.assertPrivate(service, 8080);
+            for (String service : java.util.List.of("analytics-service", "legacy-accounting-soap", "camel-esb")) {
+                stack.assertPrivate(service, 8080);
+            }
+            stack.assertPrivate("postgres", 5432);
+            stack.assertPrivate("rabbitmq", 5672);
+            stack.assertPrivate("rabbitmq", 15672);
+            stack.assertPrivate("keycloak", 8443);
+        }
+    }
+
+    @Test
     void s3ProfileStartsPrivateIntegrationAndAccounting() throws Exception {
         try (var foundation = new FoundationCompose(directory, null, true, true)) {
             foundation.upS3();

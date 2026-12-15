@@ -3,10 +3,14 @@ package vn.sdu.infrastructure;
 import com.networknt.schema.InputFormat;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,6 +19,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -140,6 +145,44 @@ class BillingPaymentIT {
         fixture.execute("UPDATE idempotency_requests SET request_hash=? WHERE resource_id=?", "0".repeat(64), payment);
         error(pay(billing, invoice, finance, key, "{}"), 409, "IDEMPOTENCY_KEY_REUSED");
         assertPaid(invoice, payment);
+    }
+
+    @Test
+    void returnsOriginalPaymentWhenTheCommittedHttpResponseIsLost() throws Exception {
+        UUID invoice = invoice("ISSUED");
+        String key = UUID.randomUUID().toString();
+        var captured = new CompletableFuture<HttpResponse<String>>();
+        var proxy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        proxy.createContext(path(invoice), exchange -> {
+            try (exchange) {
+                String requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+                var response = pay(billing, invoice, authorization.substring("Bearer ".length()),
+                        exchange.getRequestHeaders().getFirst("Idempotency-Key"), requestBody);
+                captured.complete(response);
+            } catch (Exception failure) {
+                captured.completeExceptionally(failure);
+                if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+            }
+        });
+        proxy.start();
+        try {
+            var upstream = URI.create("http://127.0.0.1:" + proxy.getAddress().getPort());
+            assertThrows(IOException.class, () -> pay(upstream, invoice, finance, key, "{}"));
+            var original = captured.get(10, TimeUnit.SECONDS);
+            UUID payment = id(expect(original, 201), "paymentId");
+            assertPaid(invoice, payment);
+            var originalEvent = event(invoice);
+
+            var replay = pay(billing, invoice, finance, key, "{}");
+            assertEquals(original.statusCode(), replay.statusCode());
+            assertEquals(original.body(), replay.body());
+            assertEquals(original.headers().firstValue("Content-Type"), replay.headers().firstValue("Content-Type"));
+            assertEquals(originalEvent, event(invoice));
+            assertPaid(invoice, payment);
+        } finally {
+            proxy.stop(0);
+        }
     }
 
     @Test

@@ -1,17 +1,24 @@
 [CmdletBinding()]
-param([switch]$PrepareOnly, [switch]$FrontendOnly)
+param([switch]$PrepareOnly, [switch]$FrontendOnly, [switch]$S5BatchA)
 
 $ErrorActionPreference = 'Stop'
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+. (Join-Path $PSScriptRoot 'moodle/test-target.ps1')
+$moodleTarget = Get-MoodleTestTarget
+$isolatedMoodle = $moodleTarget.Project -ne 'sdu-s3-moodle'
+if ($S5BatchA.IsPresent -ne $isolatedMoodle) {
+    throw 'Select the Moodle target matching the checkpoint scope.'
+}
 $runId = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssfffZ') + "-$PID"
-$evidence = Join-Path $repository "logs/s4-batch-4/$runId"
+$batchDirectory = if ($S5BatchA) { 'logs/s5-batch-a' } else { 'logs/s4-batch-4' }
+$evidence = Join-Path $repository "$batchDirectory/$runId"
 $snapshot = Join-Path $evidence 'verify-src'
 $rootLog = Join-Path $evidence 'root-verify.log'
 $runtimeLog = Join-Path $evidence 'root-environment.log'
 $moodleCompose = Join-Path $repository 'infra/moodle/compose.yaml'
-$fixture = Join-Path $repository 'infra/moodle/.env.runtime'
-$moodle = @('sdu-s3-moodle-db-1', 'sdu-s3-moodle-web-1')
-$expectedHead = '9a0081f3ed3634737adca4acdd9390b5e361c882'
+$fixture = Join-Path $repository "infra/moodle/$($moodleTarget.Directory)"
+$moodle = @("$($moodleTarget.Project)-db-1", "$($moodleTarget.Project)-web-1")
+$expectedHead = if ($S5BatchA) { 'b63fffd2d50f2b0ad988da3ed7754504384f8b82' } else { '9a0081f3ed3634737adca4acdd9390b5e361c882' }
 $previousMavenUserHome = $env:MAVEN_USER_HOME
 $modules = @('apps/gateway','services/student','services/catalog','services/enrollment','services/billing',
     'services/analytics','integrations/camel-esb','external/legacy-accounting-soap','tests/infrastructure')
@@ -49,7 +56,7 @@ function Record-Environment([string]$stage) {
 }
 
 function Start-Moodle {
-    docker compose -f $moodleCompose start --wait --wait-timeout 90
+    docker compose --project-name $moodleTarget.Project -f $moodleCompose start --wait --wait-timeout 90
     Assert-Native 'Start existing Moodle containers' $LASTEXITCODE
 }
 
@@ -235,7 +242,7 @@ try {
     foreach ($tool in @('git','docker','java','cmd.exe','powershell.exe','node','npm.cmd')) { Get-Command $tool -ErrorAction Stop | Out-Null }
     $head = git rev-parse HEAD
     Assert-Native 'Read Git HEAD' $LASTEXITCODE
-    if ($head -ne $expectedHead) { throw "Batch 4 expected HEAD $expectedHead but found $head" }
+    if ($head -ne $expectedHead) { throw "Checkpoint expected HEAD $expectedHead but found $head" }
     $jdk = cmd.exe /d /c 'java -version 2>&1'
     Assert-Native 'Java version' $LASTEXITCODE
     $jdk | Add-Content -LiteralPath $runtimeLog
@@ -268,10 +275,14 @@ try {
     }
     $initialVolumes = @(Get-MoodleVolumes)
     if ($initialVolumes.Count -ne 2) { throw 'Expected both existing Moodle persistent volumes' }
+    if ($S5BatchA -and (Compare-Object $initialVolumes @(
+        "$($moodleTarget.Project)-db-1 $($moodleTarget.Project)_db",
+        "$($moodleTarget.Project)-web-1 $($moodleTarget.Project)_data"
+    ))) { throw 'Moodle containers do not own the isolated S5 volumes' }
     $initialMoodleState = @(Get-MoodleRunningState)
     $restoreMoodle = $true
     Record-Environment 'Before root checkpoint'
-    docker compose -f $moodleCompose config --quiet
+    docker compose --project-name $moodleTarget.Project -f $moodleCompose config --quiet
     Assert-Native 'Validate Moodle Compose' $LASTEXITCODE
     Start-Moodle
     Test-Moodle
@@ -299,7 +310,7 @@ try {
     if (!@($files | Where-Object { $_ -like 'apps/web/src/*' }).Count) { throw 'Integrity manifest has no frontend source' }
     $manifest = Join-Path $evidence 'source-manifest.csv'
     Write-SourceEquivalence $files -Copy -Report $manifest
-    New-Item -ItemType Junction -Path (Join-Path $snapshot 'infra/moodle/.env.runtime') -Target $fixture | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $snapshot "infra/moodle/$($moodleTarget.Directory)") -Target $fixture | Out-Null
 
     $env:MAVEN_USER_HOME = 'D:/DevTools/Maven'
     $wrapper = cmd.exe /d /c '.\mvnw.cmd -B -ntp --version 2>&1'

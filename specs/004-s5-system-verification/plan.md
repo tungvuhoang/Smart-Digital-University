@@ -1,6 +1,6 @@
 # Kế hoạch S5 — System Verification & Release
 
-**Ngày** 2026-12-15 · **Baseline** `b980255` · **Quyền hiện tại** Planning
+**Ngày** 2026-12-15 · **Baseline planning** `b980255` · **Baseline thực thi Batch A** `b63fffd`
 
 ## Summary
 
@@ -96,6 +96,8 @@ Thực thi lần lượt bốn batch từ T-090 đến T-101 sau chỉ thị ri�
 | S5-DEC-03 | Sau T-098, Owner ghi nhận disposition của hai moderate dev-only advisory: chấp thuận residual risk có evidence và thời hạn xem lại nếu gate cho phép, hoặc phê duyệt remediation dependency scope riêng. | Trước T-101 nếu advisory còn mở. |
 | S5-DEC-04 | Nếu AT-160 gặp mismatch thật hoặc mất restore evidence, duyệt remediation cụ thể sau khi xác minh owner record, scope, no duplicate effect và durable audit. Chọn restore set có thẩm quyền khi sẵn có. | Chặn mở traffic/release khi chưa reconcile. |
 | S5-DEC-05 | Owner duyệt phát hành sau S5 acceptance gate. Mọi deviation normative mới theo AGENTS.md §1 phải có approval record và review trước task liên quan. | Release. |
+
+Project Owner phê duyệt S5-DEC-01 cho Batch A ngày 2026-12-15. Docker Desktop được phép chạy project Compose, network, volumes và cấu hình riêng cho dữ liệu tổng hợp, Moodle thật và Accounting simulator độc lập. Evidence lưu tại `D:\Project\sdu\logs\s5-batch-a`. Kiểm tra isolation, xung đột cổng và tài nguyên trước runtime. Restart, outage, fault injection và cleanup được phép trên tài nguyên test S5 đã xác minh cách ly. Giữ nguyên project, containers, dữ liệu và hai persistent volumes Moodle S3. Phê duyệt này áp dụng cho T-090–T-092.
 
 Codex vận hành và xác minh trong implementation phase. Theo [Fast-track ADR](../../docs/adr/adr-fast-track-development.md), chạy targeted hợp lệ, module suites, infrastructure thật từng task, rồi root sạch ở cuối mỗi batch. Nếu guard chỉ hỗ trợ full verification, chạy full cho task và dùng cùng run làm checkpoint cuối batch nếu bao phủ đúng candidate, mọi task và thời điểm gate. T-101 có root riêng của release sau verified predecessors. Ghi `IMPLEMENTED — TARGETED PASS, ROOT VERIFY PENDING` đúng lúc, tick khi mọi gate đã qua. Dừng khi fail/timeout/skip, giữ failed evidence rồi phục hồi và xác minh lại. Không có runtime gate nào được thực thi chỉ để kết thúc planning.
 

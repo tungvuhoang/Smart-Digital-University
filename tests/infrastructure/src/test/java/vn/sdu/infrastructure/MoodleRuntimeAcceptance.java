@@ -55,6 +55,12 @@ class MoodleRuntimeAcceptance {
             try (var cleanup = moodle.cleanup(moodle.course)) {
                 assertEquals("VERIFIED", MoodleMappingIT.put(commands, "STUDENT", scenario.student(), moodle.user, null));
                 assertEquals("VERIFIED", MoodleMappingIT.put(commands, "SECTION", scenario.section(), moodle.course, null));
+                var duplicate = UUID.randomUUID();
+                assertEquals("MAPPING_CONFLICT", MoodleMappingIT.put(commands, "STUDENT", duplicate, moodle.user, null));
+                assertEquals(0L, esb.scalar("SELECT count(*) FROM external_mappings WHERE internal_id=?", duplicate));
+                assertEquals(moodle.user, esb.scalar("SELECT external_id FROM external_mappings WHERE internal_id=?",
+                        scenario.student()));
+                System.out.println("AT-82 PASS duplicate Moodle identity rejected; original mapping retained");
 
                 var first = scenario.register();
                 awaitTask(esb, first, "ENROL", "SUCCESS");
@@ -461,7 +467,8 @@ class MoodleRuntimeAcceptance {
     }
 
     static final class Runtime {
-        private final URI base = URI.create("http://127.0.0.1:18880");
+        private final MoodleTestTarget target = MoodleTestTarget.configured();
+        private final URI base = target.origin();
         private final String token;
         private final String limited;
         private final long role;
@@ -472,7 +479,7 @@ class MoodleRuntimeAcceptance {
         private HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
 
         Runtime() throws Exception {
-            var local = ROOT.resolve("infra/moodle/.env.runtime");
+            var local = target.runtimeDirectory(ROOT);
             token = Files.readString(local.resolve("token")).strip();
             limited = Files.readString(local.resolve("limited-token")).strip();
             var fixture = JSON.readTree(local.resolve("fixture.json").toFile());
@@ -562,8 +569,10 @@ class MoodleRuntimeAcceptance {
         }
 
         void web(String action) throws Exception {
-            var process = new ProcessBuilder("docker", "compose", "-p", "sdu-s3-moodle", "-f",
-                    ROOT.resolve("infra/moodle/compose.yaml").toString(), action, "web")
+            var command = new ArrayList<>(target.compose(ROOT));
+            command.add(action);
+            command.add("web");
+            var process = new ProcessBuilder(command)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Moodle Docker command deadline");
             assertEquals(0, process.exitValue(), "Moodle Docker web " + action);

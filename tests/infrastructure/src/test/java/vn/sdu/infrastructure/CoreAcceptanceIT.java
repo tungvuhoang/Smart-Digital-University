@@ -270,8 +270,8 @@ class CoreAcceptanceIT {
     }
 
     private static String moodleCompose(String action, List<String> services, String... options) throws Exception {
-        var command = new ArrayList<>(List.of("docker", "compose", "-p", "sdu-s3-moodle", "-f",
-                ROOT.resolve("infra/moodle/compose.yaml").toString(), action));
+        var command = new ArrayList<>(MoodleTestTarget.configured().compose(ROOT));
+        command.add(action);
         command.addAll(List.of(options));
         command.addAll(services);
         var process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();

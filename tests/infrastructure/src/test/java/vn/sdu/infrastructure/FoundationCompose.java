@@ -33,6 +33,7 @@ final class FoundationCompose implements AutoCloseable {
     private final String origin;
     private final String issuerOrigin;
     private final String webOrigin;
+    private final MoodleTestTarget moodle = MoodleTestTarget.configured();
     private final String brokerProbePassword = secret();
     private KeycloakTokens tokens;
 
@@ -72,6 +73,7 @@ final class FoundationCompose implements AutoCloseable {
                 "--env-file", "infra/images.lock.env", "--env-file", env.toString(),
                 "-f", "infra/compose/compose.yaml", "--profile", s1 ? "s1" : "foundation"));
         if (s3) command.addAll(List.of("--profile", "s3"));
+        if (s3 && analyticsGateway) command.addAll(List.of("--profile", "s4"));
         if (realmFixture != null) {
             var mount = Map.of("type", "bind", "source", realmFixture.toString().replace('\\', '/'),
                     "target", "/opt/sdu/keycloak/sdu-realm.json", "read_only", true);
@@ -142,6 +144,13 @@ final class FoundationCompose implements AutoCloseable {
         upCore(true);
     }
 
+    void upSystem() throws Exception {
+        Files.writeString(directory.resolve("rabbit/quorum-observer"), secret());
+        upS3();
+        migrateAnalytics();
+        startAnalytics();
+    }
+
     void upAnalytics() throws Exception {
         Files.writeString(directory.resolve("rabbit/quorum-observer"), secret());
         command("--profile", "s4", "config", "--quiet");
@@ -155,9 +164,7 @@ final class FoundationCompose implements AutoCloseable {
         try {
             command("--profile", "s1", "--profile", "s4", "up", "--detach", "--wait", "--wait-timeout", "160",
                     "student-service", "enrollment-service", "analytics-service");
-            BillingInboxFixture.await("valid Compose Analytics sample", () -> "t".equals(ownerSql("analytics", """
-                    SELECT EXISTS (SELECT FROM analytics_operational_sample WHERE valid)
-                    """)));
+            awaitAnalyticsSample();
         } catch (AssertionError failed) {
             var diagnostics = command("--profile", "s1", "--profile", "s4", "logs", "--no-color", "--tail", "100",
                     "analytics-service");
@@ -165,6 +172,24 @@ final class FoundationCompose implements AutoCloseable {
                     .forEach(System.out::println);
             throw failed;
         }
+    }
+
+    private void migrateAnalytics() throws Exception {
+        String runtimeImage = Files.readAllLines(ROOT.resolve("infra/images.lock.env")).stream()
+                .filter(line -> line.startsWith("JAVA_RUNTIME_IMAGE="))
+                .map(line -> line.substring("JAVA_RUNTIME_IMAGE=".length())).findFirst().orElseThrow();
+        migrate(runtimeImage, "analytics", "services/analytics", "services/analytics/target/analytics-service");
+    }
+
+    private void startAnalytics() throws Exception {
+        start("analytics-service");
+        awaitAnalyticsSample();
+    }
+
+    private void awaitAnalyticsSample() throws Exception {
+        BillingInboxFixture.await("valid Compose Analytics sample", () -> "t".equals(ownerSql("analytics", """
+                SELECT EXISTS (SELECT FROM analytics_operational_sample WHERE valid)
+                """)));
     }
 
     private void upCore(boolean s3) throws Exception {
@@ -328,7 +353,7 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     tools.jackson.databind.JsonNode moodleFixture() throws Exception {
-        return JSON.readTree(ROOT.resolve("infra/moodle/.env.runtime/fixture.json").toFile());
+        return JSON.readTree(moodle.runtimeDirectory(ROOT).resolve("fixture.json").toFile());
     }
 
     void verifyMapping(String type, UUID internal, long external, String admin) throws Exception {
@@ -341,7 +366,7 @@ final class FoundationCompose implements AutoCloseable {
 
     void moodleNetwork(boolean connected) throws Exception {
         var esb = command("ps", "-q", "camel-esb").strip();
-        run(List.of("docker", "network", connected ? "connect" : "disconnect", "sdu-s3-moodle_frontend", esb));
+        run(List.of("docker", "network", connected ? "connect" : "disconnect", moodle.network(), esb));
     }
 
     String privateGet(String service, String path) throws Exception {
@@ -370,7 +395,7 @@ final class FoundationCompose implements AutoCloseable {
         for (Path file : List.of(directory.resolve("soap"), directory.resolve("db/integration_runtime"),
                 directory.resolve("db/legacy_accounting_runtime"), directory.resolve("rabbit/integration"),
                 directory.resolve("migration/SDU_INTEGRATION_CLIENT_SECRET"),
-                ROOT.resolve("infra/moodle/.env.runtime/token"))) {
+                moodle.runtimeDirectory(ROOT).resolve("token"))) {
             assertFalse(logs.contains(Files.readString(file).strip()), "A mounted secret appeared in application logs");
         }
         String basic = encode("integration:" + Files.readString(directory.resolve("soap")).strip());
@@ -482,9 +507,11 @@ final class FoundationCompose implements AutoCloseable {
                 "SDU_GATEWAY_PROFILES=" + (s1 ? "foundation,s1" : "foundation"),
                 "SDU_WEB_ORIGIN=" + webOrigin));
         if (s3) {
-            Path moodle = ROOT.resolve("infra/moodle/.env.runtime");
+            Path moodleRuntime = moodle.runtimeDirectory(ROOT);
             var fixture = moodleFixture();
-            settings.add(setting("SDU_MOODLE_TOKEN_FILE", moodle.resolve("token")));
+            settings.add(setting("SDU_MOODLE_TOKEN_FILE", moodleRuntime.resolve("token")));
+            settings.add("SDU_MOODLE_NETWORK=" + moodle.network());
+            settings.add("SDU_MOODLE_HTTP_AUTHORITY=" + moodle.origin().getAuthority());
             settings.add("MOODLE_STUDENT_ROLE_ID=" + fixture.required("studentRole").asLong());
             settings.add("MOODLE_COURSE_READBACK_WITNESS_ID=" + fixture.required("enrolled").asLong());
             settings.add("SDU_GATEWAY_INTEGRATION_BASE_URL=http://camel-esb:8080");

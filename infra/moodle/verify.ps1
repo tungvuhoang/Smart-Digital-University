@@ -1,9 +1,12 @@
 $ErrorActionPreference = 'Stop'
 
-$fixture = Get-Content "$PSScriptRoot/.env.runtime/fixture.json" -Raw | ConvertFrom-Json
-$baseUrl = 'http://127.0.0.1:18880'
-$token = [IO.File]::ReadAllText("$PSScriptRoot/.env.runtime/token").Trim()
-$limitedToken = [IO.File]::ReadAllText("$PSScriptRoot/.env.runtime/limited-token").Trim()
+. (Join-Path $PSScriptRoot 'test-target.ps1')
+$target = Get-MoodleTestTarget
+$runtime = Join-Path $PSScriptRoot $target.Directory
+$fixture = Get-Content (Join-Path $runtime 'fixture.json') -Raw | ConvertFrom-Json
+$baseUrl = "http://127.0.0.1:$($target.Port)"
+$token = [IO.File]::ReadAllText((Join-Path $runtime 'token')).Trim()
+$limitedToken = [IO.File]::ReadAllText((Join-Path $runtime 'limited-token')).Trim()
 
 function Invoke-Moodle($function, $fields, $credential = $token) {
     $body = @{

@@ -1,7 +1,11 @@
+param([string]$SourceRepository)
+
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+. (Join-Path $PSScriptRoot 'test-target.ps1')
+$target = Get-MoodleTestTarget
 $sourceCommit = '69ef83ad2948db19595106671f03a1429679c870'
-$runtime = Join-Path $PSScriptRoot '.env.runtime'
+$runtime = Join-Path $PSScriptRoot $target.Directory
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -9,13 +13,19 @@ $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
 if ($LASTEXITCODE -ne 0) { throw 'Unable to protect the Moodle runtime directory.' }
 
 function Run-Docker {
-    & docker compose --project-name sdu-s3-moodle -f compose.yaml @args
+    & docker compose --project-name $target.Project -f compose.yaml @args
     if ($LASTEXITCODE -ne 0) { throw "Moodle Compose command failed ($($args[0]))." }
 }
 
 $source = Join-Path $runtime 'source'
 if (!(Test-Path (Join-Path $source '.git'))) {
-    & git clone --depth 1 --branch v4.5.16 https://github.com/moodle/moodle.git $source
+    if ($SourceRepository) {
+        & git clone --no-local --no-checkout --single-branch $SourceRepository $source
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to clone the local Moodle source.' }
+        & git -C $source checkout --detach $sourceCommit
+    } else {
+        & git clone --depth 1 --branch v4.5.16 https://github.com/moodle/moodle.git $source
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Unable to fetch Moodle source.' }
 }
 $head = & git -C $source rev-parse HEAD

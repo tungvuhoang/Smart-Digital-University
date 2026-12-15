@@ -211,3 +211,10 @@ Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở 
 
 - S5 cần evidence trực tiếp cho full-system workload của AT-02/25/112/113, coordinated restore/replay/RPO/RTO của AT-111 và missing payment reconciliation của AT-160. Security review, integrity, reproducibility, fault coverage, demo và release gates là yêu cầu bổ sung của SDD §§27–34, được giao T-090–101.
 - Các mục ngoài MVP theo SDD §§1.5, 34.4 gồm production HA/multi-node failover, multi-region/multi-tenant, bảo đảm zero data loss dưới permanent storage loss, real banking/payment/refund, automatic Moodle provisioning, AI/ML, quản trị điểm và tối ưu lịch. Giữ các negative assertions thực sự có trong §31, ví dụ immutable/no reopen, forbidden mapping changes và duplicate payment prevention.
+
+
+## S5 Batch A verification
+
+Batch A verified T-090–T-092. Inventory kiểm 160/160 oracle SDD. Hồi quy T-091 truy vết 55 AT và T-092 truy vết 84 AT. Kết quả gồm oracle, exact case, pha evidence và raw XML, với actual Moodle trên fixture S5 và Accounting simulator độc lập. [Inventory](../../logs/s5-batch-a/t090-at-inventory.csv) · [Functional và contract](../../logs/s5-batch-a/t091-oracle-results.csv) · [Fault và recovery](../../logs/s5-batch-a/t092-oracle-results.csv) · [Root XML](../../logs/s5-batch-a/20261215T085100666Z-15700/root-verify.summary.xml).
+
+AT-111 và AT-160 giữ disposition Batch B. AT-02/25/112/113 giữ full-system workload ở T-097. Các AT giao T-098 và tổng hợp release T-101 giữ scope theo ma trận.
