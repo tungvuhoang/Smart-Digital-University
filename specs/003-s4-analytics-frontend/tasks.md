@@ -1,6 +1,6 @@
 # Tasks — S4 Analytics và Frontend
 
-**Trạng thái** · S4 Planning GO. T-075 chờ chỉ thị thực thi riêng. 15 task T-075–T-089, 7 Fast-track batch. Tất cả checkbox chưa hoàn thành. [Spec](spec.md) · [Plan và quyết định đã phê duyệt](plan.md#quyết-định-đã-phê-duyệt-và-điều-kiện-xác-minh)
+**Trạng thái** · S4 Acceptance Gate GO · 2026-12-15. Hoàn thành T-075–T-089 qua 7 Fast-track batch. [Acceptance và truy vết](../../docs/runbooks/s4-acceptance.md) · [Spec](spec.md) · [Plan và quyết định đã phê duyệt](plan.md#quyết-định-đã-phê-duyệt-và-điều-kiện-xác-minh)
 
 ## Execution và checkpoint
 
@@ -58,7 +58,7 @@ Prerequisite Batch 5 root PASS. Root checkpoint phủ T-087–088.
 
 Prerequisite T-075–T-088 root PASS và tất cả quyết định ảnh hưởng đã được duyệt. Root checkpoint riêng cho T-089.
 
-- [ ] T-089 [US8] Chạy gate S4 trong `tests/infrastructure/`, suites của `services/analytics/` và `apps/web/`, publish S4 acceptance/evidence vào `docs/runbooks/`. Kiểm bốn user journeys và auth, Analytics, sync/core independence, Go/No-Go, scope S5, contracts/migrations và nonzero reports. Root clean verify cộng web build và browser suites theo checkpoint. Kết thúc khi đủ evidence mỗi AT áp dụng, zero failure/error/skip, không có P0/P1 integrity hoặc normative blocker, báo GO/NO-GO rồi dừng. FR-S4-01–15, SC-S4-01–04.
+- [x] T-089 [US8] Chạy gate S4 trong `tests/infrastructure/`, suites của `services/analytics/` và `apps/web/`, publish S4 acceptance/evidence vào `docs/runbooks/`. Kiểm bốn user journeys và auth, Analytics, sync/core independence, Go/No-Go, scope S5, contracts/migrations và nonzero reports. Root clean verify cộng web build và browser suites theo checkpoint. Kết thúc khi đủ evidence mỗi AT áp dụng, zero failure/error/skip, không có P0/P1 integrity hoặc normative blocker, báo GO/NO-GO rồi dừng. FR-S4-01–15, SC-S4-01–04. [Evidence T-089](../../docs/runbooks/task-evidence.md#t-089--s4-acceptance-gate)
 
 ## AT traceability và acceptance oracle
 
