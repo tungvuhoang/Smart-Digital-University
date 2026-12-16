@@ -85,6 +85,34 @@ final class FoundationCompose implements AutoCloseable {
         compose = List.copyOf(command);
     }
 
+    FoundationCompose(FoundationCompose checkpointSource, Path directory) throws Exception {
+        this.directory = Files.createDirectory(directory);
+        int port = gatewayPort();
+        origin = "https://localhost:" + port;
+        issuerOrigin = checkpointSource.issuerOrigin;
+        webOrigin = checkpointSource.webOrigin;
+        project = "sdu-s5-recovery-" + UUID.randomUUID();
+        ResourceReaper.instance().registerLabelsFilterForCleanup(Map.of("com.docker.compose.project", project));
+        for (String name : List.of("db", "rabbit", "migration", "runtime", "gateway", "tls")) {
+            Path target = Files.createDirectory(directory.resolve(name));
+            try (var children = Files.list(checkpointSource.directory.resolve(name))) {
+                for (var child : children.toList()) Files.copy(child, target.resolve(child.getFileName()));
+            }
+        }
+        for (String name : List.of("postgres-admin", "soap")) {
+            Files.copy(checkpointSource.directory.resolve(name), directory.resolve(name));
+        }
+        String from = checkpointSource.directory.toString().replace('\\', '/');
+        String to = directory.toString().replace('\\', '/');
+        var settings = Files.readAllLines(checkpointSource.directory.resolve("compose.env")).stream()
+                .map(line -> line.startsWith("SDU_HTTPS_PORT=") ? "SDU_HTTPS_PORT=" + port : line.replace(from, to))
+                .toList();
+        Path env = Files.write(directory.resolve("compose.env"), settings);
+        compose = List.of("docker", "compose", "--project-name", project, "--env-file", "infra/images.lock.env",
+                "--env-file", env.toString(), "-f", "infra/compose/compose.yaml", "--profile", "s1", "--profile", "s3",
+                "--profile", "s4");
+    }
+
     private static int gatewayPort() throws IOException {
         if (!System.getProperty("os.name").startsWith("Windows")) {
             try (var available = new ServerSocket(0)) {
@@ -145,9 +173,17 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     void upSystem() throws Exception {
+        upSystem(null);
+    }
+
+    void upSystem(String bootstrapAudit) throws Exception {
         Files.writeString(directory.resolve("rabbit/quorum-observer"), secret());
         upS3();
         migrateAnalytics();
+        if (bootstrapAudit != null) {
+            ownerScript("analytics", ROOT.resolve("docs/runbooks/analytics-bootstrap-authorization.sql"),
+                    Map.of("actor", "compose-recovery-operator", "audit_reference", bootstrapAudit));
+        }
         startAnalytics();
     }
 
@@ -247,13 +283,29 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     private void migrate(String runtimeImage, String owner, String module, String flywayArtifact) throws Exception {
-        run(List.of("docker", "run", "--rm", "--network", project + "_internal",
+        flyway(runtimeImage, owner, module, flywayArtifact, false);
+    }
+
+    void validateRecoveredSchemas(String runtimeImage) throws Exception {
+        for (String owner : List.of("student", "catalog", "enrollment", "billing", "analytics")) {
+            flyway(runtimeImage, owner, "services/" + owner, "services/analytics/target/analytics-service", true);
+        }
+        flyway(runtimeImage, "integration", "integrations/camel-esb", "services/analytics/target/analytics-service", true);
+        flyway(runtimeImage, "legacy_accounting", "external/legacy-accounting-soap",
+                "services/analytics/target/analytics-service", true);
+    }
+
+    private void flyway(String runtimeImage, String owner, String module, String flywayArtifact, boolean validateOnly)
+            throws Exception {
+        var command = new ArrayList<>(List.of("docker", "run", "--rm", "--network", project + "_internal",
                     "-v", mount(ROOT.resolve(flywayArtifact + "-0.1.0-SNAPSHOT.jar"), "/flyway-dependencies.jar"),
                     "-v", mount(ROOT.resolve("tests/infrastructure/target/test-classes"), "/s1-classes"),
                     "-v", mount(ROOT.resolve(module + "/src/main/resources/db/migration"), "/s1-migrations"),
                     "-v", mount(directory.resolve("db/" + owner + "_migration"), "/s1-migration-password"),
                     runtimeImage, "java", "-Dloader.path=/s1-classes", "-Dloader.main=vn.sdu.infrastructure.S1Flyway",
                     "-cp", "/flyway-dependencies.jar", "org.springframework.boot.loader.launch.PropertiesLauncher", owner));
+        if (validateOnly) command.add("validate");
+        run(command);
     }
 
     private static String mount(Path source, String target) {
@@ -377,6 +429,14 @@ final class FoundationCompose implements AutoCloseable {
                 """, "exec", "-T", service, "/bin/bash", "-es", "--", path);
     }
 
+    String privateGet(String service, String path, String token) throws Exception {
+        return commandWithInput("""
+                exec 3<>/dev/tcp/127.0.0.1/8080
+                printf 'GET %s HTTP/1.0\r\nHost: localhost\r\nAuthorization: Bearer %s\r\n\r\n' "$1" "$2" >&3
+                cat <&3
+                """, "exec", "-T", service, "/bin/bash", "-es", "--", path, token);
+    }
+
     String runtimeResources() throws Exception {
         var containers = command("ps", "-q", "camel-esb", "legacy-accounting-soap").lines().toList();
         var args = new ArrayList<>(List.of("docker", "stats", "--no-stream", "--format",
@@ -429,6 +489,29 @@ final class FoundationCompose implements AutoCloseable {
                 sql="$(printf '%s' "$2" | base64 -d)"
                 exec psql -X -At -v ON_ERROR_STOP=1 -h localhost -U "${1}_migration" -d "${1}_db" -c "$sql"
                 """, "exec", "-T", "postgres", "/bin/bash", "-es", "--", owner, encode(sql)).strip();
+    }
+
+    String ownerScript(String owner, Path script, Map<String, String> variables) throws Exception {
+        return ownerScript(owner, script, variables, "/");
+    }
+
+    String ownerScript(String owner, Path script, Map<String, String> variables, String workDirectory) throws Exception {
+        var args = new ArrayList<>(List.of("exec", "-T", "--workdir", workDirectory, "postgres", "/bin/bash", "-es", "--", owner,
+                encode(Files.readString(script))));
+        variables.forEach((key, value) -> args.addAll(List.of("-v", key + "=" + value)));
+        return commandWithInput("""
+                set -o pipefail
+                role="${1}_migration"
+                db="${1}_db"
+                sql="$2"
+                shift 2
+                export PGPASSWORD="$(cat "/run/secrets/sdu-db/$role")"
+                printf '%s' "$sql" | base64 -d | psql -X -qAt -v ON_ERROR_STOP=1 -h localhost -U "$role" -d "$db" "$@"
+                """, args.toArray(String[]::new));
+    }
+
+    String project() {
+        return project;
     }
 
     void prepareBrokerProbe() throws Exception {
@@ -533,21 +616,21 @@ final class FoundationCompose implements AutoCloseable {
         return Base64.getEncoder().encodeToString(value.getBytes(StandardCharsets.UTF_8));
     }
 
-    private String command(String... arguments) throws Exception {
+    String command(String... arguments) throws Exception {
         return commandWithInput("", arguments);
     }
 
-    private String commandWithInput(String input, String... arguments) throws Exception {
+    String commandWithInput(String input, String... arguments) throws Exception {
         var complete = new ArrayList<>(compose);
         complete.addAll(List.of(arguments));
         return run(complete, input);
     }
 
-    private String run(List<String> arguments) throws Exception {
+    String run(List<String> arguments) throws Exception {
         return run(arguments, "");
     }
 
-    private String run(List<String> arguments, String input) throws Exception {
+    String run(List<String> arguments, String input) throws Exception {
         var output = Files.createTempFile(directory, "command-output-", ".log");
         var process = new ProcessBuilder(arguments).directory(ROOT.toFile())
                 .redirectErrorStream(true).redirectOutput(output.toFile()).start();

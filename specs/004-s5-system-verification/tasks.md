@@ -1,6 +1,6 @@
 # Tasks — S5 System Verification & Release
 
-T-090–T-092 đã qua Batch A acceptance gate. Batch B–D chờ chỉ thị thực thi riêng. Tham chiếu [spec](spec.md), [plan](plan.md), [AT matrix](acceptance-traceability.md) và [Fast-track ADR](../../docs/adr/adr-fast-track-development.md).
+T-090–T-092 đã qua Batch A acceptance gate. T-093–T-096 đã qua Batch B acceptance gate. Batch C–D chờ chỉ thị thực thi riêng. Tham chiếu [spec](spec.md), [plan](plan.md), [AT matrix](acceptance-traceability.md) và [Fast-track ADR](../../docs/adr/adr-fast-track-development.md).
 
 ## Completion gate chung
 
@@ -30,19 +30,19 @@ T-090–T-092 đã qua Batch A acceptance gate. Batch B–D chờ chỉ thị th
 
 Điều kiện vào là Batch A verified, chỉ thị Batch B, quyền dùng isolated recovery target và evidence store. Gate cuối batch bao phủ T-093–096.
 
-- [ ] T-093 [US2] Tạo coordinated checkpoint fixture và artifacts theo [plan §3](plan.md#3-at-111--coordinated-backup-restore-and-replay) trong `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-03/04, SC-S5-03.
+- [x] T-093 [US2] Tạo coordinated checkpoint fixture và artifacts theo [plan §3](plan.md#3-at-111--coordinated-backup-restore-and-replay) trong `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-03/04, SC-S5-03.
   - **Prerequisite/fixture** · Batch A verified. Legitimate core state, confirmed/backlogged messaging, verified external identities, PAID/POSTED, Analytics cohort có LOW_CREDITS, và checkpoint trước/sau payment cho T-096. Quiesce có xác nhận theo owner.
   - **AC và bắt buộc** · Backup DBs/Keycloak/broker, preserve archive and remote evidence, checksum validate từng artifact, có version/roles/topology/issuer/mapping, a durable message control, original cohort independent digest và UTC checkpoint cuts. Assert mutation blocked, in-flight accounted và backup có thể đọc bằng tools của bản đã pin. Audit cut và owner references.
   - **Khi lỗi** · Không công nhận checkpoint nếu transaction hay external outcome còn mơ hồ, thiếu checksum, quiesce proof hoặc scope. Bảo toàn lượt fault và lập lại checkpoint hợp lệ.
-- [ ] T-094 [US2] Khôi phục isolated checkpoint, replay original events khi thiếu delivery và diễn tập interruption trong `tests/infrastructure/` và `docs/runbooks/core-messaging-recovery.md`. FR-S5-02/03/04, SC-S5-01/03.
+- [x] T-094 [US2] Khôi phục isolated checkpoint, replay original events khi thiếu delivery và diễn tập interruption trong `tests/infrastructure/` và `docs/runbooks/core-messaging-recovery.md`. FR-S5-02/03/04, SC-S5-01/03.
   - **Prerequisite/fixture** · T-093. Dùng checked manifest, owner credentials, DB/broker restore targets, Analytics fence script, planned missing binding/receipt và original-cohort-loss controls. Đo clock từ fault trước restore.
   - **AC và bắt buộc** · Kiểm schema/grants, real Keycloak subject mapping, broker volume durability và topology rebuild với archive, original ID/bytes/receipt/ACK, pending outbox reclaim, tombstones và no duplicate effect. Diễn tập manifest checksum sai, missing binding dù health UP, mất cohort proof và restart giữa restore/replay trước certify để chứng minh blocked, safe resume từ checkpoint và retained audit evidence.
   - **Khi lỗi** · Đóng mutation traffic, giữ Analytics fence/gap, phân loại và lưu recovery stage cuối đã xác minh, chỉ replay events được phép. Không tiếp tục trên checkpoint chưa kiểm được.
-- [ ] T-095 [US2] Chốt AT-111 reconciliation và recovery timing tại `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-03/04/09, SC-S5-03.
+- [x] T-095 [US2] Chốt AT-111 reconciliation và recovery timing tại `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-03/04/09, SC-S5-03.
   - **Prerequisite/fixture** · T-094. Dùng manifest độc lập và một Analytics capture cũ trong khi Student membership đã đổi. Có read-back thật Moodle/Accounting và hồ sơ Billing closure.
   - **AC và bắt buộc** · Verify Enrollment counters, exact closing snapshot, frozen fee/immutable invoice/payment, outstanding outbox/inbox, duplicate same-key effects, Moodle latest desired pair version, Accounting one ledger/ref, Analytics 5 archives/9 bindings/receipt/fingerprint/head/original cohort/LOW_CREDITS và fresh post-restore observation. Giữ failed proof case INCOMPLETE. Ghi expected/actual per owner, open/resume audit và observed RPO/RTO với boundaries, gap inventory và phase durations.
   - **Khi lỗi** · Không open traffic/certify nếu có gap, không đủ measurement hoặc evidence so lệch. Ghi incident và phân quyền owner xử lý.
-- [ ] T-096 [US2] Chạy AT-160 từ Billing checkpoint trước payment và simulator ledger đã POSTED trong `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-02/05/07, SC-S5-04.
+- [x] T-096 [US2] Chạy AT-160 từ Billing checkpoint trước payment và simulator ledger đã POSTED trong `tests/infrastructure/` và `docs/runbooks/backup-restore.md`. FR-S5-02/05/07, SC-S5-04.
   - **Prerequisite/fixture** · T-095. Dùng A trước payment, bundle B có committed invoice PAID, original payment/audit/idempotency/event và SOAP status, simulator độc lập giữ B. Isolate affected mutation path.
   - **AC và bắt buộc** · Verify thiếu local payment tại A, remote POSTED có exact paymentId/invoiceId/amountVnd/paidAt/reference, durable immutable incident trail. So before/after ledger, không gọi submit/làm thay đổi invoice thủ công, không có duplicate payment/outbox/ledger. Nếu verified coordinated set B đủ proof, restore và verify PAID cùng stable original response/ID/ref. Link resolution giữ incident gốc. Incomplete read-back/audit không bền giữ chặn.
   - **Khi lỗi** · Ghi và giữ incident/fence. S5-DEC-04 nếu cần remediation scope khác. Unresolved integrity chặn release. Root cuối Batch B.

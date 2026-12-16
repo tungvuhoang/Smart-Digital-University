@@ -6,10 +6,10 @@ Ma trận giữ nguyên scenario/oracle của [SDD §31](../../docs/sdd/SDD-v2.0
 |---|---|---:|
 | R | Đã nghiệm thu theo scope prior gate, cần regression ở S5. | 154 |
 | P | Đã nghiệm thu core-only hoặc asynchronous workload riêng. Chưa đủ evidence tải full-system, giữ regression và chạy full-system workload tại S5. | 4 |
-| D | Deferred đến S5 và còn thiếu direct acceptance evidence. | 2 |
+| V | Đã qua direct acceptance và root gate của S5 Batch B. | 2 |
 | Ngoài MVP | Không có AT mang ID thuộc loại này trong §31. Phạm vi ngoài MVP ghi riêng dưới ma trận. | 0 |
 
-Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở S0–S4, trong đó 4 có khoảng trống full-system. AT-111 và AT-160 chỉ có evidence thành phần/prerequisite. Ký hiệu không xác nhận PASS S5. Trước khi đánh dấu full acceptance, điền exact raw report locator, case/oracle, run/commit/fixture, expected/actual, exit count và disposition cho từng dòng. Thiếu raw proof, source equivalence hoặc áp dụng khác scope thì chạy trực tiếp và giữ chặn khi chưa đạt. Các sub-oracle nhiều sprint phải có đủ phần, nhất là AT-08, AT-13, AT-59, AT-114, AT-129–131, AT-144 và các consumer khác nhau của AT-148/149.
+Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở S0–S4, trong đó 4 có khoảng trống full-system. AT-111 và AT-160 có direct acceptance evidence trong Batch B. Ký hiệu R và P giữ phạm vi nghiệm thu và regression theo từng dòng. Trước khi đánh dấu full acceptance, điền exact raw report locator, case/oracle, run/commit/fixture, expected/actual, exit count và disposition cho từng dòng. Thiếu raw proof, source equivalence hoặc áp dụng khác scope thì chạy trực tiếp và giữ chặn khi chưa đạt. Các sub-oracle nhiều sprint phải có đủ phần, nhất là AT-08, AT-13, AT-59, AT-114, AT-129–131, AT-144 và các consumer khác nhau của AT-148/149.
 
 **Chỉ mục evidence** · [S0 T-014](../../docs/runbooks/task-evidence.md#t-014--pass--2026-11-27) · [S1](../../docs/runbooks/s1-acceptance.md#traceability-at-01160) · [S2](../../docs/runbooks/s2-acceptance.md#truy-vết-acceptance) · [S3](../../docs/runbooks/s3-acceptance.md#traceability) · [S4 và handover](../../docs/runbooks/s4-acceptance.md) · [Hồ sơ từng task](../../docs/runbooks/task-evidence.md)
 
@@ -152,7 +152,7 @@ Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở 
 | AT-108 | Mapping request contains arbitrary external URL | Rejected | S3 · IntegrationApiIT, OpenApiContractTest, MoodleMappingIT; S4 System regression | R · T-098 |
 | AT-109 | Inspect application logs | No access tokens, passwords or Moodle tokens | S0/S1 GatewaySecurityIT + S3/S4 ComposeSmokeIT/RestartPersistenceIT và T-089 Gitleaks | R · T-098 |
 | AT-110 | Restart Compose without deleting volumes | Persistent state retained | S0–S4 · FoundationSmokeIT, ComposeSmokeIT, RestartPersistenceIT, AnalyticsOperationsIT | R · T-092 |
-| AT-111 | Restore coordinated backup and replay archived events | Reconciliation succeeds without duplicate ledger | Deferred ở S0 T-014, S1/S3 và S4 handover. S4 AnalyticsArchiveRecoveryIT chứng minh phần Analytics | D · T-093–095 |
+| AT-111 | Restore coordinated backup and replay archived events | Reconciliation succeeds without duplicate ledger | Deferred ở S0 T-014, S1/S3 và S4 handover. S4 AnalyticsArchiveRecoveryIT chứng minh phần Analytics | V · T-093–095 |
 | AT-112 | Healthy workload with 50 concurrent registrations | p95 below two seconds | S1 T-042 và S4 T-089 · CoreAcceptanceIT#healthy50ConcurrentRegistrations | P · T-097 |
 | AT-113 | Healthy asynchronous integration workload | At least 95 percent complete within 60 seconds | S3/S4 · MoodleRuntimeAcceptance#healthyCoreCommitsReachRealMoodleAndAccountingWithinTheS3Budget, 20/20 | P · T-097 |
 | AT-114 | RabbitMQ or Moodle unavailable during valid registration | Core registration commits when required core dependencies remain healthy | S1 CoreRecoveryIT (broker) + S3 MoodleRuntimeAcceptance, RestartPersistenceIT; S4 T-089 fault evidence | R · T-092 |
@@ -206,10 +206,10 @@ Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở 
 | AT-157 | Broker unavailable during core readiness check | Core APIs remain available when core dependencies are healthy | S1 CoreRecoveryIT + S2 BillingMessagingRecoveryIT; S3/S4 core availability regression | R · T-092 |
 | AT-158 | Accounting unavailable while payment is recorded | Invoice remains PAID; sync status independent | S3 · AccountingAdapterIT#billingCommitsDuringActualOutageAndEsbPostsOnceAfterRestart, RestartPersistenceIT; S4 fault regression | R · T-092 |
 | AT-159 | Invalid aggregate equal-version content | Quarantine; no projection overwrite | S1 InboxIT, S2 BillingInboxIT, S3 IntegrationInboxIT/IntegrationDlqIT, S4 AnalyticsInboxIT/IntegrationProjectionIT | R · T-092 |
-| AT-160 | Restored database lacks a payment already posted remotely | Integrity incident; remote ledger not automatically deleted | Deferred ở S1, S3 và S4 handover. S3 đã xác minh SOAP read-back/idempotency khi local payment còn tồn tại | D · T-096 |
+| AT-160 | Restored database lacks a payment already posted remotely | Integrity incident; remote ledger not automatically deleted | Deferred ở S1, S3 và S4 handover. S3 đã xác minh SOAP read-back/idempotency khi local payment còn tồn tại | V · T-096 |
 ## Phạm vi chưa đủ evidence và ngoài MVP
 
-- S5 cần evidence trực tiếp cho full-system workload của AT-02/25/112/113, coordinated restore/replay/RPO/RTO của AT-111 và missing payment reconciliation của AT-160. Security review, integrity, reproducibility, fault coverage, demo và release gates là yêu cầu bổ sung của SDD §§27–34, được giao T-090–101.
+- S5 cần evidence trực tiếp cho full-system workload của AT-02/25/112/113. Batch B đã xác minh coordinated restore/replay/RPO/RTO của AT-111 và missing payment reconciliation của AT-160. Security review, integrity, reproducibility, fault coverage, demo và release gates là yêu cầu bổ sung của SDD §§27–34, được giao T-090–101.
 - Các mục ngoài MVP theo SDD §§1.5, 34.4 gồm production HA/multi-node failover, multi-region/multi-tenant, bảo đảm zero data loss dưới permanent storage loss, real banking/payment/refund, automatic Moodle provisioning, AI/ML, quản trị điểm và tối ưu lịch. Giữ các negative assertions thực sự có trong §31, ví dụ immutable/no reopen, forbidden mapping changes và duplicate payment prevention.
 
 
@@ -218,3 +218,10 @@ Baseline có 158 AT với evidence nghiệm thu cho phạm vi tương ứng ở 
 Batch A verified T-090–T-092. Inventory kiểm 160/160 oracle SDD. Hồi quy T-091 truy vết 55 AT và T-092 truy vết 84 AT. Kết quả gồm oracle, exact case, pha evidence và raw XML, với actual Moodle trên fixture S5 và Accounting simulator độc lập. [Inventory](../../logs/s5-batch-a/t090-at-inventory.csv) · [Functional và contract](../../logs/s5-batch-a/t091-oracle-results.csv) · [Fault và recovery](../../logs/s5-batch-a/t092-oracle-results.csv) · [Root XML](../../logs/s5-batch-a/20261215T085100666Z-15700/root-verify.summary.xml).
 
 AT-111 và AT-160 giữ disposition Batch B. AT-02/25/112/113 giữ full-system workload ở T-097. Các AT giao T-098 và tổng hợp release T-101 giữ scope theo ma trận.
+
+## S5 Batch B verification
+
+AT-111 và AT-160 đạt Batch B trên baseline `82e5dbe`. Cùng kiểm tra trực tiếp trong `RecoveryCheckpointIT#capturesAnOwnerVerifiedCheckpointWithDurableAndPendingEvents`. Root exit 0 và không có failure/error/skip. [Raw JUnit](../../logs/s5-batch-b/20261216T021132746Z-16420/verify-src/tests/infrastructure/target/failsafe-reports/TEST-vn.sdu.infrastructure.RecoveryCheckpointIT.xml) · [Gate summary](../../logs/s5-batch-b/20261216T021132746Z-16420/final-gates.json).
+
+- AT-111 khôi phục tám DB, broker và original events, đối chiếu năm archives, chín bindings và 124 receipts cùng fingerprints/heads. Analytics gốc 100 thành viên và dashboard FRESH. RPO 33,988 giây, RTO 281,011 giây, zero effect đã commit được biết bị thiếu. [Manifest](../../logs/s5-batch-b/20261216T021132746Z-16420/recovery-report/checkpoint-manifest.json) · [Số đo và đối chiếu](../../logs/s5-batch-b/20261216T021132746Z-16420/recovery-report/results.json).
+- AT-160 phát hiện Billing A thiếu payment đã POSTED, lưu incident bền và khôi phục approved set B. Đúng một payment event và một Accounting ledger row với cùng payment ID và acceptance reference. [Incident](../../logs/s5-batch-b/20261216T021132746Z-16420/recovery-report/incident.json) · [Resolution](../../logs/s5-batch-b/20261216T021132746Z-16420/recovery-report/resolution.json).
