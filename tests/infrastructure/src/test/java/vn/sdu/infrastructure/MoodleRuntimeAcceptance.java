@@ -483,7 +483,7 @@ class MoodleRuntimeAcceptance {
             token = Files.readString(local.resolve("token")).strip();
             limited = Files.readString(local.resolve("limited-token")).strip();
             var fixture = JSON.readTree(local.resolve("fixture.json").toFile());
-            assertEquals("4.5.16 (Build: 20261112)", fixture.required("release").asString());
+            assertEquals("4.5.17 (Build: 20261207)", fixture.required("release").asString());
             role = fixture.required("studentRole").asLong();
             user = fixture.required("unenrolled").asLong();
             witness = fixture.required("enrolled").asLong();

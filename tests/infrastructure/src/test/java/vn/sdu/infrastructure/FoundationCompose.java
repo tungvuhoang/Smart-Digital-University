@@ -59,6 +59,11 @@ final class FoundationCompose implements AutoCloseable {
 
     FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3, String webOrigin,
                       boolean analyticsGateway) throws Exception {
+        this(directory, realmFixture, s1, s3, webOrigin, analyticsGateway, false);
+    }
+
+    FoundationCompose(Path directory, Path realmFixture, boolean s1, boolean s3, String webOrigin,
+                      boolean analyticsGateway, boolean commitTimestamps) throws Exception {
         this.directory = directory;
         int port = gatewayPort();
         origin = "https://localhost:" + port;
@@ -74,12 +79,18 @@ final class FoundationCompose implements AutoCloseable {
                 "-f", "infra/compose/compose.yaml", "--profile", s1 ? "s1" : "foundation"));
         if (s3) command.addAll(List.of("--profile", "s3"));
         if (s3 && analyticsGateway) command.addAll(List.of("--profile", "s4"));
+        var overrides = new java.util.LinkedHashMap<String, Object>();
         if (realmFixture != null) {
             var mount = Map.of("type", "bind", "source", realmFixture.toString().replace('\\', '/'),
                     "target", "/opt/sdu/keycloak/sdu-realm.json", "read_only", true);
-            Path overlay = directory.resolve("realm-fixture.json");
-            JSON.writeValue(overlay.toFile(), Map.of("services", Map.of("keycloak-migrate",
-                    Map.of("volumes", List.of(mount)))));
+            overrides.put("keycloak-migrate", Map.of("volumes", List.of(mount)));
+        }
+        if (commitTimestamps) {
+            overrides.put("postgres", Map.of("command", List.of("postgres", "-c", "track_commit_timestamp=on")));
+        }
+        if (!overrides.isEmpty()) {
+            Path overlay = directory.resolve("fixture-compose.json");
+            JSON.writeValue(overlay.toFile(), Map.of("services", overrides));
             command.addAll(List.of("-f", overlay.toString()));
         }
         compose = List.copyOf(command);
@@ -108,9 +119,15 @@ final class FoundationCompose implements AutoCloseable {
                 .map(line -> line.startsWith("SDU_HTTPS_PORT=") ? "SDU_HTTPS_PORT=" + port : line.replace(from, to))
                 .toList();
         Path env = Files.write(directory.resolve("compose.env"), settings);
+        // Restore into a verified empty volume without copying image files from the mount point.
+        Path restoreOverlay = directory.resolve("restore-compose.json");
+        var brokerVolume = Map.of("type", "volume", "source", "rabbitmq_data", "target", "/var/lib/rabbitmq",
+                "volume", Map.of("nocopy", true));
+        JSON.writeValue(restoreOverlay.toFile(), Map.of("services",
+                Map.of("rabbitmq", Map.of("volumes", List.of(brokerVolume)))));
         compose = List.of("docker", "compose", "--project-name", project, "--env-file", "infra/images.lock.env",
-                "--env-file", env.toString(), "-f", "infra/compose/compose.yaml", "--profile", "s1", "--profile", "s3",
-                "--profile", "s4");
+                "--env-file", env.toString(), "-f", "infra/compose/compose.yaml", "-f", restoreOverlay.toString(),
+                "--profile", "s1", "--profile", "s3", "--profile", "s4");
     }
 
     private static int gatewayPort() throws IOException {
@@ -339,8 +356,12 @@ final class FoundationCompose implements AutoCloseable {
     }
 
     String studentToken(String username) throws Exception {
+        return userToken(username, "STUDENT");
+    }
+
+    String userToken(String username, String role) throws Exception {
         return newTokens().userAccessToken(username,
-                Files.readString(directory.resolve("migration/SDU_STUDENT_SEED_PASSWORD")));
+                Files.readString(directory.resolve("migration/SDU_" + role + "_SEED_PASSWORD")));
     }
 
     String serviceToken() throws Exception {

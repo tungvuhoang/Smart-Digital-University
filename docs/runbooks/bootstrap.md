@@ -102,3 +102,16 @@ Raise an operational alert when the oldest unpublished event exceeds 60 seconds,
 ### S4 Analytics storage bootstrap
 
 Use the same Compose project and deployment environment with the `s4` profile enabled. Apply and validate Flyway through the existing launcher with owner `analytics` and migrations at `services/analytics/src/main/resources/db/migration`. Mount only the `analytics_migration` password for that invocation. Then start `analytics-service` with `docker compose @sduCompose --profile s4 up --detach --wait analytics-service`. The Analytics process uses the `analytics_runtime` password and reports its local storage readiness at `/actuator/health/readiness` on the private network.
+
+## S5 isolated deployment
+
+1. Record the source and JAR SHA-256 inventory, [runtime pins](version-matrix.md), UTC, Docker Linux resources and available disk. Choose fresh SDU and Moodle project names, ports and owned volumes. Prepare separate, access-restricted directories for secrets, runtime configuration and evidence. Keep the prior RabbitMQ 4.1.4 broker and its volumes within its original fixture.
+2. Start and verify the pinned Moodle fixture using a dedicated `SDU_TEST_MOODLE_PROJECT` and `SDU_TEST_MOODLE_PORT`. Apply the S1/S3 role configuration above, enable `s1`, `s3` and `s4`, then validate the resolved Compose configuration with `config --quiet`. Start the database, broker and Keycloak first. Liquibase runs with migration ownership and Keycloak starts with schema validation. Run the owner-scoped Flyway migrations and the Student seed before starting runtime services. Authorize the verified new Analytics bootstrap with the deployment audit reference before admitting events. [Moodle bootstrap](moodle-bootstrap.md) · [Analytics authorization](analytics-bootstrap-authorization.sql)
+3. Start the domain services, Accounting simulator and ESB, then Analytics and the HTTPS Gateway. Verify the OIDC issuer, authenticated API smoke, role/owner denial and private backend ports. Start the Web client with its pinned Node/npm and dependencies. Check Moodle membership with the authorized witness and Accounting by immutable payment ID. Repeat bootstrap on the same candidate project with the same credentials, issuer and volumes, then restart and verify the saved seed, database state and durable broker deliveries.
+
+| Symptom | Operator check |
+| --- | --- |
+| DB or IAM readiness fails | Check each owner migration and schema history. Verify PostgreSQL runtime CONNECT grants and Keycloak Liquibase validation before retrying startup. Keep the issuer and TLS identity fixed. |
+| Broker restarts or a queue grows | Check the nine required bindings, quorum policies, ready/unacked and the oldest unsent Outbox event. Use the authorized observer and the [messaging recovery procedure](core-messaging-recovery.md). |
+| Moodle or SOAP is DEGRADED | Check ESB remote health and core readiness separately. Reconcile a Moodle pair by desired version and verified membership. Verify SOAP by payment ID and retain the original payment and ledger reference. |
+| Analytics remains STALE or INCOMPLETE | Confirm the closure/snapshot and cohort evidence, then check authenticated quorum depth, bindings and archive coverage. Certify only after matching receipts and restored cohorts. Follow the [restore runbook](backup-restore.md) for AT-111/160. |

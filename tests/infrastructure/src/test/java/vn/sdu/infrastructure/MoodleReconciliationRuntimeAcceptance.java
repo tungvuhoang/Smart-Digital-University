@@ -12,7 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 import static vn.sdu.infrastructure.BillingInboxFixture.await;
 
-// Run explicitly against the protected Moodle 4.5.16 fixture, as with MoodleRuntimeAcceptance.
+// Run explicitly against the protected Moodle fixture, as with MoodleRuntimeAcceptance.
 class MoodleReconciliationRuntimeAcceptance {
     @TempDir Path directory;
 

@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 . (Join-Path $PSScriptRoot 'test-target.ps1')
 $target = Get-MoodleTestTarget
-$sourceCommit = '69ef83ad2948db19595106671f03a1429679c870'
+$sourceTag = 'v4.5.17'
+$sourceCommit = '9bf85a81cca25af2547355ad8950c40118567833'
 $runtime = Join-Path $PSScriptRoot $target.Directory
 New-Item -ItemType Directory -Path $runtime -Force | Out-Null
 
@@ -24,7 +25,7 @@ if (!(Test-Path (Join-Path $source '.git'))) {
         if ($LASTEXITCODE -ne 0) { throw 'Unable to clone the local Moodle source.' }
         & git -C $source checkout --detach $sourceCommit
     } else {
-        & git clone --depth 1 --branch v4.5.16 https://github.com/moodle/moodle.git $source
+        & git clone --depth 1 --branch $sourceTag https://github.com/moodle/moodle.git $source
     }
     if ($LASTEXITCODE -ne 0) { throw 'Unable to fetch Moodle source.' }
 }

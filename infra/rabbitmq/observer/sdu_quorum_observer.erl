@@ -1,7 +1,7 @@
 -module(sdu_quorum_observer).
 -behaviour(rabbit_mgmt_extension).
 -export([dispatcher/0, web_ui/0, init/2, allowed_methods/2, is_authorized/2,
-         content_types_provided/2, measure/2]).
+         content_types_provided/2, measure/2, depths/1]).
 
 -define(VHOST, <<"sdu">>).
 -define(QUEUE, <<"sdu.analytics.events.v1">>).
@@ -43,7 +43,7 @@ read_quorum(Req, Ctx, Nonce) ->
         rabbit_quorum_queue = amqqueue:get_type(Queue),
         {Name, _} = Server = amqqueue:get_pid(Queue),
         {ok, {Resource, Ready, Unacked}, {Name, _}} =
-            ra:consistent_query(Server, fun depths/1, ?TIMEOUT_MS),
+            ra:consistent_query(Server, {?MODULE, depths, []}, ?TIMEOUT_MS),
         true = erlang:monotonic_time(millisecond) - Started < ?TIMEOUT_MS,
         Body = rabbit_json:encode(#{vhost => ?VHOST, queue => ?QUEUE, ready => Ready,
                                     unacked => Unacked, observationId => Nonce}),

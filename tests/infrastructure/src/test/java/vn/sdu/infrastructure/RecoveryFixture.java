@@ -223,6 +223,10 @@ final class RecoveryFixture implements AutoCloseable {
     }
 
     String soapStatus(FoundationCompose stack) throws Exception {
+        return soapStatus(stack, payment, invoice);
+    }
+
+    static String soapStatus(FoundationCompose stack, UUID payment, UUID invoice) throws Exception {
         String body = Base64.getEncoder().encodeToString(AccountingSimulatorFixture.status(payment)
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8));
         String result = stack.commandWithInput("""

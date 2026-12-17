@@ -37,7 +37,7 @@ function Get-CourseIds($userId, $credential = $token) {
     return ($raw | ConvertFrom-Json).id
 }
 
-Assert-Check ($fixture.release -eq '4.5.16 (Build: 20261112)' -and $fixture.courses.Count -eq 2 -and
+Assert-Check ($fixture.release -eq '4.5.17 (Build: 20261207)' -and $fixture.courses.Count -eq 2 -and
     $fixture.studentRole -gt 0 -and $fixture.enrolled -gt 0 -and $fixture.unenrolled -gt 0 -and
     $fixture.enrolled -ne $fixture.unenrolled) 'fixture installation and identity'
 

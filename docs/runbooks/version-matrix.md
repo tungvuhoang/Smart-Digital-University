@@ -18,7 +18,9 @@
 | Vite and TypeScript | 8.4.0 and 6.0.3 | Vite supports the locked Node 22 release. `npm ci` and production build ran with Node 22.23.5/npm 10.9.9. |
 | Docker | Desktop 4.100.1, Engine 29.9.3, Compose 5.7.1 | Windows 11 with Linux containers under WSL 2. |
 
-The [image lock](../../infra/images.lock.env) records verified registry manifests for PostgreSQL 16.11, RabbitMQ 4.1.4-management, Keycloak 26.7.0, Eclipse Temurin 21.0.11+10 JRE and the Testcontainers Ryuk 0.12.0 helper. The infrastructure suite consumes the PostgreSQL, RabbitMQ and Ryuk digests. Compose foundation startup and Keycloak initialization have their own verification tasks.
+The [image lock](../../infra/images.lock.env) records verified registry manifests for PostgreSQL 16.16, RabbitMQ 4.4.2-management with Ra 3.2.0, Keycloak 26.8.3, Eclipse Temurin 21.0.11+10 JRE and the Testcontainers Ryuk 0.12.0 helper. The infrastructure suite consumes the PostgreSQL, RabbitMQ and Ryuk digests. Compose foundation startup and Keycloak initialization have their own verification tasks.
+
+S5 Batch C moves the PostgreSQL runtime and Moodle database to the same pinned PostgreSQL 16.16 image under Project Owner-approved T-098 remediation. Existing fixtures retain their original storage and runtime versions. [PostgreSQL 16.16 release notes](https://www.postgresql.org/docs/release/16.16/) · [Task evidence](task-evidence.md#t-098--security-và-runtime-pin-remediation).
 
 Inspect the resolved Maven model with `.\mvnw.cmd -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.1:effective-pom -Doutput=target/s0-effective-pom.xml`. The startup test checks Spring Boot, the Spring Cloud compatibility verifier, Camel context startup and CXF initialization on Java 21. Validate image references against their registry with `docker buildx imagetools inspect <tag>`.
 
