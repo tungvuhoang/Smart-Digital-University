@@ -39,7 +39,7 @@ export function syncLabel(status: SyncStatus): string {
 export function invoiceLabel(status: InvoiceStatus): string { return ({ DRAFT: 'Bản nháp', ISSUED: 'Đã phát hành', PAID: 'Đã thanh toán', VOID: 'Đã hủy' })[status] }
 export function registrationLabel(status: RegistrationStatus): string { return status === 'ACTIVE' ? 'Đang đăng ký' : 'Đã hủy' }
 export function registrationError(code: string): string | null {
-  return ({ SECTION_FULL: 'Lớp đã hết chỗ.', ALREADY_ENROLLED: 'Bạn đã đăng ký môn hoặc lớp này.', CREDIT_LIMIT_EXCEEDED: 'Vượt giới hạn tín chỉ.', SCHEDULE_CONFLICT: 'Lịch học bị trùng.', STUDENT_INACTIVE: 'Hồ sơ chưa đủ điều kiện.', REGISTRATION_CLOSED: 'Đã hết hạn đăng ký.', REGISTRATION_NOT_OPEN: 'Chưa đến thời gian đăng ký.', SECTION_NOT_READY: 'Lớp chưa sẵn sàng.' } as Record<string, string>)[code] ?? null
+  return ({ SUBJECT_DUPLICATE: 'Bạn đã đăng ký môn học này.', SECTION_FULL: 'Lớp đã hết chỗ.', ALREADY_ENROLLED: 'Bạn đã đăng ký môn hoặc lớp này.', CREDIT_LIMIT_EXCEEDED: 'Vượt giới hạn tín chỉ.', SCHEDULE_CONFLICT: 'Lịch học bị trùng.', STUDENT_INACTIVE: 'Hồ sơ chưa đủ điều kiện.', REGISTRATION_CLOSED: 'Đã hết hạn đăng ký.', REGISTRATION_NOT_OPEN: 'Chưa đến thời gian đăng ký.', SECTION_NOT_READY: 'Lớp chưa sẵn sàng.' } as Record<string, string>)[code] ?? null
 }
 export function resolveRegistrationKey(pending: PendingRegistration | null, sectionId: string): string {
   return pending?.sectionId === sectionId ? pending.key : crypto.randomUUID()
