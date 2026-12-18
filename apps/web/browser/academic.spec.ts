@@ -30,6 +30,20 @@ test('Academic manages draft resources and observes lifecycle through Gateway', 
   await page.getByRole('button', { name: 'Tạo lớp' }).click()
   const section = page.locator('[data-section-id]').filter({ hasText: 'WEB-S1' })
   await expect(section).toBeVisible()
+  await section.getByRole('button', { name: 'Sửa lớp' }).click()
+  await page.getByLabel('Thứ trong tuần').selectOption('2')
+
+  const patchResponse = page.waitForResponse(response =>
+    response.request().method() === 'PATCH' &&
+    /\/api\/v1\/admin\/sections\/[^/]+$/.test(new URL(response.url()).pathname)
+  )
+
+  await page.getByRole('button', { name: 'Lưu thay đổi lớp' }).click()
+
+  const updated = await patchResponse
+  expect(updated.status()).toBe(200)
+  expect(updated.request().postDataJSON()).not.toHaveProperty('termId')
+  await expect(section).toContainText('Thứ 3')
   await section.getByRole('button', { name: 'Công bố lớp' }).click()
   await expect(section).toContainText('PUBLISHED')
   await page.getByRole('button', { name: 'Chuẩn bị kỳ' }).click()

@@ -71,9 +71,9 @@ export function AcademicPage() {
   function submitSection(event: FormEvent) {
     event.preventDefault()
     if (!selectedId) return
-    const body = { termId: selectedId, courseId: sectionForm.courseId, sectionCode: sectionForm.sectionCode, credits: sectionForm.credits,
+    const body = { courseId: sectionForm.courseId, sectionCode: sectionForm.sectionCode, credits: sectionForm.credits,
       capacity: sectionForm.capacity, scheduleSlots: [{ dayOfWeek: sectionForm.dayOfWeek, startTime: sectionForm.startTime, endTime: sectionForm.endTime }] }
-    void act(async () => { await (editSection ? api.patchSection(editSection, body) : api.createSection(body)); setEditSection(null) }, 'Lớp học đã được lưu.')
+    void act(async () => { await (editSection ? api.patchSection(editSection, body) : api.createSection({ termId: selectedId, ...body })); setEditSection(null) }, 'Lớp học đã được lưu.')
   }
   const formDisabled = busy
   return <div className="admin-grid">
