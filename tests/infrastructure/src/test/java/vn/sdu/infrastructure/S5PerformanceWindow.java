@@ -332,8 +332,11 @@ final class S5PerformanceWindow {
                         'version',t.desired_version,'resourceKey',t.resource_key,'status',t.status,'lastError',t.last_error_code,
                         'lastAttempt',t.last_attempt_at,'attempts',t.attempts,'remoteReference',t.remote_reference,
                         'completionAuditId',s.audit_id,'completionCommit',s.success_commit,
-                        'taskRowCommit',pg_xact_commit_timestamp(t.xmin))
-                    FROM integration_tasks t LEFT JOIN LATERAL (
+                        'taskRowCommit',pg_xact_commit_timestamp(t.xmin),
+                        'inboxCommit',pg_xact_commit_timestamp(i.xmin))
+                    FROM integration_tasks t
+                    LEFT JOIN inbox_events i ON i.consumer_name='sdu-event-ingress' AND i.event_id=t.event_id
+                    LEFT JOIN LATERAL (
                         SELECT a.audit_id,pg_xact_commit_timestamp(a.xmin) AS success_commit
                         FROM integration_audit a WHERE a.task_id=t.task_id AND a.event_id=t.event_id
                             AND a.correlation_id=t.correlation_id AND a.outcome='SUCCESS'

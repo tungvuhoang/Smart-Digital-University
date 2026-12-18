@@ -72,7 +72,7 @@ T-090–T-092 đã qua Batch A acceptance gate. T-093–T-096 đã qua Batch B a
 
 Điều kiện vào là T-090–100 full PASS, Batch C verified, chỉ thị Batch D và các quyết định release áp dụng đã có hồ sơ.
 
-- [ ] T-101 [US4] Chốt S5 full-system acceptance và release report tại `docs/runbooks/s5-acceptance.md`, `docs/runbooks/task-evidence.md` và suites gate trong `tests/infrastructure/`. FR-S5-01–09, SC-S5-01–05.
+- [x] T-101 [US4] Chốt S5 full-system acceptance và release report tại `docs/runbooks/s5-acceptance.md`, `docs/runbooks/task-evidence.md` và suites gate trong `tests/infrastructure/`. FR-S5-01–09, SC-S5-01–05.
   - **Prerequisite/fixture** · Toàn bộ predecessors verified, recovery/AT-160 incident đã xử lý, applicable advisory disposition, cùng release candidate và candidate evidence manifest.
   - **AC và bắt buộc** · Chạy root clean verify riêng của release, mọi regression guard và applicable AT trên candidate, mandatory real infrastructure/Compose/frontend/Gitleaks/integrity. Aggregate bằng chứng trực tiếp tải full-system và restore. Chỉ tham chiếu run S5 trước nếu source/config/fixture phù hợp và gate cho phép. Verify AT 160/160 mapped, NV-01–24, mandatory requirements, contract/migration, security, performance, recovery, reproducible deployment, demo scripts/recordings. Kiểm tra đã đóng mọi P0/P1 và integrity incidents, ghi deviations, limitations và release decision. Ghi commands, exit, counts và raw artifact refs.
   - **Khi lỗi** · S5 acceptance/release NO-GO nếu gate, evidence hoặc quyền còn thiếu. Chỉ tick khi gate thực sự đạt. STOP sau báo cáo, release/publish theo ủy quyền riêng.

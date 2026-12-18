@@ -91,7 +91,7 @@ public class WorkerStore {
             now = now();
             if ((!expired && !List.of("PENDING", "RETRYING").contains(task.status()))
                     || task.due().isAfter(now) || (!mappedTarget && remoteKey == null)
-                    || !reserve(target.name(), remoteKey, now)) {
+                    || !reserve(target.name(), remoteKey, now, false)) {
                 if (expired) publish(candidate, target, task, "PENDING", null, now);
                 return null;
             }
@@ -111,12 +111,18 @@ public class WorkerStore {
         });
     }
 
-    private boolean reserve(String target, String remoteKey, OffsetDateTime now) {
+    private boolean reserve(String target, String remoteKey, OffsetDateTime now, boolean reconciliation) {
         if (!tryLock("slots", target) || (remoteKey != null && !tryLock("remote", target + ":" + remoteKey))) return false;
+        // Keep a slot available for newly due Moodle work. While it is queued, let one probe run alongside it.
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT count(*)<4 AND count(*) FILTER (WHERE remote_serialization_key=?::text)=0
+                  AND (NOT ? OR count(*) FILTER (WHERE lease_owner LIKE 'reconcile:%') < CASE WHEN EXISTS (
+                      SELECT 1 FROM integration_tasks pending JOIN target_state head ON head.active_task_id=pending.task_id
+                      WHERE pending.target='MOODLE' AND pending.status IN ('PENDING','RETRYING')
+                        AND pending.next_attempt_at<=?
+                  ) THEN 1 ELSE 3 END)
                 FROM target_state WHERE target=? AND lease_until>?
-                """, Boolean.class, remoteKey, target, now));
+                """, Boolean.class, remoteKey, reconciliation && "MOODLE".equals(target), now, target, now));
     }
 
     private boolean tryLock(String scope, String key) {
@@ -177,7 +183,7 @@ public class WorkerStore {
                 return null;
             }
             var remoteKey = pair == null ? target.resource() : pair.remoteKey(moodleInstance);
-            if (!reserve(target.name(), remoteKey, now)) return null;
+            if (!reserve(target.name(), remoteKey, now, true)) return null;
             var token = UUID.randomUUID();
             var lease = now.plusSeconds(60);
             jdbc.update("""

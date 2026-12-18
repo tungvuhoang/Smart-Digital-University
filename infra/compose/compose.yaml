@@ -31,7 +31,7 @@ services:
       POSTGRES_USER: sdu_admin
       POSTGRES_DB: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
-      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256 --locale=C.UTF-8 --locale-provider=icu --icu-locale=en-US
       SDU_DB_PASSWORD_DIR: /run/secrets/sdu-db
     secrets:
       - postgres_admin_password

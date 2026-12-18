@@ -1,0 +1,13 @@
+ARG SOURCE_DATE_EPOCH=1797465600
+ARG BASE_IMAGE=rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
+FROM ${BASE_IMAGE}
+
+RUN --mount=type=bind,source=packages,target=/patches,readonly \
+    set -eu; \
+    (cd /patches && sha512sum -c SHA512SUMS); \
+    DEBIAN_FRONTEND=noninteractive apt-get --yes --no-install-recommends \
+        -o Dpkg::Options::=--log=/dev/null install /patches/*.deb; \
+    dpkg --audit > /tmp/sdu-dpkg-audit; \
+    test ! -s /tmp/sdu-dpkg-audit; \
+    rm -f /tmp/sdu-dpkg-audit /var/cache/ldconfig/aux-cache /var/lib/dpkg/status-old \
+        /var/log/alternatives.log /var/log/apt/history.log /var/log/apt/term.log /var/log/apt/eipp.log.xz

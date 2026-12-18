@@ -1,11 +1,12 @@
 name: ${SDU_TEST_MOODLE_PROJECT:-sdu-s3-moodle}
 services:
   db:
-    image: postgres:16.16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8
+    image: postgres:16.16-alpine3.25@sha256:a21b89cba8b1d2fde2c32d6bf5b50d540ab370ac05e93dfc63ad36a8893341ae
     environment:
       POSTGRES_DB: moodle
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/db_admin
+      POSTGRES_INITDB_ARGS: --locale=C.UTF-8 --locale-provider=icu --icu-locale=en-US
     secrets: [db_admin, db_runtime]
     volumes:
       - db:/var/lib/postgresql/data
@@ -17,7 +18,7 @@ services:
       retries: 30
     networks: [database]
   web:
-    image: moodlehq/moodle-php-apache:8.3@sha256:514011c7f2cf58feb8f6bb8cbaabaaac74c52548b87e37202eadd167e5febc8f
+    image: localhost/sdu/moodle:4.5.17-php8.3-alpine3.25@sha256:061394444d3a3048973b28328042ba3431f86ff5d73f81896973ad7ff133aa7d
     depends_on:
       db:
         condition: service_healthy
@@ -30,6 +31,7 @@ services:
       - ./.env.runtime${SDU_TEST_MOODLE_PROJECT:+-${SDU_TEST_MOODLE_PROJECT}}/source:/var/www/html:ro
       - ./bootstrap.php:/opt/sdu-moodle/bootstrap.php:ro
       - ./git-deny.conf:/etc/apache2/conf-enabled/sdu-git-deny.conf:ro
+      - ./rest-access-log.conf:/etc/apache2/conf-enabled/sdu-rest-access-log.conf:ro
       - data:/var/moodledata
     networks: [database, frontend]
 volumes:

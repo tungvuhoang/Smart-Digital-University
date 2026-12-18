@@ -161,9 +161,20 @@ class IntegrationApiIT {
             expect(stack.request("POST", replay, admin, body, header), 409, "INTEGRATION_NOT_REPLAYABLE");
             stack.esb.kill();
             stack.launchIntegration(AccountingAdapterIT.settings(accounting.endpoint().toString(), accounting.passwordFile()));
-            var accepted = stack.request("POST", replay, admin, body, header);
-            assertEquals(task.toString(), expectJson(accepted, 202).required("taskId").asString());
+            var original = request(stack.esb.origin(), "POST", replay, admin, body, header,
+                    HttpResponse.BodyHandlers.ofInputStream());
+            try (var unread = original.body()) {
+                assertEquals(202, original.statusCode());
+            }
+            var committed = stack.esb.scalar("""
+                    SELECT response_body::text FROM idempotency_requests
+                    WHERE idempotency_key=? AND resource_id=? AND response_status=202
+                    """, header.get("Idempotency-Key"), task);
             AccountingAdapterIT.waitForStatus(stack.esb, payment, "SUCCESS", null);
+            var accepted = stack.request("POST", replay, admin, body, header);
+            var replayed = expectJson(accepted, 202);
+            assertEquals(task.toString(), replayed.required("taskId").asString());
+            assertEquals(JSON.readTree(committed.toString()), replayed);
             assertEquals(accepted.body(), stack.request("POST", replay, admin, body, header).body());
             assertEquals("SUCCESS", expectJson(stack.request("GET", sync, admin, null, Map.of()),
                     200).required("syncStatus").asString());
@@ -374,12 +385,18 @@ class IntegrationApiIT {
 
     static HttpResponse<String> request(String origin, String method, String path, String token, String body,
                                         Map<String, String> headers) throws Exception {
+        return request(origin, method, path, token, body, headers, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static <T> HttpResponse<T> request(String origin, String method, String path, String token, String body,
+                                              Map<String, String> headers, HttpResponse.BodyHandler<T> handler)
+            throws Exception {
         var request = HttpRequest.newBuilder(URI.create(origin + path)).timeout(Duration.ofSeconds(15));
         if (token != null) request.header("Authorization", "Bearer " + token);
         headers.forEach(request::header);
         if (body != null) request.header("Content-Type", "application/json");
         return HTTP.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
-                : HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+                : HttpRequest.BodyPublishers.ofString(body)).build(), handler);
     }
 
     static final class Stack implements AutoCloseable {

@@ -24,7 +24,19 @@ jobs:
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
-          java-version: '21.0.11+10'
+          java-version: '21.0.13.1+2'
+      - name: Build the digest-locked RabbitMQ, Temurin and Ryuk images
+        run: |
+          builder=sdu-verify-images
+          docker buildx create --name "$builder" --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+          trap 'docker buildx rm "$builder"' EXIT
+          pwsh -NoProfile -File infra/build-verification-image.ps1 -Image RabbitMQ \
+            -OutputDirectory "$RUNNER_TEMP/sdu-rabbitmq" -Builder "$builder"
+          pwsh -NoProfile -File infra/build-verification-image.ps1 -Image Temurin \
+            -OutputDirectory "$RUNNER_TEMP/sdu-temurin" -Builder "$builder"
+          pwsh -NoProfile -File infra/build-verification-image.ps1 -Image Ryuk \
+            -OutputDirectory "$RUNNER_TEMP/sdu-ryuk" -Builder "$builder"
       - name: Verify contracts, migrations and foundation
         run: bash ./mvnw -B -ntp clean verify
       - name: Publish Gateway coverage

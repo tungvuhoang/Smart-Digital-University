@@ -38,7 +38,6 @@ final class S5PerformanceFixture implements AutoCloseable {
     static final String REGISTRATIONS = "/api/v1/registrations";
     static final String SECTIONS = "/api/v1/admin/sections";
     static final String PAYMENTS = "/api/v1/invoices/";
-    private static final String MODE = "sdu-s5-c-";
     private static final List<String> ADMIN_ROLES = List.of("ACADEMIC_ADMIN", "SYSTEM_ADMIN");
     private final Path runtime;
     final Path evidence;
@@ -69,7 +68,9 @@ final class S5PerformanceFixture implements AutoCloseable {
     S5PerformanceFixture(Path runtime, Path evidence) throws Exception {
         this.runtime = runtime;
         this.evidence = evidence;
-        assertTrue(moodle.network().startsWith(MODE), "Select the dedicated Batch C Moodle project");
+        String network = moodle.network();
+        assertTrue(network.startsWith("sdu-s5-c-") || network.startsWith("sdu-s5-d-"),
+                "Select the dedicated Batch C or Batch D Moodle project");
         Path realm = runtime.resolve("performance-realm.json");
         JsonNode fixture = JSON.readTree(ROOT.resolve("infra/keycloak/sdu-realm.json").toFile());
         var users = (tools.jackson.databind.node.ArrayNode) fixture.required("users");

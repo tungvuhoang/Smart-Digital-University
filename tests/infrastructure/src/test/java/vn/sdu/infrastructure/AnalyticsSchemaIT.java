@@ -14,6 +14,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -31,9 +32,13 @@ class AnalyticsSchemaIT {
 
     @Test
     void startsAnalyticsWithPostgresAndRabbitMqInCompose() throws Exception {
-        try (var compose = new FoundationCompose(Files.createDirectory(secrets.resolve("compose")))) {
+        var compose = new FoundationCompose(Files.createDirectory(secrets.resolve("compose")));
+        try (compose) {
             compose.upAnalytics();
         }
+        assertTrue(compose.run(List.of("docker", "ps", "--all", "--quiet", "--filter",
+                "label=com.docker.compose.project=" + compose.project())).isBlank(),
+                "Closing the Analytics fixture must remove containers started with additional profiles");
     }
 
     @Test

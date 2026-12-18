@@ -669,6 +669,7 @@ final class FoundationCompose implements AutoCloseable {
 
     @Override
     public void close() throws Exception {
-        command("down");
+        // Some fixtures activate additional profiles for individual commands.
+        command("--profile", "*", "down");
     }
 }

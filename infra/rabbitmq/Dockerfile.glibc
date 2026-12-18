@@ -1,0 +1,18 @@
+# Ubuntu Resolute glibc update USN-9730-1. Build context is the three signed-APT downloads.
+ARG SOURCE_DATE_EPOCH=1797465600
+FROM rabbitmq:4.4.2-management@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5
+
+RUN --mount=type=bind,target=/patches,readonly \
+    set -eu; \
+    cd /patches; \
+    printf '%s\n' \
+      'f890c70313734279294846091b35cfe51d02a462795e86b7768b22535bb2defb  libc-bin_2.43-2ubuntu2.8_amd64.deb' \
+      'bc4cc8e34b91444100fe7b5e184efbe41bb2fb1cff8bcbcb3f401b8f8a773a61  libc-gconv-modules-extra_2.43-2ubuntu2.8_amd64.deb' \
+      '1e4e2e2194a5fb6261d733097117a9df7437211d14bbe05c573c1047ce2b549e  libc6_2.43-2ubuntu2.8_amd64.deb' \
+      | sha256sum -c -; \
+    DEBIAN_FRONTEND=noninteractive dpkg --log=/dev/null -i \
+      libc6_2.43-2ubuntu2.8_amd64.deb \
+      libc-gconv-modules-extra_2.43-2ubuntu2.8_amd64.deb \
+      libc-bin_2.43-2ubuntu2.8_amd64.deb; \
+    test "$(dpkg-query -W -f='${Version}\n' libc6 libc-gconv-modules-extra libc-bin | sort -u)" = 2.43-2ubuntu2.8; \
+    rm -f /var/cache/ldconfig/aux-cache /var/lib/dpkg/status-old

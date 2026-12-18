@@ -1,0 +1,16 @@
+ARG SOURCE_DATE_EPOCH=1797465600
+FROM alpine:3.25.1@sha256:4982316723c1242097cdb63f1362899011d8f95168da8a619a774453b7d9e1c1
+RUN --network=none --mount=type=bind,source=packages,target=/apk \
+    (cd /apk && sha256sum -c SHA256SUMS) \
+    && apk --no-network add /apk/*.apk \
+    && rm -f /var/log/apk.log \
+    && { id www-data >/dev/null 2>&1 || adduser -S -D -H -G www-data www-data; } \
+    && ln -sf /usr/bin/php83 /usr/local/bin/php \
+    && mkdir -p /var/www/html /var/moodledata /etc/apache2/conf-enabled \
+    && sed -i 's|/var/www/localhost/htdocs|/var/www/html|g;s/^User apache$/User www-data/;s/^Group apache$/Group www-data/' /etc/apache2/httpd.conf \
+    && printf '%s\n' 'ServerName localhost' 'DirectoryIndex index.php index.html' \
+        'IncludeOptional /etc/apache2/conf-enabled/*.conf' > /etc/apache2/conf.d/sdu.conf \
+    && printf '%s\n' 'max_input_vars=5000' 'memory_limit=256M' > /etc/php83/conf.d/99_sdu.ini \
+    && httpd -t
+EXPOSE 80
+CMD ["/usr/sbin/httpd", "-D", "FOREGROUND"]
